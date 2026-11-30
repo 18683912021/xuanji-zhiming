@@ -20,6 +20,7 @@ class Reading(Base):
     idempotency_key: Mapped[str] = mapped_column(String(80))
     request_data: Mapped[dict] = mapped_column(JSON)
     result: Mapped[dict] = mapped_column(JSON)
+    snapshot: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
     rules_version: Mapped[str] = mapped_column(String(32))
     saved: Mapped[bool] = mapped_column(default=False)
     note: Mapped[str] = mapped_column(Text, default="", server_default=text("('')"))
@@ -30,8 +31,11 @@ class ReadingShare(Base):
     __tablename__ = "reading_shares"
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
-    reading_id: Mapped[UUID] = mapped_column(
+    reading_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("readings.id", ondelete="CASCADE"), index=True
+    )
+    report_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("reading_reports.id", ondelete="CASCADE"), index=True
     )
     account_id: Mapped[UUID] = mapped_column(
         ForeignKey("accounts.id", ondelete="CASCADE"), index=True
@@ -58,4 +62,5 @@ class ReadingReport(Base):
     category: Mapped[str] = mapped_column(String(16))
     source: Mapped[dict] = mapped_column(JSON)
     sections: Mapped[list[dict]] = mapped_column(JSON)
+    polish: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)

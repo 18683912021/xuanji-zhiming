@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import AppIcon from '../../components/AppIcon.vue'
 import { cards, tarotImage } from './tarot'
 
 defineOptions({ options: { virtualHost: true } })
@@ -31,7 +30,7 @@ function imageFailed() {
       @load="emit('ready')"
       @error="imageFailed"
     />
-    <AppIcon v-else name="tarot" class="tarot-card-fallback" />
+    <view v-if="failed" class="tarot-card-fallback" aria-hidden="true">✧</view>
   </view>
 </template>
 
@@ -48,5 +47,8 @@ function imageFailed() {
 }
 .tarot-card-image { display: block; width: 100%; height: 100%; }
 .tarot-card-image.is-reversed { transform: rotate(180deg); }
-.tarot-card-fallback { position: absolute; top: 32%; left: 26%; width: 48%; height: 36%; }
+.tarot-card-fallback {
+  position: absolute; inset: 4px; display: grid; place-items: center;
+  color: var(--gold); border: 1px solid #b6955f94; border-radius: 4px;
+}
 </style>

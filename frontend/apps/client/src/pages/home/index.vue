@@ -1,106 +1,166 @@
+<script lang="ts">
+let previousHomeScroll = 0
+</script>
+
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, nextTick, ref, shallowRef, watch } from 'vue'
+import { onPageScroll, onShow, onUnload } from '@dcloudio/uni-app'
 import AppShell from '../../components/AppShell.vue'
+import SceneImage from '../../components/SceneImage.vue'
+import { scenes } from '../../shared/artwork'
 import { usePageMotion } from '../../shared/pageMotion'
+import { useReducedMotion } from '../../shared/reducedMotion'
 import AppIcon from '../../components/AppIcon.vue'
 import NavLink from '../../components/NavLink.vue'
 import ToolCard from '../../components/ToolCard.vue'
 import SectionHeading from '../../components/SectionHeading.vue'
 import SelectField from '../../components/SelectField.vue'
-import { defaultProfile, preferences } from '../../features/account/state'
-import { collectionDestination, toolCollections } from '../../features/catalog/tools'
+import { defaultProfile, refreshBirthProfiles } from '../../features/account/state'
 import ConcernGrid from '../../features/catalog/ConcernGrid.vue'
-import { useFortune } from '../../features/catalog/remote'
-import { birthdaySign, signById, signs } from '../../features/catalog/zodiac'
-import { readings } from '../../features/divination/records'
-import { liuyaoDraft } from '../../features/divination/draft'
-import { officialRoles, sessions } from '../../features/ai/state'
+import TopicsList from '../../features/catalog/TopicsList.vue'
+import ZodiacBadge from '../../features/catalog/ZodiacBadge.vue'
+import { useCalendar, useFortune } from '../../features/catalog/remote'
+import { todaySignOptions, useTodaySubject } from '../../features/calendar/todaySubject'
+import { activateToday } from '../../features/calendar/todayClock'
+import { useDailyTarot } from '../../features/divination/dailyTarot'
+import { fetchReading, loadReadingSummaries, readings, type Reading } from '../../features/divination/records'
+import { continuableDrafts, experienceNames } from '../../features/divination/draft'
+import { hydrateConversation, refreshConversations } from '../../features/ai/remote'
+import { officialRoles, roleForReading, sessions, type Session } from '../../features/ai/state'
 import { currentTerm } from '../../features/calendar/terms'
+import { events, happensOn, refreshCalendarEvents } from '../../features/calendar/events'
+import { ApiError, api, apiMessage, identity, live, restoreIdentity } from '../../shared/api'
 import { destination, go } from '../../shared/navigation'
-import { dateKey, displayDate } from '../../shared/storage'
+import { dateKey, displayDate, parseDate } from '../../shared/storage'
 
-const date = dateKey()
-const term = currentTerm()
-const signOptions = signs.map(({ id, name }) => ({ value: id, label: name }))
-const sign = computed(() => signById(preferences.state.value.sign))
-const personal = computed(() => preferences.state.value.fortuneMode === 'personal' && Boolean(defaultProfile.value))
-const todaySign = computed(() => personal.value && defaultProfile.value ? birthdaySign(defaultProfile.value.date) : sign.value)
-const fortune = useFortune(todaySign, computed(() => date))
-const recent = computed(() => readings.state.value[0])
+const { day: date, daily } = useDailyTarot()
+const term = computed(() => currentTerm(parseDate(date.value)))
+const { sign, personal, chooseSign, togglePersonal } = useTodaySubject()
+const signOptions = todaySignOptions
+const fortune = useFortune(sign, date)
+const calendar = useCalendar(date)
+const eventCount = computed(() => live && (!identity.value || identity.value.is_guest) ? 0 : events.state.value.filter(event => happensOn(event, date.value)).length)
+const annualTarget = computed(() => destination('charts', 'bazi', {
+  chapter: 'annual', id: defaultProfile.value?.id, sample: defaultProfile.value ? undefined : '1',
+}))
+const fortuneTarget = computed(() => destination('today', 'fortune', { sign: sign.value.id, date: date.value }))
+const dailyTarget = computed(() => daily.value
+  ? destination('account', 'result', { id: daily.value.id })
+  : destination('divination', 'daily'))
 
-const activity = computed(() => {
-  const list = [
-    ...readings.state.value.map((item) => ({
-      id: item.id,
-      title: item.title,
-      status: item.saved ? '已保存' : '最近体验',
-      time: item.createdAt,
-      to: destination('account', 'result', { id: item.id }),
-    })),
-    ...sessions.state.value.map((item) => ({
-      id: item.id,
-      title: item.roleName,
-      status: '继续对话',
-      time: item.updated,
-      to: destination('ai', 'chat', { id: item.id }),
-    })),
-  ].sort((a, b) => b.time.localeCompare(a.time))
-  const draft = liuyaoDraft.state.value
-  if (draft.lines.length || draft.question.trim()) {
-    list.unshift({
-      id: 'draft-liuyao',
-      title: '六爻问事',
-      status: '未完成 · ' + draft.lines.length + '/6 爻',
-      time: date,
-      to: destination('divination', 'liuyao'),
-    })
-  }
-  return list.slice(0, 3)
+const draftItems = computed(() => continuableDrafts().slice(0, 3))
+const latest = shallowRef<Reading[]>()
+const recentResults = computed(() => {
+  const local = readings.state.value
+  return (latest.value ? [...latest.value.filter(item => local.some(saved => saved.id === item.id)), ...local.filter(item => !item.online)] : local)
+    .filter((item, index, items) => items.findIndex(other => other.id === item.id) === index)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, 2)
+})
+const recentChats = computed(() => sessions.state.value.filter(item => !item.archived).sort((a, b) => b.updated.localeCompare(a.updated)).slice(0, 2))
+const hasActivity = computed(() => draftItems.value.length || recentResults.value.length || recentChats.value.length)
+type AvailableRole = { id: string; model_available: boolean; reading_kinds: string[] }
+const availableRoles = shallowRef<AvailableRole[]>([])
+const homeRoles = computed(() => officialRoles.filter(role => availableRoles.value.some(item => item.id === role.id)).slice(0, 3))
+const recentAiSource = computed(() => recentResults.value.find(item =>
+  item.online && availableRoles.value.some(role => role.id === roleForReading(item.kind) && role.reading_kinds.includes(item.kind))))
+const opening = ref('')
+const activityMessage = ref('')
+
+const quickTools = computed(() => [
+  { title: '塔罗占卜', description: '选牌阵，按牌位查看解读', glyph: '✧', to: destination('divination', 'tarot') },
+  { title: '六爻问事', description: '投三钱或手动录爻', glyph: '䷀', to: destination('divination', 'liuyao') },
+  { title: '占卜问签', description: '按处境抽一则原创短签', glyph: '籤', to: destination('divination', 'oracle') },
+  { title: '十二星座图鉴', description: '查星座或核对临界生日', glyph: '♈', to: destination('explore', 'zodiac') },
+  { title: '八字流年', description: defaultProfile.value ? '使用默认档案看流年' : '查看一份流年例盘', glyph: '☯', to: annualTarget.value },
+  { title: '老黄历', description: '查询日期、传统宜忌与时辰', glyph: '☼', to: destination('today', 'almanac', { date: date.value }) },
+])
+const discoveries = [
+  { title: '星座配对', description: '按元素、属性和角距比较两种表达方式', glyph: '♈', to: destination('explore', 'compatibility') },
+  { title: '六爻对照例盘', description: '查看家人之贲的世应、旬空和取用依据', glyph: '䷀', to: destination('divination', 'liuyao', { example: '1' }) },
+  { title: '报告目录', description: '从一份已完成的体验查看报告', glyph: '▧', to: destination('ai', 'reports') },
+]
+const reducedMotion = useReducedMotion()
+const backdropStyle = { '--home-art': `url(${scenes.home.desktop})` }
+const entering = usePageMotion()
+
+function clockLabel(value: string) {
+  if (!value) return ''
+  if (value.length === 10) return displayDate(value)
+  const instant = new Date(value)
+  if (!Number.isFinite(instant.getTime())) return ''
+  return displayDate(dateKey(instant)) + ' ' + [instant.getHours(), instant.getMinutes()].map(part => String(part).padStart(2, '0')).join(':')
+}
+watch(() => identity.value?.id, () => {
+  latest.value = undefined
+  activityMessage.value = ''
 })
 
-const themeLinks = toolCollections.map(({ id, ...tool }) => ({ ...tool, to: collectionDestination(id) }))
-const quickTools = themeLinks.slice(0, 6)
-const discoveries = themeLinks.slice(6)
-const homeRoles = officialRoles.slice(0, 3)
-
-function togglePersonal() {
-  if (!defaultProfile.value) return go(destination('today', 'personal'))
-  preferences.write({ ...preferences.state.value, fortuneMode: personal.value ? 'sign' : 'personal' })
+async function refreshHome() {
+  await restoreIdentity()
+  if (live) {
+    const owner = identity.value?.id
+    void api<AvailableRole[]>('/ai/roles')
+      .then(roles => { availableRoles.value = roles.filter(role => role.model_available) })
+      .catch(() => { availableRoles.value = [] })
+    if (owner) void loadReadingSummaries({ limit: 8 }).then(result => {
+      if (identity.value?.id === owner) latest.value = result.items
+    }).catch(() => undefined)
+    void Promise.allSettled([refreshBirthProfiles(), refreshConversations(), refreshCalendarEvents()])
+  }
 }
-function chooseSign(value: string) {
-  preferences.write({ ...preferences.state.value, sign: value, fortuneMode: 'sign' })
+
+onShow(() => {
+  activateToday()
+  if (previousHomeScroll) {
+    const scrollTop = previousHomeScroll
+    void nextTick(() => { uni.pageScrollTo({ scrollTop, duration: 0 }) })
+  }
+  void refreshHome()
+})
+onPageScroll(({ scrollTop }) => { previousHomeScroll = scrollTop })
+onUnload(() => { previousHomeScroll = 0 })
+
+async function openActivity(item: Reading | Session, kind: 'result' | 'chat') {
+  if (opening.value) return
+  opening.value = item.id
+  activityMessage.value = ''
+  const owner = identity.value?.id
+  try {
+    if (item.online) {
+      if (kind === 'result' && !await fetchReading(item.id)) return
+      if (kind === 'chat') await hydrateConversation(item.id)
+    }
+    if (identity.value?.id !== owner) return
+    await go(kind === 'result' ? destination('account', 'result', { id: item.id }) : destination('ai', 'chat', { id: item.id }))
+  } catch (cause) {
+    if (identity.value?.id !== owner) return
+    if (cause instanceof ApiError && cause.status === 404) {
+      if (kind === 'chat') sessions.write(sessions.state.value.filter(chat => chat.id !== item.id))
+      activityMessage.value = kind === 'result' ? '这份体验已删除或当前账号无权查看。' : '这段对话已删除或当前账号无权查看。'
+    } else activityMessage.value = apiMessage(cause)
+  } finally {
+    opening.value = ''
+  }
 }
 function seeTools() {
   uni.pageScrollTo({
     selector: '#home-tools',
-    duration: preferences.state.value.reducedMotion ? 0 : 260,
+    duration: reducedMotion.value ? 0 : 260,
     fail: () => go(destination('explore')),
   })
 }
-const entering = usePageMotion()
 </script>
 
 <template>
   <AppShell section="home" :entering="entering">
     <template #backdrop>
-      <view class="home-backdrop">
+      <view class="home-backdrop" :style="backdropStyle" aria-hidden="true">
         <!-- #ifdef H5 -->
-        <view class="nebula-band">
-          <image class="nebula-art" src="/static/h5/home/hero-desktop.webp" mode="scaleToFill" />
-        </view>
-        <view class="nebula-band nebula-lower">
-          <image class="nebula-art" src="/static/h5/home/hero-desktop.webp" mode="scaleToFill" />
-        </view>
-        <view class="home-sky">
-          <image class="hero-art desktop-art" src="/static/h5/home/hero-desktop.webp" mode="aspectFill" />
-          <image class="hero-art mobile-art" src="/static/h5/home/hero-mobile-v02.webp" mode="aspectFill" />
-        </view>
+        <view class="nebula-band" />
+        <view class="nebula-band nebula-lower" />
         <!-- #endif -->
-        <!-- #ifdef MP-WEIXIN -->
-        <view class="home-sky">
-          <image class="hero-art mobile-art" src="/static/mp-weixin/home.jpg" mode="aspectFill" />
-        </view>
-        <!-- #endif -->
+        <view class="hero-art"><SceneImage scene="home" /></view>
       </view>
     </template>
 
@@ -129,15 +189,17 @@ const entering = usePageMotion()
         <view class="home-panel today-card">
           <view class="today-heading">
             <text class="section-title">今日一览</text>
-            <text class="gold small today-date">{{ displayDate(date) }} · {{ term.title }}</text>
+            <text class="gold small today-date">{{ displayDate(date) }} · {{ calendar?.solar_term || term.title }}</text>
           </view>
           <view class="today-main">
-            <AppIcon name="zodiac" class="today-glyph" />
+            <AppIcon v-if="personal" name="bazi" class="today-glyph" />
+            <ZodiacBadge v-else :sign="sign" small />
             <view>
               <text class="block today-label">
-                {{ personal ? defaultProfile?.name + ' · 个人运势' : todaySign.name + ' · 今日运势' }}
+                {{ personal ? defaultProfile?.name + ' · 八字流年' : sign.name + ' · 今日运势' }}
               </text>
-              <text class="block muted">{{ fortune?.summary || todaySign.prompt }}</text>
+              <text v-if="!personal" class="gold small">{{ fortune?.availability === 'published' ? '今日编辑稿' : '星座图鉴 · 常驻内容' }}</text>
+              <text class="block muted">{{ personal ? '带入默认档案，查看当前流年与大运依据。' : fortune?.summary || sign.prompt }}</text>
             </view>
           </view>
           <view class="today-controls">
@@ -153,13 +215,22 @@ const entering = usePageMotion()
               </button>
               <NavLink
                 class="link"
-                :to="
-                  destination('today', personal ? 'personal' : 'fortune', personal ? undefined : { sign: sign.id })
-                "
+                :to="personal ? annualTarget : fortuneTarget"
               >
-                查看今日详情
+                {{ personal ? '查看八字流年' : '查看今日详情' }}
               </NavLink>
             </view>
+          </view>
+          <view class="today-shortcuts">
+            <NavLink class="row-link" :to="dailyTarget">
+              <text>每日塔罗</text><text class="gold small">{{ daily ? '回看日签' : '翻开日签' }}</text>
+            </NavLink>
+            <NavLink class="row-link" :to="destination('today', 'calendar', { date })">
+              <text>星象日历</text><text class="gold small">{{ calendar?.moon_phase?.name || calendar?.solar_term || term.title }}</text>
+            </NavLink>
+            <NavLink class="row-link" :to="destination('account', 'events')">
+              <text>我的事件</text><text class="gold small">{{ eventCount ? '今日 ' + eventCount + ' 条' : '管理私人事件' }}</text>
+            </NavLink>
           </view>
         </view>
       </view>
@@ -167,59 +238,60 @@ const entering = usePageMotion()
 
     <view class="content-width home-content">
       <view class="section-block tool-section">
-        <view id="home-tools" class="page-scroll-anchor" aria-hidden="true"></view>
         <SectionHeading title="你想了解什么？" :to="destination('explore')" action="探索全部" />
         <ConcernGrid />
       </view>
       <view class="section-block tool-section">
+        <view id="home-tools" class="page-scroll-anchor" aria-hidden="true"></view>
         <SectionHeading title="常用工具" :to="destination('explore')" />
         <view class="quick-grid">
           <ToolCard v-for="tool in quickTools" :key="tool.title" v-bind="tool" feature plain />
         </view>
       </view>
 
-      <view class="section-block split">
-        <view class="home-panel stack">
+      <view class="section-block">
+        <view class="home-panel stack continue-panel">
           <SectionHeading title="继续上次" :to="destination('account', 'records')" action="全部记录" />
-          <view v-if="activity.length">
-            <NavLink v-for="item in activity" :key="item.id" class="row-link" :to="item.to">
-              <view>
-                <text>{{ item.title }}</text>
-                <text class="muted block small">{{ displayDate(item.time) }} · {{ item.status }}</text>
-              </view>
-            </NavLink>
+          <text v-if="activityMessage" class="notice" role="status">{{ activityMessage }}</text>
+          <view v-if="hasActivity" class="continue-groups">
+            <view v-if="draftItems.length" class="stack">
+              <text class="gold small">未完成</text>
+              <NavLink v-for="item in draftItems" :key="item.kind" class="row-link continue-row" :to="item.to">
+                <view><text>{{ item.title }}</text><text class="muted block small">{{ clockLabel(item.time) ? clockLabel(item.time) + ' · ' : '' }}{{ item.status }}</text></view>
+              </NavLink>
+            </view>
+            <view v-if="recentResults.length" class="stack">
+              <text class="gold small">最近结果</text>
+              <button v-for="item in recentResults" :key="item.id" class="row-link continue-row continue-button"
+                role="button" tabindex="0" :disabled="!!opening" @tap="openActivity(item, 'result')"
+                @keydown.enter.prevent="openActivity(item, 'result')" @keydown.space.prevent="openActivity(item, 'result')">
+                <view><text>{{ experienceNames[item.kind] || '体验结果' }}</text><text class="muted block small">{{ clockLabel(item.createdAt) }} · {{ item.saved ? '已保存' : '已完成' }}</text></view>
+              </button>
+            </view>
+            <view v-if="recentChats.length" class="stack">
+              <text class="gold small">最近会话</text>
+              <button v-for="item in recentChats" :key="item.id" class="row-link continue-row continue-button"
+                role="button" tabindex="0" :disabled="!!opening" @tap="openActivity(item, 'chat')"
+                @keydown.enter.prevent="openActivity(item, 'chat')" @keydown.space.prevent="openActivity(item, 'chat')">
+                <view><text>{{ item.roleName }}</text><text class="muted block small">{{ clockLabel(item.updated) }} · 继续对话</text></view>
+              </button>
+            </view>
           </view>
-          <view v-else class="stack">
-            <text class="muted">抽完牌或排完盘，最近的体验会出现在这里。</text>
-            <NavLink class="link" :to="destination('explore', 'topic', { id: 'tarot' })"
-              >看三张牌示例</NavLink
-            >
-          </view>
-        </view>
-        <view class="home-panel stack">
-          <SectionHeading title="每日小体验" :to="destination('today')" action="打开今日" />
-          <view class="daily-links">
-            <NavLink class="row-link" :to="destination('divination', 'daily')">
-              <text>每日塔罗</text><text class="gold">翻开日签</text>
-            </NavLink>
-            <NavLink class="row-link" :to="destination('today', 'calendar', { date })">
-              <text>星象日历</text><text class="gold">{{ term.title }}</text>
-            </NavLink>
-            <NavLink class="row-link" :to="destination('account', 'journal-edit', { date })">
-              <text>私人日记</text><text class="gold">记录今天</text>
-            </NavLink>
+          <view v-else class="actions">
+            <NavLink class="btn" :to="destination('divination', 'tarot', { spread: 'single' })">开始一张塔罗</NavLink>
+            <NavLink class="btn" :to="annualTarget">{{ defaultProfile ? '查看个人流年' : '查看八字流年例盘' }}</NavLink>
           </view>
         </view>
       </view>
 
       <view class="section-block">
-        <SectionHeading title="发现与报告" :to="destination('ai', 'reports')" action="报告目录" />
+        <SectionHeading title="发现" :to="destination('explore')" action="更多工具" />
         <view class="cols-3">
           <ToolCard v-for="tool in discoveries" :key="tool.title" v-bind="tool" plain />
         </view>
       </view>
 
-      <view class="section-block home-panel home-ai">
+      <view v-if="homeRoles.length" class="section-block home-panel home-ai">
         <SectionHeading title="AI 对话" :to="destination('ai')" action="查看角色" />
         <view class="role-links">
           <NavLink
@@ -238,13 +310,14 @@ const entering = usePageMotion()
         <view class="actions">
           <NavLink
             class="btn primary"
-            :to="recent ? destination('ai', 'new', { source: recent.id }) : destination('ai', 'new')"
+            :to="recentAiSource ? destination('ai', 'new', { source: recentAiSource.id, role: roleForReading(recentAiSource.kind) }) : destination('ai', 'new')"
           >
-            {{ recent ? '询问最近结果' : '新建对话' }}
+            {{ recentAiSource ? '询问最近结果' : '新建对话' }}
           </NavLink>
         </view>
       </view>
     </view>
+    <view class="content-width section-block home-topics"><TopicsList /></view>
   </AppShell>
 </template>
 
@@ -274,17 +347,15 @@ const entering = usePageMotion()
   transform: scaleX(-1);
   opacity: 0.56;
 }
-.nebula-art {
+.nebula-band::before {
   /* Sample the fog at the right edge, beyond the armillary sphere. */
   position: absolute;
   top: -28%;
   left: -250%;
   width: 350%;
   height: 205%;
-}
-.home-sky {
-  position: absolute;
-  inset: 0;
+  content: '';
+  background: var(--home-art) 0 0 / 100% 100% no-repeat;
 }
 .hero-art {
   position: absolute;
@@ -294,13 +365,8 @@ const entering = usePageMotion()
   height: clamp(600px, 66.6667vw, 1024px);
   transform: translateX(-50%);
   filter: brightness(1.12) contrast(1.045);
-}
-.desktop-art {
   -webkit-mask-image: linear-gradient(90deg, transparent, #000 24%, #000 81%, transparent);
   mask-image: linear-gradient(90deg, transparent, #000 24%, #000 81%, transparent);
-}
-.mobile-art {
-  display: none;
 }
 .hero-layout {
   position: relative;
@@ -432,9 +498,22 @@ const entering = usePageMotion()
   display: grid;
   gap: 3px;
 }
+.today-shortcuts {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 14px;
+  border-top: 1px solid #b58b6259;
+}
+.today-shortcuts .row-link { min-height: 43px; margin: 2px 0 0; padding-inline: 0; border-bottom: 0; }
+.continue-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(235px, 100%), 1fr)); gap: 16px; }
+.continue-row { min-height: 48px; text-align: left; }
+.continue-button { width: 100%; margin: 0; color: inherit; font: inherit; background: transparent; border-radius: 0; }
 .home-content {
   position: relative;
 }
+.home-topics { position: relative; }
 .tool-section {
   position: relative;
 }
@@ -470,21 +549,21 @@ const entering = usePageMotion()
   }
 }
 @media (max-width: 767px) {
-  .desktop-art,
   .nebula-band {
     display: none;
   }
-  .mobile-art {
-    display: block;
+  .hero-art {
     top: -5vw;
     left: 50%;
     width: max(100%, min(112vw, 650px));
     height: max(calc(100% + 5vw), min(168vw, 975px));
+    -webkit-mask-image: none;
+    mask-image: none;
   }
   .hero-layout {
     display: block;
     min-height: 0;
-    padding: min(67vw, 390px) 0 28px;
+    padding: min(55vw, 300px) 0 21px;
     text-align: center;
   }
   .hero-copy::before {
@@ -533,6 +612,8 @@ const entering = usePageMotion()
   .today-controls {
     gap: 11px;
   }
+  .today-shortcuts { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 0; }
+  .today-shortcuts .row-link { display: grid; gap: 2px; align-content: center; min-height: 48px; font-size: 13px; }
   .quick-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 9px;

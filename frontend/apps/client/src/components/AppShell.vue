@@ -8,7 +8,9 @@ import { computed, onMounted, ref, watch } from 'vue'
 import AppIcon from './AppIcon.vue'
 import NavLink from './NavLink.vue'
 import { account } from '../features/account/state'
+import { refreshSocialStats, socialStats } from '../features/social/remote'
 import { back, destination, type Destination, type Section } from '../shared/navigation'
+import { useReducedMotion } from '../shared/reducedMotion'
 
 const props = withDefaults(defineProps<{
   section: Section
@@ -17,8 +19,21 @@ const props = withDefaults(defineProps<{
   detail?: boolean
   entering?: boolean
   backTo?: Destination
+  backLabel?: string
 }>(), { entering: true })
 const menuOpen = ref(false)
+const hasMessageNotice = computed(() => !!socialStats.value?.enabled && Object.values(socialStats.value.unread).some(Boolean))
+watch(menuOpen, opened => { if (opened) void refreshSocialStats().catch(() => undefined) })
+const reducedMotion = useReducedMotion()
+const hasPreviousPage = ref(false)
+const returnLabel = computed(() => {
+  if (hasPreviousPage.value) return '返回上一页'
+  return props.backLabel || '返回' + (tabs.find(item => item.section === active.value)?.title || '首页')
+})
+
+function returnToPreviousPage() {
+  void back(props.backTo || destination(fallback[props.section] || props.section))
+}
 watch(() => props.entering, (entering) => {
   if (!entering) menuOpen.value = false
 })
@@ -51,7 +66,10 @@ const fallback: Partial<Record<Section, Section>> = {
 const active = computed(() => fallback[props.section] || props.section)
 const activeTabIndex = computed(() => tabs.findIndex((item) => item.section === active.value))
 const startingTabIndex = previousHeaderTab ?? activeTabIndex.value
-onMounted(() => { previousHeaderTab = activeTabIndex.value })
+onMounted(() => {
+  previousHeaderTab = activeTabIndex.value
+  hasPreviousPage.value = getCurrentPages().length > 1
+})
 
 const sectionArtwork: Record<Section, string> = {
   home: 'home',
@@ -67,20 +85,17 @@ const sectionArtwork: Record<Section, string> = {
 </script>
 
 <template>
-  <view class="app-shell" :class="{ 'home-shell': section === 'home', 'has-page-backdrop': !!$slots.backdrop }" :style="{ '--status-padding': statusPadding }">
+  <view class="app-shell" :class="{ 'home-shell': section === 'home', 'has-page-backdrop': !!$slots.backdrop, 'has-page-return': detail }" :style="{ '--status-padding': statusPadding }">
     <view class="site-header brand-bar">
       <view class="header-inner" :style="{ paddingRight: capsulePadding }">
-        <view class="brand-group" :class="{ 'with-return': detail }">
-          <button v-if="detail" class="header-return bar-control" role="button" tabindex="0" @keydown.enter.prevent="back(backTo || destination(fallback[section] || section))" @keydown.space.prevent="back(backTo || destination(fallback[section] || section))" aria-label="返回上一页" @tap="back(backTo || destination(fallback[section] || section))">‹ 返回</button>
-          <NavLink class="brand" aria-label="玄机知命首页" :to="destination('home')" mode="reLaunch">
+        <NavLink class="brand" aria-label="玄机知命首页" :to="destination('home')" mode="reLaunch">
           <AppIcon name="seal" class="brand-seal" /><text class="brand-lettering">玄机知命</text>
         </NavLink>
-        </view>
         <view class="desktop-tabs" aria-label="主导航">
           <view class="desktop-tab-track">
             <view
               class="desktop-tab-indicator"
-              :class="{ sliding: startingTabIndex !== activeTabIndex }"
+              :class="{ sliding: !reducedMotion && startingTabIndex !== activeTabIndex }"
               :style="{
                 width: `${100 / tabs.length}%`,
                 '--tab-start': `${startingTabIndex * 100}%`,
@@ -132,7 +147,7 @@ const sectionArtwork: Record<Section, string> = {
           <AppIcon :name="item.icon" /> <text>{{ item.title }}</text>
         </NavLink>
         <NavLink class="drawer-link" :to="destination('social', 'messages')"
-          ><AppIcon name="message" /><text>消息</text></NavLink
+          ><AppIcon name="message" /><text>{{ hasMessageNotice ? '消息 · 有未读' : '消息' }}</text></NavLink
         >
       </view>
     </view>
@@ -140,6 +155,13 @@ const sectionArtwork: Record<Section, string> = {
       <slot name="backdrop" />
     </view>
     <view class="shell-content">
+      <view v-if="detail" class="page-return-row content-width">
+        <button class="page-return" role="button" tabindex="0"
+          @keydown.enter.prevent="returnToPreviousPage" @keydown.space.prevent="returnToPreviousPage" @tap="returnToPreviousPage">
+          <view class="page-return-mark" aria-hidden="true" />
+          <text>{{ returnLabel }}</text>
+        </button>
+      </view>
       <view v-if="title" class="page-heading content-width">
         <view class="heading-text">
           <text class="page-title">{{ title }}</text>

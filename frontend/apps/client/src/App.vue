@@ -1,17 +1,37 @@
 <script setup lang="ts">
-import { onLaunch } from '@dcloudio/uni-app'
+import { onHide, onLaunch, onShow } from '@dcloudio/uni-app'
 import { restoreIdentity } from './shared/api'
 import { refreshReadings } from './features/divination/records'
 import { refreshPersonal } from './features/account/state'
+import { refreshFavorites } from './features/account/favorites'
 import { refreshZodiac } from './features/catalog/remote'
 import { refreshReports } from './features/ai/reports'
 import { refreshConversations } from './features/ai/remote'
+import { refreshCalendarEvents } from './features/calendar/events'
+import { checkEventReminders } from './features/calendar/eventReminders'
+import { pauseTodayClock, resumeTodayClock } from './features/calendar/todayClock'
+
+let reminders: ReturnType<typeof setInterval> | undefined
+let foreground = false
+onShow(() => {
+  resumeTodayClock()
+  foreground = true
+  clearInterval(reminders)
+  reminders = setInterval(checkEventReminders, 60000)
+  void restoreIdentity().then(() => { if (foreground) checkEventReminders() })
+})
+onHide(() => {
+  pauseTodayClock()
+  foreground = false
+  clearInterval(reminders)
+})
 
 onLaunch(async () => {
   void refreshZodiac().catch(() => undefined)
   await restoreIdentity()
   await Promise.allSettled([refreshReadings(), refreshPersonal()])
-  void Promise.allSettled([refreshConversations(), refreshReports()])
+  void Promise.allSettled([refreshConversations(), refreshReports(), refreshFavorites()])
+  void refreshCalendarEvents().catch(() => undefined).then(() => { if (foreground) checkEventReminders() })
 })
 </script>
 

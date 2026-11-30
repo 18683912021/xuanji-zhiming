@@ -47,15 +47,6 @@ export const people: Person[] = [
     willing: false,
   },
 ]
-export interface SocialPost {
-  id: string
-  user: string
-  body: string
-  date: string
-  likes: number
-  liked: boolean
-  image?: string
-}
 export interface SocialMessage {
   id: string
   from: 'me' | 'peer'
@@ -75,15 +66,6 @@ export interface Notice {
   category: string
   unread: boolean
 }
-export interface Invite {
-  id: string
-  user: string
-  reason: string
-  first: string
-  second: string
-  direction: 'inbound' | 'outbound'
-  status: 'pending' | 'accepted' | 'revoked' | 'declined'
-}
 export const connections = accountStore('social-connections', {
   following: [] as string[],
   blocked: [] as string[],
@@ -91,32 +73,6 @@ export const connections = accountStore('social-connections', {
   skipped: [] as string[],
   matching: false,
 })
-export const posts = accountStore<SocialPost[]>('social-posts', [
-  {
-    id: 'post-lin',
-    user: 'lin',
-    body: '晚饭后在河边看了几分钟月亮，回家把夜色画进手账。',
-    date: dateKey(),
-    likes: 12,
-    liked: false,
-  },
-  {
-    id: 'post-mu',
-    user: 'mu',
-    body: '这周想找一个能看清北斗的位置，有人在做星象记录吗？',
-    date: dateKey(),
-    likes: 8,
-    liked: false,
-  },
-  {
-    id: 'post-he',
-    user: 'he',
-    body: '今天把桌上的旧书整理好，重新留出一块地方写字。',
-    date: dateKey(),
-    likes: 6,
-    liked: false,
-  },
-])
 export const rooms = accountStore<Room[]>('social-rooms', [
   {
     user: 'lin',
@@ -140,16 +96,5 @@ export const notices = accountStore<Notice[]>('social-notices', [
     copy: '已领取的日签会保存在今日记录中。',
     category: '活动与提醒',
     unread: false,
-  },
-])
-export const invites = accountStore<Invite[]>('social-invites', [
-  {
-    id: 'inv1',
-    user: 'mu',
-    reason: '想用示例档案看看西洋合盘布局。',
-    first: 'sample-lin',
-    second: 'sample-mu',
-    direction: 'inbound',
-    status: 'pending',
   },
 ])

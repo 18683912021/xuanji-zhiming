@@ -1,0 +1,358 @@
+from hashlib import sha256
+from typing import Annotated, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Query, Request, Response
+from sqlalchemy import delete, exists, func, select
+from sqlalchemy.dialects.mysql import insert
+from sqlalchemy.orm import aliased
+
+from app.accounts.auth import Member, OptionalIdentity
+from app.community.access import lock_accounts, profile_card, public_row, viewer_id, visible_profile
+from app.community.models import (
+    CommunityPost,
+    CommunityProfile,
+    CommunityReaction,
+    CommunityRelation,
+    CommunityReport,
+)
+from app.community.schemas import (
+    OwnProfile,
+    PostInput,
+    PostOut,
+    ProfileCard,
+    ProfileSettings,
+    PublicProfile,
+    ReportInput,
+    ReportOut,
+    ReportStatus,
+    ReviewInput,
+    ReviewRow,
+)
+from app.core.db import DbSession, utc_now
+from app.core.errors import ApiError
+from app.social.access import apply_block
+from app.social.inbox import put_notice, remove_notice
+
+router = APIRouter(prefix="/community", tags=["社区"])
+type Limit = Annotated[int, Query(ge=1, le=60)]
+type Offset = Annotated[int, Query(ge=0, le=10000)]
+
+
+def no_store(response: Response) -> None:
+    response.headers["Cache-Control"] = "private, no-store"
+
+
+async def profile_owner(db: DbSession, account: Member) -> OwnProfile:
+    row = await db.get(CommunityProfile, account.id)
+    if not row:
+        return OwnProfile(account_id=account.id)
+    return OwnProfile(account_id=account.id, suspended=row.suspended, **row.settings)
+
+
+@router.get("/me/profile")
+async def read_settings(db: DbSession, account: Member, response: Response) -> OwnProfile:
+    no_store(response)
+    return await profile_owner(db, account)
+
+
+@router.put("/me/profile")
+async def put_settings(payload: ProfileSettings, db: DbSession, account: Member) -> OwnProfile:
+    await lock_accounts(db, account.id)
+    row = await db.get(CommunityProfile, account.id, with_for_update=True)
+    if row is None:
+        row = CommunityProfile(account_id=account.id, settings={})
+        db.add(row)
+    row.settings = payload.model_dump()
+    row.enabled = payload.enabled
+    row.birthday = payload.birthday if payload.show_birthday else None
+    row.sign = payload.sign if payload.show_sign else None
+    row.updated_at = utc_now()
+    await db.commit()
+    return await profile_owner(db, account)
+
+
+@router.get("/profiles/{subject}", response_model_exclude_none=True)
+async def profile(subject: UUID, db: DbSession, current: OptionalIdentity, response: Response) -> PublicProfile:
+    no_store(response)
+    viewer = viewer_id(current)
+    row = await public_row(db, subject, viewer)
+    counts = []
+    peer = aliased(CommunityRelation)
+    for source, target in ((peer.actor_id, peer.target_id), (peer.target_id, peer.actor_id)):
+        count = await db.scalar(select(func.count()).select_from(peer).join(
+            CommunityProfile, CommunityProfile.account_id == target,
+        ).where(source == subject, peer.kind == "follow", visible_profile(viewer)))
+        counts.append(count or 0)
+    following = viewer is not None and await db.get(CommunityRelation, (viewer, subject, "follow")) is not None
+    return PublicProfile(**profile_card(row).model_dump(), owner=viewer == subject,
+                         following=following, following_count=counts[0], followers_count=counts[1])
+
+
+@router.get("/me/relations", response_model_exclude_none=True)
+async def relations(
+    db: DbSession, account: Member, response: Response,
+    kind: Literal["following", "followers", "blocks"] = "following", limit: Limit = 20, offset: Offset = 0,
+) -> list[ProfileCard]:
+    no_store(response)
+    peer = aliased(CommunityRelation)
+    target = peer.actor_id if kind == "followers" else peer.target_id
+    query = select(target, CommunityProfile).select_from(peer).outerjoin(
+        CommunityProfile, CommunityProfile.account_id == target,
+    ).where(
+        (peer.target_id if kind == "followers" else peer.actor_id) == account.id,
+        peer.kind == ("block" if kind == "blocks" else "follow"),
+    )
+    if kind != "blocks":
+        query = query.where(visible_profile(account.id))
+    rows = await db.execute(query.order_by(peer.created_at.desc(), target).limit(limit).offset(offset))
+    return [profile_card(row) if row else ProfileCard(id=identifier) for identifier, row in rows]
+
+
+@router.put("/me/relations/{target}/{kind}", status_code=204)
+async def add_relation(target: UUID, kind: Literal["follow", "block"], db: DbSession, account: Member):
+    if account.id == target:
+        raise ApiError(422, "self_relation", "这个操作仅适用于其他用户。")
+    await lock_accounts(db, account.id, target)
+    if kind == "follow":
+        await public_row(db, account.id, account.id)
+    if kind != "block" or not await db.get(CommunityRelation, (account.id, target, "block")):
+        await public_row(db, target, account.id)
+    if kind == "block":
+        await apply_block(db, account.id, target)
+    else:
+        statement = insert(CommunityRelation).values(actor_id=account.id, target_id=target, kind=kind)
+        await db.execute(statement.on_duplicate_key_update(kind=CommunityRelation.kind))
+        await put_notice(db, target, "interaction", "community_profile", account.id, "有用户关注了你",
+                         "可查看对方公开主页。", actor_id=account.id)
+    await db.commit()
+
+
+@router.delete("/me/relations/{target}/{kind}", status_code=204)
+async def remove_relation(target: UUID, kind: Literal["follow", "block"], db: DbSession, account: Member):
+    await lock_accounts(db, account.id, target)
+    if kind == "follow":
+        await remove_notice(db, target, "community_profile", account.id, actor_id=account.id)
+    await db.execute(delete(CommunityRelation).where(
+        CommunityRelation.actor_id == account.id, CommunityRelation.target_id == target, CommunityRelation.kind == kind,
+    ))
+    await db.commit()
+
+
+def post_query(viewer: UUID | None, *, private=False):
+    likes = select(func.count()).select_from(CommunityReaction).where(CommunityReaction.post_id == CommunityPost.id).scalar_subquery()
+    liked = exists().where(CommunityReaction.post_id == CommunityPost.id, CommunityReaction.account_id == viewer)
+    query = select(CommunityPost, CommunityProfile, likes, liked).join(
+        CommunityProfile, CommunityProfile.account_id == CommunityPost.account_id,
+    )
+    if private:
+        return query.where(CommunityPost.account_id == viewer)
+    return query.where(CommunityPost.status == "published", visible_profile(viewer))
+
+
+def post_out(row, viewer: UUID | None) -> PostOut:
+    post, author, likes, liked = row
+    return PostOut(id=post.id, author=profile_card(author), body=post.body, status=post.status,
+                   created_at=post.created_at, updated_at=post.updated_at, owner=post.account_id == viewer,
+                   likes=likes, liked=liked)
+
+
+@router.get("/posts", response_model_exclude_none=True)
+async def feed(
+    db: DbSession, current: OptionalIdentity, response: Response, author: UUID | None = None,
+    scope: Literal["all", "following", "mine"] = "all", limit: Limit = 20, offset: Offset = 0,
+) -> list[PostOut]:
+    no_store(response)
+    viewer = viewer_id(current)
+    if scope != "all" and viewer is None:
+        raise ApiError(401, "community_login_required", "登录后可查看此列表。")
+    query = post_query(viewer, private=scope == "mine")
+    if author:
+        query = query.where(CommunityPost.account_id == author)
+    if scope == "following":
+        query = query.where(exists().where(
+            CommunityRelation.actor_id == viewer, CommunityRelation.target_id == CommunityPost.account_id,
+            CommunityRelation.kind == "follow",
+        ))
+    rows = await db.execute(query.order_by(CommunityPost.created_at.desc(), CommunityPost.id.desc())
+                            .limit(limit).offset(offset))
+    return [post_out(row, viewer) for row in rows]
+
+
+@router.get("/posts/{post_id}", response_model_exclude_none=True)
+async def read_post(post_id: UUID, db: DbSession, current: OptionalIdentity, response: Response) -> PostOut:
+    no_store(response)
+    viewer = viewer_id(current)
+    row = (await db.execute(post_query(viewer, private=viewer is not None).where(
+        CommunityPost.id == post_id,
+    ))).one_or_none()
+    if row is None and viewer is not None:
+        row = (await db.execute(post_query(viewer).where(CommunityPost.id == post_id))).one_or_none()
+    if row is None:
+        raise ApiError(404, "community_post_unavailable", "此动态当前不可访问。")
+    return post_out(row, viewer)
+
+
+async def owned_post(db: DbSession, account: Member, post_id: UUID) -> CommunityPost:
+    item = await db.scalar(select(CommunityPost).where(
+        CommunityPost.id == post_id, CommunityPost.account_id == account.id,
+    ).with_for_update())
+    if item is None:
+        raise ApiError(404, "community_post_unavailable", "此动态当前不可访问。")
+    return item
+
+
+@router.post("/posts/{post_id}", status_code=201, response_model_exclude_none=True)
+async def create_post(post_id: UUID, payload: PostInput, db: DbSession, account: Member) -> PostOut:
+    await lock_accounts(db, account.id)
+    author = await public_row(db, account.id, account.id)
+    digest = sha256(payload.body.encode()).hexdigest()
+    await db.execute(insert(CommunityPost).values(id=post_id, account_id=account.id, body=payload.body,
+                                                status="published", original_digest=digest)
+                     .on_duplicate_key_update(id=CommunityPost.id))
+    item = await owned_post(db, account, post_id)
+    if digest != item.original_digest:
+        raise ApiError(409, "community_post_retry_conflict", "此发布编号已用于另一条动态。")
+    await db.commit()
+    return post_out((item, author, 0, False), account.id)
+
+
+@router.put("/posts/{post_id}", status_code=204)
+async def edit_post(post_id: UUID, payload: PostInput, db: DbSession, account: Member):
+    await lock_accounts(db, account.id)
+    item = await owned_post(db, account, post_id)
+    if item.status != "published":
+        raise ApiError(409, "community_post_closed", "这条动态已撤回或已由审核处理。")
+    if payload.body != item.body:
+        item.body, item.updated_at = payload.body, utc_now()
+    await db.commit()
+
+
+@router.delete("/posts/{post_id}", status_code=204)
+async def withdraw_post(post_id: UUID, db: DbSession, account: Member):
+    item = await owned_post(db, account, post_id)
+    if item.status == "published":
+        item.status, item.updated_at = "withdrawn", utc_now()
+    await db.commit()
+
+
+@router.put("/posts/{post_id}/reaction", status_code=204)
+async def like_post(post_id: UUID, db: DbSession, account: Member):
+    row = (await db.execute(post_query(account.id).where(CommunityPost.id == post_id))).one_or_none()
+    if row is None:
+        raise ApiError(404, "community_post_unavailable", "此动态当前不可访问。")
+    statement = insert(CommunityReaction).values(post_id=post_id, account_id=account.id)
+    await db.execute(statement.on_duplicate_key_update(post_id=CommunityReaction.post_id))
+    post = row[0]
+    if post.account_id != account.id:
+        await put_notice(db, post.account_id, "interaction", "community_post", post.id, "你的动态收到点赞",
+                         "可返回动态查看互动。", actor_id=account.id)
+    await db.commit()
+
+
+@router.delete("/posts/{post_id}/reaction", status_code=204)
+async def unlike_post(post_id: UUID, db: DbSession, account: Member):
+    await db.execute(delete(CommunityReaction).where(
+        CommunityReaction.post_id == post_id, CommunityReaction.account_id == account.id,
+    ))
+    owner = await db.scalar(select(CommunityPost.account_id).where(CommunityPost.id == post_id))
+    if owner:
+        await remove_notice(db, owner, "community_post", post_id, actor_id=account.id)
+    await db.commit()
+
+
+@router.get("/me/reports", response_model_exclude_none=True)
+async def report_history(db: DbSession, account: Member, response: Response, limit: Limit = 20, offset: Offset = 0) -> list[ReportOut]:
+    no_store(response)
+    rows = await db.scalars(select(CommunityReport).where(CommunityReport.reporter_id == account.id)
+                            .order_by(CommunityReport.created_at.desc(), CommunityReport.id.desc()).limit(limit).offset(offset))
+    return [ReportOut.model_validate(row) for row in rows]
+
+
+@router.post("/me/reports", status_code=201, response_model_exclude_none=True)
+async def submit_report(payload: ReportInput, db: DbSession, account: Member) -> ReportOut:
+    query = select(CommunityReport).where(
+        CommunityReport.reporter_id == account.id, CommunityReport.target_kind == payload.target_kind,
+        CommunityReport.target_id == payload.target_id,
+    )
+    if prior := await db.scalar(query):
+        return ReportOut.model_validate(prior)
+    if payload.target_kind == "profile":
+        target = await public_row(db, payload.target_id, account.id)
+        subject, evidence = target.account_id, profile_card(target).model_dump(mode="json", exclude_none=True)
+    else:
+        row = (await db.execute(post_query(account.id).where(CommunityPost.id == payload.target_id))).one_or_none()
+        if row is None:
+            raise ApiError(404, "community_post_unavailable", "此动态当前不可访问。")
+        post, author, _, _ = row
+        subject, evidence = post.account_id, {
+            "author": profile_card(author).model_dump(mode="json", include={"nickname"}, exclude_none=True),
+            "body": post.body,
+        }
+    if subject == account.id:
+        raise ApiError(422, "community_self_report", "请选择其他用户的公开内容。")
+    await db.execute(insert(CommunityReport).values(
+        reporter_id=account.id, target_account=subject, evidence=evidence, status="received", **payload.model_dump(),
+    ).on_duplicate_key_update(id=CommunityReport.id))
+    result = ReportOut.model_validate((await db.scalars(query)).one())
+    await db.commit()
+    return result
+
+
+def can_review(account: Member, request: Request) -> bool:
+    return account.is_development_admin or account.id in request.app.state.settings.community_reviewer_ids
+
+
+@router.get("/me/permissions")
+async def permissions(account: Member, request: Request, response: Response) -> dict[str, bool]:
+    no_store(response)
+    return {"can_review": can_review(account, request)}
+
+
+def require_reviewer(account: Member, request: Request):
+    if not can_review(account, request):
+        raise ApiError(403, "community_review_forbidden", "当前账号无审核权限。")
+
+
+@router.get("/moderation/reports", response_model_exclude_none=True)
+async def review_queue(
+    db: DbSession, account: Member, request: Request, response: Response, status: ReportStatus | None = None,
+    limit: Limit = 30, offset: Offset = 0,
+) -> list[ReviewRow]:
+    no_store(response)
+    require_reviewer(account, request)
+    query = select(CommunityReport)
+    if status is not None:
+        query = query.where(CommunityReport.status == status)
+    rows = await db.scalars(query.order_by(CommunityReport.created_at.desc(), CommunityReport.id.desc())
+                            .limit(limit).offset(offset))
+    return [ReviewRow.model_validate(row) for row in rows]
+
+
+@router.put("/moderation/reports/{report_id}", response_model_exclude_none=True)
+async def review_report(report_id: UUID, payload: ReviewInput, db: DbSession, account: Member, request: Request) -> ReportOut:
+    require_reviewer(account, request)
+    row = await db.get(CommunityReport, report_id, with_for_update=True)
+    if row is None:
+        raise ApiError(404, "community_report_missing", "举报记录不存在。")
+    target_status = {"review": "reviewing", "hide": "resolved", "dismiss": "dismissed"}[payload.action]
+    if row.status in ("resolved", "dismissed") and row.status != target_status:
+        raise ApiError(409, "community_review_closed", "这条举报已处理。")
+    if row.status == target_status:
+        return ReportOut.model_validate(row)
+    if payload.action == "hide":
+        await lock_accounts(db, row.target_account)
+        if row.target_kind == "profile":
+            target = await db.get(CommunityProfile, row.target_id, with_for_update=True)
+            if target:
+                target.suspended = True
+        else:
+            post = await db.get(CommunityPost, row.target_id, with_for_update=True)
+            if post and post.status == "published":
+                post.status, post.updated_at = "removed", utc_now()
+        row.decision = "hide"
+    elif payload.action == "dismiss":
+        row.decision = "no_action"
+    row.status, row.updated_at, row.reviewer_id = target_status, utc_now(), account.id
+    await db.commit()
+    return ReportOut.model_validate(row)

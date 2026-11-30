@@ -17,5 +17,12 @@ export function useListViewport() {
     })
   })
   // #endif
-  return { listViewport, rememberViewport }
+  function restoreViewport(top: number) {
+    // #ifdef H5
+    requestAnimationFrame(() => {
+      if (listViewport.value) listViewport.value.$el.scrollTop = top
+    })
+    // #endif
+  }
+  return { listViewport, rememberViewport, restoreViewport, viewportTop: () => savedTop }
 }

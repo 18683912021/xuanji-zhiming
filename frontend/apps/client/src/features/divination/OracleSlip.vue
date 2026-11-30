@@ -1,0 +1,42 @@
+<script setup lang="ts">
+import { ref } from 'vue'
+import DetailDialog from '../../components/DetailDialog.vue'
+import { silkTexture } from '../../shared/artwork'
+import type { OracleResult } from './oracle'
+
+defineProps<{ result: OracleResult; sample?: boolean }>()
+const showingSource = ref(false)
+</script>
+
+<template>
+  <view class="oracle-slip">
+    <image class="slip-grain" :src="silkTexture" mode="aspectFill" aria-hidden="true" />
+    <view class="slip-mark"><text>{{ result.id || '签文' }} · {{ sample ? '本机示例' : result.topic_label || '原始签文' }}</text></view>
+    <text class="slip-title">{{ result.title }}</text>
+    <text class="slip-verse">{{ result.verse }}</text>
+    <view class="slip-section"><text class="slip-label">白话释义</text><text>{{ result.reading }}</text></view>
+    <view v-if="result.reflection" class="slip-section"><text class="slip-label">留给自己的一问</text><text>{{ result.reflection }}</text></view>
+    <text v-if="result.fallback" class="slip-small">{{ result.topic_label }}暂无对应签文，本次从通用签库抽取。</text>
+    <button class="slip-source" @tap="showingSource = true">查看内容出处</button>
+  </view>
+  <DetailDialog v-if="showingSource" title="签文出处" category="占卜问签" return-label="返回签文" @close="showingSource = false">
+    <view class="stack">
+      <text class="gold">{{ result.source }}</text>
+      <text v-if="result.library_version">签库版本 {{ result.library_version }} · {{ result.id }}</text>
+      <text v-if="result.pool_label && !sample">本次从{{ result.pool_label }}签库的 {{ result.candidate_count }} 条候选中抽取。</text>
+      <text>签文及释义用于观察当下处境，给自己留下一条可以继续追问的线索。</text>
+    </view>
+  </DetailDialog>
+</template>
+
+<style scoped>
+.oracle-slip { position: relative; isolation: isolate; display: grid; gap: 17px; padding: clamp(22px, 4vw, 44px); color: #402735; border: 1px solid #b58a58; border-radius: 12px; background: radial-gradient(ellipse at 32% 0, #faebcd, #e9cfa3 72%, #d7b282); box-shadow: inset 0 0 0 4px #8c5e3529, 0 18px 38px #09060fa6; line-height: 1.75; }
+.slip-grain { position: absolute; z-index: -1; inset: 0; width: 100%; height: 100%; border-radius: inherit; opacity: .11; pointer-events: none; }
+.slip-mark { color: #653b45; font-size: 13px; letter-spacing: .09em; }
+.slip-title { font-family: var(--serif); font-weight: 700; font-size: clamp(30px, 5vw, 53px); line-height: 1.17; color: #512c39; text-shadow: 0 1px #fff3d8; }
+.slip-verse { padding-bottom: 15px; font-family: var(--serif); font-weight: 700; font-size: clamp(19px, 2.7vw, 28px); border-bottom: 1px solid #8b562d66; }
+.slip-section { display: grid; gap: 2px; }
+.slip-label { font-weight: 700; color: #612d3c; }
+.slip-source { justify-self: start; margin: 0; min-height: 44px; font-size: 14px; color: #573142; text-decoration: underline; }
+.slip-small { font-size: 13px; color: #583742; }
+</style>

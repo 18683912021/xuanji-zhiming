@@ -40,9 +40,8 @@ export const concerns: Concern[] = [
     id: 'relationships', title: '人际', glyph: '◎', description: '理清相处边界和沟通卡点',
     keywords: '同事 朋友 家人 沟通 社交 关系', question: '这次沟通是从哪里卡住的？我可以先确认哪一点？',
     actions: [
-      { title: '沟通关系牌阵', description: '适合朋友、同事或家人之间的相处问题', glyph: '✧', to: destination('divination', 'tarot', { spread: 'relationship', topic: 'relationships' }) },
       { title:'八字看关系', description:'选家人或朋友，逐对查看相处线索', glyph:'☯', to:destination('charts','bazi',{chapter:'relations',scene:'朋友'}) },
-      { title: '人际问签', description: '聚焦一次具体对话或一段相处', glyph: '籤', to: destination('divination', 'oracle', { topic: 'relationships' }) },
+      { title: '沟通关系牌阵', description: '适合朋友、同事或家人之间的相处问题', glyph: '✧', to: destination('divination', 'tarot', { spread: 'relationship', topic: 'relationships' }) },
       { title: '西洋合盘', description: '选择两份出生档案，打开双方星盘对照', glyph: '⊙', to: destination('charts', 'match-astro') },
     ],
   },
@@ -50,7 +49,6 @@ export const concerns: Concern[] = [
     id: 'choices', title: '选择', glyph: '䷀', description: '把两个选项摆开，看看各自的取舍',
     keywords: '决定 决策 纠结 两难 问事', question: '在选项 A 和 B 之间，我最需要比较的条件是什么？',
     actions: [
-      { title:'看十年大运', description:'把眼前的选择放回较长的阶段中看', glyph:'☯', to:destination('charts','bazi',{chapter:'decade'}) },
       { title: '两难选择牌阵', description: '分别看选项 A、选项 B 和决策依据', glyph: '✧', to: destination('divination', 'tarot', { spread: 'choices', topic: 'choices' }) },
       { title: '六爻问事', description: '围绕一件具体的事起卦，记录问题和卦象', glyph: '䷀', to: destination('divination', 'liuyao', { topic: 'choices' }) },
       { title: '占卜问签', description: '写下当下最想厘清的事，读一张原创签文', glyph: '籤', to: destination('divination', 'oracle', { topic: 'choices' }) },
@@ -62,7 +60,6 @@ export const concerns: Concern[] = [
     actions: [
       { title: '当下一张', description: '带着一个感受抽一张牌，找一个可以观察的小行动', glyph: '✧', to: destination('divination', 'tarot', { spread: 'single', topic: 'self' }) },
       { title: 'AI 解梦', description: '记录梦里印象最深的情节和醒来的感受', glyph: '☽', to: destination('divination', 'dream') },
-      { title:'看命盘特点', description:'对照日主、月令和藏干，认识自己的特点', glyph:'☯', to:destination('charts','bazi') },
       { title: '西洋本命盘', description: '用出生资料查看星体、宫位和相位', glyph: '⊙', to: destination('charts', 'astro') },
       { title: 'MBTI 测试', description: '通过情境题了解自己的性格偏好', glyph: '▦', to: destination('divination', 'mbti') },
     ],

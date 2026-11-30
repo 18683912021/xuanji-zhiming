@@ -1,5 +1,6 @@
 from functools import lru_cache
 from typing import Literal
+from uuid import UUID
 
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -18,6 +19,15 @@ class Settings(BaseSettings):
     session_days: int = Field(default=14, ge=1, le=30)
     db_pool_size: int = Field(default=4, ge=1, le=12)
     development_admin_password: SecretStr | None = None
+    community_reviewer_ids: tuple[UUID, ...] = ()
+    community_matching_enabled: bool | None = None
+    benefit_trial_enabled: bool = True
+    star_checkin_enabled: bool = True
+    star_invite_enabled: bool = True
+    commerce_catalog_enabled: bool | None = None
+    commerce_benefits_enabled: bool = True
+    commerce_demo_enabled: bool = False
+    commerce_demo_account_ids: tuple[UUID, ...] = ()
 
     auth_code_secret: SecretStr | None = None
     smtp_host: str = ""
@@ -36,6 +46,18 @@ class Settings(BaseSettings):
     ai_embedding_model: str = ""
     ai_timeout_seconds: int = Field(default=35, ge=5, le=90)
     ai_max_concurrent: int = Field(default=2, ge=1, le=4)
+
+    @property
+    def commerce_catalog_available(self) -> bool:
+        if self.commerce_catalog_enabled is None:
+            return self.environment == "development"
+        return self.commerce_catalog_enabled
+
+    @property
+    def matching_available(self) -> bool:
+        if self.community_matching_enabled is None:
+            return self.environment == "development"
+        return self.community_matching_enabled
 
     @property
     def development_admin_enabled(self) -> bool:

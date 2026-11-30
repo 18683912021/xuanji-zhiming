@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
-import SecurityPanel from '../../features/account/SecurityPanel.vue'
+import SecurityPanel from './SecurityPanel.vue'
 import type { Query } from '../../shared/navigation'
 
 const query = ref<Query>({})

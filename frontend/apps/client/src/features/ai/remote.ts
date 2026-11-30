@@ -1,4 +1,7 @@
-import { api, identity, live, streamPost } from '../../shared/api'
+import type { DreamContext } from '../divination/dream'
+import { ApiError, api, identity, live, streamPost } from '../../shared/api'
+import { shallowRef } from 'vue'
+import { projectRole, type RoleSnapshot } from './privateRoles'
 import { readings, fetchReading } from '../divination/records'
 import { officialRoles, readingContext, sessions, type Message, type Role, type Session } from './state'
 
@@ -7,33 +10,60 @@ interface ApiConversation {
   role: string
   title: string
   reading_id: string | null
+  dream_context?: DreamContext | null
   updated_at: string
+  archived?: boolean
+  role_snapshot?: RoleSnapshot
 }
 
 interface ApiTurn {
+  id: string
   client_message_id: string
+  attempt_id: string
   question: string
   status: 'running' | 'stopped' | 'failed' | 'complete'
-  reply: { text: string; citations: NonNullable<Message['citations']>; follow_up: string | null } | null
+  reply: { text: string; citations: NonNullable<Message['citations']>; follow_up: string | null
+    points?: Message['points']; needs_input?: boolean } | null
   error_code: string | null
   task: 'general' | 'reading'
 }
 
-export const roleKinds: Record<string, string[]> = {
-  astrologer: ['astro', 'dice'], tarot: ['tarot', 'daily'], diviner: ['liuyao', 'oracle', 'book'],
-  dream: ['dream'], report: ['astro', 'bazi', 'match-bazi', 'bazi-study'],
+const fallbackKinds: Record<string, string[]> = {
+  astrologer: ['astro', 'match-astro', 'astro-transit'], tarot: ['tarot', 'daily'], diviner: ['liuyao', 'oracle', 'dice', 'book'],
+  dream: ['dream'], report: ['astro', 'bazi', 'match-bazi', 'bazi-study', 'match-astro', 'astro-transit', 'advanced-astro'],
+}
+interface RemoteRole {
+  id: string
+  name: string
+  scope: string
+  reading_kinds: string[]
+  reading_labels: string[]
+  example?: string
+  model_available: boolean
+}
+export const remoteRoles = shallowRef<Record<string, RemoteRole>>({})
+export function roleKinds(role?: string) {
+  return role ? remoteRoles.value[role]?.reading_kinds || fallbackKinds[role] || [] : []
+}
+
+export async function refreshAgentRoles() {
+  if (!live) return
+  const values = await api<RemoteRole[]>('/ai/roles')
+  remoteRoles.value = Object.fromEntries(values.map(item => [item.id, item]))
 }
 
 export function cloudRole(role: string) {
-  return live && Object.prototype.hasOwnProperty.call(roleKinds, role)
+  return live && Object.prototype.hasOwnProperty.call(fallbackKinds, role)
 }
 
 function fromApi(value: ApiConversation, messages: Message[] = []): Session {
+  const snapshot = value.role_snapshot ? projectRole(value.role_snapshot) : undefined
   return {
-    id: value.id, roleId: value.role,
-    roleName: officialRoles.find((role) => role.id === value.role)?.name || value.role,
+    id: value.id, roleId: snapshot?.id || value.role, roleSnapshot: snapshot,
+    roleName: snapshot?.name || officialRoles.find((role) => role.id === value.role)?.name || value.role,
     title: value.title, context: readingContext(value.reading_id || undefined),
-    messages, updated: value.updated_at, online: true,
+    messages, updated: value.updated_at, online: true, archived: value.archived,
+    readingId: value.reading_id || undefined,
   }
 }
 
@@ -44,53 +74,98 @@ function setSession(value: Session) {
 
 function mapTurn(value: ApiTurn): Message {
   const citations = value.reply?.citations
-  const context = citations?.map((citation) => readingContext(citation.id)).find(Boolean)
+  const context = citations?.map((citation) => readingContext(citation.reading_id || citation.id)).find(Boolean)
   return {
     id: value.client_message_id, question: value.question,
-    status: value.status === 'running' ? 'stopped' : value.status,
+    status: value.status, attempt: value.attempt_id, serverId: value.id, errorCode: value.error_code,
     answer: value.reply?.text, citations, context, remote: true, task: value.task,
+    points: value.reply?.points, followUp: value.reply?.follow_up, needsInput: value.reply?.needs_input,
   }
 }
 
 export async function refreshConversations() {
+  await searchConversations(false, '', 0, 100)
+}
+
+export async function searchConversations(archived: boolean, search: string, offset: number, limit: number) {
   const user = identity.value
   if (!live || !user || user.is_guest) return
-  const items = await api<ApiConversation[]>('/ai/conversations?limit=100')
+  const items = await api<ApiConversation[]>('/ai/conversations?archived=' + archived + '&search=' + encodeURIComponent(search) + '&offset=' + offset + '&limit=' + limit)
   if (identity.value?.id !== user.id) return
   const old = sessions.state.value
   sessions.write([
-    ...items.map((item) => fromApi(item, old.find((value) => value.id === item.id)?.messages)),
-    ...old.filter((item) => !item.online),
+    ...items.map(item => {
+      const known = old.find(value => value.id === item.id)
+      return { ...fromApi(item, known?.messages), hasOlder: known?.hasOlder }
+    }),
+    ...old.filter(item => !items.some(value => value.id === item.id)),
   ])
+  return items.map(item => item.id)
 }
 
 export async function hydrateConversation(id: string) {
   const user = identity.value
   if (!live || !user || user.is_guest || !/^[a-f0-9-]{36}$/i.test(id)) return
+  const path = '/ai/conversations/' + id
   const [meta, turns] = await Promise.all([
-    api<ApiConversation>('/ai/conversations/' + id),
-    api<ApiTurn[]>('/ai/conversations/' + id + '/turns?limit=100'),
-  ])
+    api<ApiConversation>(path),
+    api<ApiTurn[]>(path + '/turns?limit=100'),
+  ]).catch(cause => {
+    if (identity.value?.id === user.id && cause instanceof ApiError && cause.code === 'conversation_not_found')
+      sessions.write(sessions.state.value.filter(item => item.id !== id))
+    throw cause
+  })
   if (meta.reading_id && !readings.state.value.some((item) => item.id === meta.reading_id))
     await fetchReading(meta.reading_id).catch(() => undefined)
-  if (identity.value?.id === user.id) setSession(fromApi(meta, turns.map(mapTurn)))
+  if (identity.value?.id === user.id) {
+    const previous = sessions.state.value.find(item => item.id === id)?.messages || []
+    const byId = new Map(turns.map(item => [item.client_message_id, mapTurn(item)]))
+    for (const message of previous) {
+      if (!byId.has(message.id) && !message.remote) byId.set(message.id, message)
+    }
+    setSession({ ...fromApi(meta, [...byId.values()]), hasOlder: turns.length === 100 })
+  }
 }
 
-export async function newRemoteSession(role: Role, readingId?: string) {
+export async function olderRemoteTurns(conversation: string, before: string) {
+  const rows = await api<ApiTurn[]>('/ai/conversations/' + conversation + '/turns?limit=30&before=' + before)
+  return rows.map(mapTurn)
+}
+
+export async function getRemoteTurn(conversation: string, message: string) {
+  return mapTurn(await api<ApiTurn>('/ai/conversations/' + conversation + '/turns/' + message))
+}
+
+export async function stopRemoteTurn(conversation: string, message: Message) {
+  return mapTurn(await api<ApiTurn>('/ai/conversations/' + conversation + '/turns/' + message.id + '/stop', {
+    method: 'PUT', body: { attempt_id: message.attempt },
+  }))
+}
+
+export async function newRemoteSession(role: Role, readingId?: string, dreamContext?: DreamContext) {
+  const owner = identity.value?.id
   const item = await api<ApiConversation>('/ai/conversations', {
-    method: 'POST', body: { role: role.id, reading_id: readingId, title: readingContext(readingId)?.title },
+    method: 'POST', body: {
+      role: role.domain || role.id, private_role_id: role.privateRole ? role.id : undefined,
+      reading_id: readingId, dream_context: dreamContext, title: readingContext(readingId)?.title,
+    },
   })
+  if (identity.value?.id !== owner) throw new ApiError(401, 'session_changed', '登录状态已变更，请重新打开会话。')
   return setSession(fromApi(item))
 }
 
-export async function updateRemoteSession(item: Session, change: { reading_id?: string | null; title?: string }) {
+export async function updateRemoteSession(item: Session, change: { reading_id?: string | null; title?: string; archived?: boolean }) {
+  const owner = identity.value?.id
   const value = await api<ApiConversation>('/ai/conversations/' + item.id, { method: 'PUT', body: change })
-  return setSession(fromApi(value, item.messages))
+  if (identity.value?.id !== owner) return
+  const latest = sessions.state.value.find(session => session.id === item.id)
+  return setSession({ ...fromApi(value, latest?.messages || item.messages), hasOlder: latest?.hasOlder ?? item.hasOlder })
 }
 
 export async function removeRemoteSession(id: string) {
+  const owner = identity.value?.id
   await api('/ai/conversations/' + id, { method: 'DELETE' })
-  sessions.write(sessions.state.value.filter((item) => item.id !== id))
+  if (identity.value?.id === owner) sessions.write(sessions.state.value.filter(item => item.id !== id))
 }
 
 export function sendRemoteTurn(

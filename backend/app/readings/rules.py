@@ -1,4 +1,5 @@
 import json
+import re
 import secrets
 from datetime import date
 from pathlib import Path
@@ -17,28 +18,12 @@ with Path(__file__).with_name("tarot_catalog.json").open(encoding="utf-8") as fi
     tarot_catalog = json.load(file)
 spreads = {spread["id"]: spread for spread in tarot_catalog["spreads"]}
 cards = tarot_catalog["cards"]
-DICE_PLANETS = (
-    "太阳",
-    "月亮",
-    "水星",
-    "金星",
-    "火星",
-    "木星",
-    "土星",
-    "天王星",
-    "海王星",
-    "冥王星",
-)
-BOOK_PAGES = (
-    "今天先做一件可逆的小事。",
-    "从对方的角度重新说一遍。",
-    "让问题具体到一个日期。",
-    "给自己一天重新观察。",
-    "先问一个真正想知道的问题。",
-    "把手上已有的线索列出来。",
-    "暂时留一个备选方案。",
-    "记下什么会让你改变主意。",
-)
+with Path(__file__).with_name("light_catalog.json").open(encoding="utf-8") as file:
+    light_catalog = json.load(file)
+dice_catalog = light_catalog["dice"]
+book_catalog = light_catalog["book"]
+DICE_VERSION = dice_catalog["version"]
+BOOK_VERSION = book_catalog["version"]
 
 TRIGRAMS = ("111", "110", "101", "100", "011", "010", "001", "000")
 HEXAGRAMS = (
@@ -53,6 +38,12 @@ HEXAGRAMS = (
 )
 YAO_LABELS = {6: "老阴", 7: "少阳", 8: "少阴", 9: "老阳"}
 YAO_NAMES = ("初爻", "二爻", "三爻", "四爻", "五爻", "上爻")
+TAROT_THREADS = {
+    "relationship": "从自己的感受开始：「{}」。把「{}」当作和对方核实的线索。下次开口时，可以用「{}」来准备第一句话。",
+    "choices": "看选项 A 时，先想想「{}」；看选项 B 时，留意「{}」。最后用「{}」作为共同的比较角度，给两个选项各写一个现实例子。",
+    "review": "回顾进展时，用「{}」找一个实例。遇到阻力时，再想想「{}」。下一步可以围绕「{}」做一次小尝试。",
+    "timeline": "回头看，「{}」和哪段经历相呼应？此刻用「{}」核对眼前的处境。若沿用目前的做法，下次回顾时再观察「{}」。",
+}
 
 
 def zodiac(sign_id: str) -> dict:
@@ -89,31 +80,45 @@ def draw_tarot(
     return {"spread": spread, "cards": result}
 
 
-def draw_oracle() -> dict:
-    index = secrets.randbelow(len(catalog["verses"]))
-    return {"index": index, **catalog["verses"][index], "source": "玄机知命原创签文"}
+def tarot_thread(result: dict) -> str:
+    template = TAROT_THREADS.get(result["spread"]["id"])
+    if template is None or len(result["cards"]) != 3:
+        return ""
+    return template.format(*(re.split(r"[，。；！？]", card["meaning"], maxsplit=1)[0] for card in result["cards"]))
 
 
 def roll_dice() -> dict:
-    planet = secrets.randbelow(len(DICE_PLANETS))
-    sign = secrets.choice(tuple(signs))
+    planet_index = secrets.randbelow(len(dice_catalog["planets"]))
+    planet = dice_catalog["planets"][planet_index]
+    sign = secrets.choice(dice_catalog["signs"])
+    house = secrets.choice(dice_catalog["houses"])
     return {
-        "planet_index": planet,
-        "planet": DICE_PLANETS[planet],
-        "sign": sign,
-        "sign_name": signs[sign]["name"],
-        "house": secrets.randbelow(12) + 1,
+        "planet_index": planet_index,
+        "planet": planet["label"],
+        "sign": sign["id"],
+        "sign_name": sign["label"],
+        "house": int(house["id"]),
+        "mapping_version": DICE_VERSION,
+        "faces": [planet, sign, house],
     }
 
 
-def open_book(previous_answer: str | None = None) -> dict:
-    return {"answer": secrets.choice([page for page in BOOK_PAGES if page != previous_answer])}
+def open_book(previous_answer: str | None = None, previous_entry_id: str | None = None) -> dict:
+    entry = secrets.choice([
+        page for page in book_catalog["entries"]
+        if page["id"] != previous_entry_id and page["text"] != previous_answer
+    ])
+    return {"answer": entry["text"], "entry_id": entry["id"], "content_version": BOOK_VERSION}
 
 
 def hexagram(lines: list[int]) -> str:
     lower = "".join(str(value % 2) for value in lines[:3])
     upper = "".join(str(value % 2) for value in lines[3:])
     return HEXAGRAMS[TRIGRAMS.index(upper)][TRIGRAMS.index(lower)]
+
+
+def changed_yao(lines: list[int]) -> list[int]:
+    return [{6: 7, 9: 8}.get(value, value) for value in lines]
 
 
 def cast_liuyao(lines: list[int] | None) -> dict:
@@ -124,7 +129,7 @@ def cast_liuyao(lines: list[int] | None) -> dict:
     )
     values = lines if lines is not None else [sum(group) for group in coins]
     moving = [index for index, value in enumerate(values, start=1) if value in (6, 9)]
-    changed = [{6: 7, 9: 8}.get(value, value) for value in values]
+    changed = changed_yao(values)
     return {
         "lines": [
             {
@@ -143,7 +148,8 @@ def cast_liuyao(lines: list[int] | None) -> dict:
 
 
 def calendar_day(day: date) -> dict:
-    lunar = Solar.fromYmd(day.year, day.month, day.day).getLunar()
+    solar = Solar.fromYmd(day.year, day.month, day.day)
+    lunar = solar.getLunar()
     return {
         "date": day.isoformat(),
         "lunar": {
@@ -154,5 +160,13 @@ def calendar_day(day: date) -> dict:
             "label": lunar.getMonthInChinese() + "月" + lunar.getDayInChinese(),
         },
         "solar_term": lunar.getJieQi() or None,
+        "mansion": {
+            "name": lunar.getXiu(),
+            "group": lunar.getGong() + "方" + lunar.getShou(),
+            "luminary": lunar.getZheng(),
+            "animal": lunar.getAnimal(),
+            "basis": "traditional_civil_day_v1",
+        },
         "festivals": lunar.getFestivals(),
+        "gregorian_festivals": solar.getFestivals(),
     }

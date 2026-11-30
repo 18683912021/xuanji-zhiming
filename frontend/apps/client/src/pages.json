@@ -5,13 +5,17 @@
     { "path": "pages/today/index", "style": { "navigationBarTitleText": "今日" } },
     { "path": "pages/ai/index", "style": { "navigationBarTitleText": "AI 对话" } },
     { "path": "pages/account/index", "style": { "navigationBarTitleText": "我的" } },
+    // #ifndef MP-WEIXIN
     { "path": "pages/charts/index", "style": { "navigationBarTitleText": "命盘" } },
     { "path": "pages/divination/index", "style": { "navigationBarTitleText": "占卜" } },
     { "path": "pages/social/index", "style": { "navigationBarTitleText": "关系与消息" } },
     { "path": "pages/commerce/index", "style": { "navigationBarTitleText": "权益与商城" } },
+    // #endif
     { "path": "pages/login/index", "style": { "navigationBarTitleText": "登录 · 玄机知命" } },
-    { "path": "pages/register/index", "style": { "navigationBarTitleText": "注册 · 玄机知命" } },
-    { "path": "pages/security/index", "style": { "navigationBarTitleText": "账号安全 · 玄机知命" } }
+    { "path": "pages/register/index", "style": { "navigationBarTitleText": "注册 · 玄机知命" } }
+    // #ifndef MP-WEIXIN
+    ,{ "path": "pages/security/index", "style": { "navigationBarTitleText": "账号安全 · 玄机知命" } }
+    // #endif
     // #ifdef MP-WEIXIN
     ,{ "path": "pages/tabs/explore", "style": { "navigationBarTitleText": "探索" } },
     { "path": "pages/tabs/today", "style": { "navigationBarTitleText": "今日" } },
@@ -20,6 +24,13 @@
     // #endif
   ],
   // #ifdef MP-WEIXIN
+  "subPackages": [
+    { "root": "pages/security", "pages": [{ "path": "index", "style": { "navigationBarTitleText": "账号安全 · 玄机知命" } }] },
+    { "root": "pages/charts", "pages": [{ "path": "index", "style": { "navigationBarTitleText": "命盘" } }] },
+    { "root": "pages/divination", "pages": [{ "path": "index", "style": { "navigationBarTitleText": "占卜" } }] },
+    { "root": "pages/social", "pages": [{ "path": "index", "style": { "navigationBarTitleText": "关系与消息" } }] },
+    { "root": "pages/commerce", "pages": [{ "path": "index", "style": { "navigationBarTitleText": "权益与商城" } }] }
+  ],
   "tabBar": {
     "custom": true,
     "color": "#B9AFC9",

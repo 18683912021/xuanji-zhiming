@@ -5,7 +5,7 @@ from functools import lru_cache
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Header
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 
@@ -15,7 +15,8 @@ from app.core.db import DbSession
 from app.core.errors import ApiError
 from app.readings.bazi import TERM_ZONE, BirthInput, build_bazi
 from app.readings.bazi_study import SCENES, VERSION, build_study, term_year
-from app.readings.router import ReadingOut, owned_reading, save_reading
+from app.readings.models import Reading
+from app.readings.router import ReadingOut, check_replay, owned_reading, save_reading
 
 router = APIRouter(tags=["八字运势"])
 EXAMPLES = {
@@ -63,6 +64,7 @@ def chart_for(birth_json, gender, precision, boundary, longitude):
             longitude=longitude,
         ),
         "birth_snapshot": birth.model_dump(mode="json"),
+        "birth_gender": gender,
     }
 
 
@@ -100,7 +102,32 @@ def example(opts: StudyInput):
 
 
 @router.post("/readings/bazi-study")
-async def study(opts: StudyInput, db: DbSession, account: Member) -> ReadingOut:
+async def study(
+    opts: StudyInput, db: DbSession, account: Member,
+    key: Annotated[str | None, Header(alias="Idempotency-Key", min_length=1, max_length=72)] = None,
+) -> ReadingOut:
+    year = opts.year if opts.chapter == "annual" else None
+    cycle = opts.cycle if opts.chapter == "decade" else None
+    scene = opts.scene if len(opts.members) > 1 else "日常相处"
+    source = {
+        "members": opts.members,
+        "chapter": opts.chapter,
+        "scene": scene,
+        "year": year,
+        "cycle": cycle,
+        "source_id": str(opts.source_id) if opts.source_id else None,
+        "boundary": opts.boundary,
+        "longitudes": opts.longitudes,
+    }
+    if key is not None:
+        previous = await db.scalar(
+            select(Reading).where(
+                Reading.account_id == account.id, Reading.kind == "bazi-study",
+                Reading.idempotency_key == key,
+            )
+        )
+        if previous is not None:
+            return check_replay(previous, source)
     if opts.source_id:
         original = await owned_reading(db, account, opts.source_id)
         if original.kind != "bazi-study":
@@ -132,16 +159,6 @@ async def study(opts: StudyInput, db: DbSession, account: Member) -> ReadingOut:
                 )
             )
     now = datetime.now(TERM_ZONE).replace(tzinfo=None)
-    year = opts.year if opts.chapter == "annual" else None
-    cycle = opts.cycle if opts.chapter == "decade" else None
-    scene = opts.scene if len(members) > 1 else "日常相处"
-    source = {
-        "members": opts.members,
-        "chapter": opts.chapter,
-        "scene": scene,
-        "year": year,
-        "cycle": cycle,
-    }
     # Include the active interval, rather than the request timestamp, in reusable snapshot keys.
     active = next(
         (
@@ -158,13 +175,14 @@ async def study(opts: StudyInput, db: DbSession, account: Member) -> ReadingOut:
         term_year(now) if year is None and opts.chapter == "annual" else None,
         active if opts.chapter == "decade" else None,
     ]
-    key = hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    legacy_key = hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     return await save_reading(
         db,
         account,
         "bazi-study",
-        key,
+        key or legacy_key,
         source,
         VERSION,
         lambda: build_study(members, opts.chapter, year, cycle, scene, now),
+        context={"source_reading_id": source["source_id"]},
     )

@@ -48,6 +48,7 @@ class SessionOut(BaseModel):
     access_token: str | None = None
     expires_in: int
     handoff_reading_id: str | None = None
+    invitation: Literal["credited", "inactive", "existing"] | None = None
 
 
 def account_out(account: Account) -> AccountOut:

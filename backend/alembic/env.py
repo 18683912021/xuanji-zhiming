@@ -6,9 +6,13 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from alembic import context
 from app.accounts import models as account_models  # noqa: F401
 from app.agent import models as agent_models  # noqa: F401
+from app.benefits import models as benefit_models  # noqa: F401
+from app.community import match_models  # noqa: F401
+from app.community import models as community_models  # noqa: F401
 from app.core.config import get_settings
 from app.core.db import Base, UTCDateTime
 from app.readings import models as reading_models  # noqa: F401
+from app.social import pairing_models  # noqa: F401
 
 
 def render_item(kind, item, autogen_context):

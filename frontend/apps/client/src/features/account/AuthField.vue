@@ -7,6 +7,7 @@ withDefaults(defineProps<{
   modelValue: string
   placeholder?: string
   hint?: string
+  autocomplete?: string
   kind?: 'text' | 'password' | 'number'
   limit?: number
 }>(), { kind: 'text', limit: 128 })
@@ -22,6 +23,13 @@ function input(event: Event) {
   <view class="credential-field">
     <label class="credential-label" :for="id">{{ label }}</label>
     <view class="credential-input">
+      <!-- #ifdef H5 -->
+      <input :id="id" :value="modelValue" :placeholder="placeholder" :autocomplete="autocomplete"
+        :aria-label="label" :aria-describedby="hint ? id + '-hint' : undefined"
+        :type="kind === 'password' && !revealed ? 'password' : 'text'"
+        :inputmode="kind === 'number' ? 'numeric' : undefined" :maxlength="limit" @input="input" />
+      <!-- #endif -->
+      <!-- #ifdef MP-WEIXIN -->
       <input
         :id="id" :value="modelValue" :aria-label="label" :placeholder="placeholder"
         :type="kind === 'number' ? 'number' : 'text'" :password="kind === 'password' && !revealed"
@@ -29,13 +37,14 @@ function input(event: Event) {
         :confirm-type="kind === 'password' ? 'go' : 'next'"
         @input="input" @confirm="$emit('confirm')"
       />
-      <button v-if="kind === 'password'" class="credential-reveal"
+      <!-- #endif -->
+      <button v-if="kind === 'password'" class="credential-reveal" role="button" tabindex="0" @keydown.enter.prevent="revealed = !revealed" @keydown.space.prevent="revealed = !revealed"
         :aria-label="(revealed ? '隐藏' : '显示') + label" @tap="revealed = !revealed">
         {{ revealed ? '隐藏' : '显示' }}
       </button>
       <slot />
     </view>
-    <text v-if="hint" class="credential-hint">{{ hint }}</text>
+    <text v-if="hint" :id="id + '-hint'" class="credential-hint">{{ hint }}</text>
   </view>
 </template>
 

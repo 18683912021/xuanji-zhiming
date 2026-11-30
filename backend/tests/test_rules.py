@@ -43,6 +43,82 @@ def test_liuyao_preserves_bottom_first_order_and_static_hexagram():
     assert [sum(group) for group in tossed["coins"]] == [line["value"] for line in tossed["lines"]]
 
 
+def test_every_moving_yao_flips_only_its_own_position():
+    for still, moving, change in ((7, 9, 8), (8, 6, 7)):
+        for index in range(6):
+            entered = [still] * 6
+            entered[index] = moving
+            expected = [still] * 6
+            expected[index] = change
+            assert rules.changed_yao(entered) == expected
+            cast = cast_liuyao(entered)
+            assert cast["moving_lines"] == [index + 1]
+            assert cast["changed_hexagram"] == hexagram(expected)
+
+
+def test_star_dice_cover_all_twelve_versioned_faces(monkeypatch):
+    outputs = []
+    for index in range(12):
+        monkeypatch.setattr(rules.secrets, "randbelow", lambda size, n=index: n)
+        monkeypatch.setattr(rules.secrets, "choice", lambda values, n=index: values[n])
+        item = rules.roll_dice()
+        assert item["mapping_version"] == rules.DICE_VERSION
+        assert item["house"] == index + 1
+        assert [face["label"] for face in item["faces"]] == [item["planet"], item["sign_name"], f"第{index + 1}宫"]
+        outputs.append(item["faces"])
+    assert all(len({item[die]["id"] for item in outputs}) == 12 for die in range(3))
+
+
+def test_book_excludes_previous_id_and_legacy_text(monkeypatch):
+    monkeypatch.setattr(rules.secrets, "choice", lambda pages: pages[0])
+    first = rules.open_book()
+    assert first["entry_id"] and first["content_version"] == rules.BOOK_VERSION
+    next_page = rules.open_book(previous_entry_id=first["entry_id"])
+    assert next_page["entry_id"] != first["entry_id"]
+    assert rules.open_book(previous_answer=first["answer"]) == next_page
+
+
+def test_calendar_uses_same_phase_id_on_different_local_dates():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from app.readings.calendar import calendar_month
+
+    china = calendar_month(2026, 2, ZoneInfo("Asia/Shanghai"))
+    utc = calendar_month(2026, 2, ZoneInfo("UTC"))
+    china_full = next(item for item in china["events"] if item["name"] == "望（满月）")
+    utc_full = next(item for item in utc["events"] if item["name"] == "望（满月）")
+    assert china_full["id"] == utc_full["id"]
+    assert china_full["date"] == "2026-02-02"
+    assert utc_full["date"] == "2026-02-01"
+    # Hong Kong Observatory Almanac 2026, February: 2 February 06:09 HKT.
+    assert abs((datetime.fromisoformat(china_full["local"]) - datetime.fromisoformat("2026-02-02T06:09:00+08:00")).total_seconds()) < 60
+
+
+def test_calendar_keeps_lunar_leap_and_statutory_days_separate():
+    from datetime import date
+    from zoneinfo import ZoneInfo
+
+    from app.readings.calendar import calendar_detail, calendar_terms
+
+    china = ZoneInfo("Asia/Shanghai")
+    tokyo = ZoneInfo("Asia/Tokyo")
+    leap = calendar_detail(date(2020, 5, 23), china)
+    assert leap["lunar"]["leap_month"] and leap["lunar"]["day"] == 1
+    assert leap["holiday_source"] is None
+    spring = calendar_detail(date(2026, 2, 17), china)
+    assert (spring["lunar"]["month"], spring["lunar"]["day"]) == (1, 1)
+    assert spring["holiday"] == {"kind": "holiday", "name": "春节"}
+    assert spring["moon_phase"]["basis"] == "local_noon"
+    assert any(event["name"] == "朔（新月）" and event["local"][11:16] != "12:00" for event in spring["events"])
+    assert calendar_detail(date(2027, 1, 31), china)["holiday"] == {"kind": "work", "name": "春节"}
+    rain_china = next(item for item in calendar_terms(2026, china)["events"] if item["name"] == "雨水")
+    rain_tokyo = next(item for item in calendar_terms(2026, tokyo)["events"] if item["name"] == "雨水")
+    assert rain_china["id"] == rain_tokyo["id"]
+    assert rain_china["date"] == "2026-02-18" and rain_tokyo["date"] == "2026-02-19"
+    assert len(calendar_terms(1901, china)["events"]) == len(calendar_terms(2099, china)["events"]) == 24
+
+
 def test_bazi_reference_and_unknown_time():
     birth = BirthInput(year=2022, month=8, day=28, birth_time="01:50")
     chart = build_bazi(birth)
@@ -263,6 +339,80 @@ def test_natal_calculation_uses_real_positions_cusps_and_timezone():
     assert sidereal["ayanamsa"] == "lahiri"
     assert all(cusp % 30 == 0 for cusp in sidereal["cusps"])
     assert sidereal["planets"][1]["longitude"] != moon["longitude"]
+
+
+@pytest.mark.parametrize(
+    ("clock", "gender", "soul", "body", "element", "placements"),
+    [
+        ("00:30", "male", "寅", "寅", "火六局", "天梁子 廉贞丑 七杀丑 天同辰 武曲巳 破军巳 太阳午 天府未 天机申 太阴申 紫微酉 贪狼酉 巨门戌 天相亥"),
+        ("01:30", "female", "丑", "卯", "水二局", "天机子 紫微丑 破军丑 天府卯 太阴辰 廉贞巳 贪狼巳 巨门午 天相未 天同申 天梁申 武曲酉 七杀酉 太阳戌"),
+    ],
+)
+def test_ziwei_matches_traditional_examples_and_independent_star_placements(clock, gender, soul, body, element, placements):
+    from app.readings.ziwei import build_ziwei
+
+    # 《紫微斗数全书》卷二 “安身命例” plus ZHENYI-ORG/zhenyi-ziwei (30de6e9), fixed branch input.
+    birth = BirthInput(year=1984, month=2, day=2, birth_time=clock)
+    chart = build_ziwei(birth, gender, "midnight", "split_after_15", date(2026, 11, 30))
+    assert [chart["palaces"][chart[key]]["branch"] for key in ("soul_palace", "body_palace")] == [soul, body]
+    assert chart["element"] == element
+    assert sorted(star["name"] + palace["branch"] for palace in chart["palaces"] for star in palace["major"]) == sorted(placements.split())
+    assert {item["kind"]: item["star"] for item in chart["transformations"]} == {"禄": "廉贞", "权": "破军", "科": "武曲", "忌": "太阳"}
+    assert chart["period"]["yearly"]["stem"] == "丙"
+
+
+def test_ziwei_leap_month_late_rat_and_nominal_year_are_explicit():
+    from app.core.errors import ApiError
+    from app.readings.ziwei import build_ziwei
+
+    target = date(2026, 2, 17)
+    late = BirthInput(year=1984, month=2, day=2, birth_time="23:30")
+    same = build_ziwei(late, "male", "midnight", "split_after_15", target)
+    next_day = build_ziwei(late, "male", "late_zi", "split_after_15", target)
+    assert same["input"]["hour_index"] == next_day["input"]["hour_index"] == 12
+    assert same["input"]["effective_date"] == "1984-02-02"
+    assert next_day["input"]["effective_date"] == "1984-02-03"
+    assert same["lunar_parts"]["lunarDay"] == 1 and next_day["lunar_parts"]["lunarDay"] == 2
+    assert same["palaces"] != next_day["palaces"]
+    leap = BirthInput(year=2023, month=2, day=16, calendar="lunar", leap_month=True, birth_time="03:00")
+    split = build_ziwei(leap, "female", "midnight", "split_after_15", target)
+    unsplit = build_ziwei(leap, "female", "midnight", "same_month", target)
+    assert split["input"]["date"] == unsplit["input"]["date"] == "2023-04-06"
+    assert split["palace_month"] == 3 and unsplit["palace_month"] == 2
+    assert split["soul_palace"] != unsplit["soul_palace"]
+    assert split["period"]["year"] == 2026 and split["period"]["year_start"] == "2026-02-17"
+    with pytest.raises(ApiError, match="补充出生时刻"):
+        build_ziwei(leap.model_copy(update={"birth_time": None}), "female", "midnight", "same_month", target)
+
+
+def test_natal_date_range_preserves_unknown_time_and_reference_frame():
+    from app.readings.astro import AstroInput, aspect_between, build_astro
+
+    assert aspect_between(359, 1) == (2, 0, "合相", 2)
+    payload = AstroInput(birth=BirthInput(year=2000, month=1, day=1, timezone="Europe/London"), extras=True, node_type="mean")
+    chart = build_astro(payload)
+    assert chart["mode"] == "date" and chart["utc"] is None
+    assert chart["utc_start"] == "2000-01-01T00:00:00+00:00" and chart["utc_end"] == "2000-01-01T23:59:59+00:00"
+    assert chart["ascendant"] is chart["midheaven"] is None
+    assert chart["cusps"] == chart["aspects"] == []
+    assert all(body["house"] is None and body["longitude"] is None for body in chart["planets"])
+    moon = next(body["range"] for body in chart["planets"] if body["id"] == "moon")
+    # Horizons 301, apparent geocentric ecliptic longitude at 2000-01-01 12:00 UTC.
+    assert moon["from"] < 223.323786 < moon["to"]
+    assert chart["planets"][-1]["id"] == "mean_node" and chart["node_type"] == "mean"
+
+
+def test_transit_search_detects_wrap_and_repeat_contacts_without_false_opposition():
+    from app.readings.astro_transit import crossing_times
+
+    assert list(crossing_times(lambda t: ((359 + 2*t) % 360, 2), 0, [0, 1])) == pytest.approx([.5])
+    assert list(crossing_times(lambda t: (178 + 4*t, 4), 0, [0, 1])) == []
+
+    def retrograde(t):
+        return (359 + (t-1)*(t-2)*(t-3) + 1) % 360, 3*t*t - 12*t + 11
+
+    brackets = [0, 2-(3**.5)/3, 2+(3**.5)/3, 4]
+    assert list(crossing_times(retrograde, 0, brackets)) == pytest.approx([1, 2, 3])
 
 
 def test_placidus_high_latitude_requires_explicit_house_change():

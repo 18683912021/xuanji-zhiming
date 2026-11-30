@@ -10,12 +10,13 @@ export function calendarDay(date: string) {
   return {
     lunar: lunar.getMonthInChinese() + '月' + lunar.getDayInChinese(),
     term: lunar.getJieQi(),
+    mansion: lunar.getXiu(),
     season: lunar.getJieQi() || lunar.getPrevJieQi(true).getName(),
     moon: phase,
     yi: lunar.getDayYi().slice(0, 8),
     ji: lunar.getDayJi().slice(0, 8),
     zodiac: lunar.getDayShengXiao(),
-    holiday: solar.getFestivals().join('、'),
+    holiday: [...new Set([...lunar.getFestivals(), ...solar.getFestivals()])].join('、'),
     weekday: ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][parseDate(date).getDay()]!,
   }
 }
@@ -30,13 +31,12 @@ export function monthDays(value: string) {
   const firstKey = dateKey(first)
   return Array.from({ length: Math.ceil((size + delta) / 7) * 7 }, (_, index) => {
     const day = offsetDate(firstKey, index - delta)
-    const lunar = calendarDay(day)
+    const lunar = Solar.fromDate(parseDate(day)).getLunar()
     return {
       day,
       number: Number(day.slice(-2)),
       current: day.slice(0, 7) === value.slice(0, 7),
-      term: lunar.term,
-      description: lunar.term || lunar.holiday || lunar.lunar.slice(-2),
+      description: lunar.getDay() === 1 ? lunar.getMonthInChinese() + '月' : lunar.getDayInChinese(),
     }
   })
 }
@@ -44,4 +44,9 @@ export function monthDays(value: string) {
 export function monthOffset(date: string, amount: number) {
   const current = parseDate(date)
   return dateKey(new Date(current.getFullYear(), current.getMonth() + amount, 1, 12))
+}
+
+export function supportedCalendarDate(value?: string): value is string {
+  return !!value && /^\d{4}-\d{2}-\d{2}$/.test(value) && value >= '1901-01-01' && value <= '2099-12-31'
+    && dateKey(parseDate(value)) === value
 }

@@ -30,10 +30,13 @@ interface SessionResult {
   account: Identity
   access_token: string | null
   handoff_reading_id?: string | null
+  invitation?: 'credited' | 'inactive' | 'existing' | null
 }
 export const identity = shallowRef<Identity | null>(null)
 let initialization: Promise<void> | undefined
 let guestRequest: Promise<Identity> | undefined
+let sessionRevision = 0
+let restoring = false
 
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string) {
@@ -82,8 +85,17 @@ function failure(status: number, body: unknown): ApiError {
   return new ApiError(status, detail?.code || 'request_failed', detail?.message || '服务请求失败，请稍后再试。')
 }
 
+function checkSession(error: ApiError, revision: number) {
+  if (revision === sessionRevision && error.status === 401
+    && ['session_expired', 'invalid_token', 'session_required'].includes(error.code)) {
+    clearIdentity()
+  }
+  return error
+}
+
 export async function api<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const url = endpoint(path)
+  const revision = sessionRevision
   // #ifdef H5
   {
     const controller = new AbortController()
@@ -94,9 +106,8 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
         body: options.body && JSON.stringify(options.body), signal: controller.signal,
       })
       if (res.status === 204) return undefined as T
-      const data = await res.json().catch(() => null)
-      if (!res.ok || data === null) throw failure(res.status, data)
-      return data as T
+      if (!res.ok) throw checkSession(failure(res.status, await res.json().catch(() => null)), revision)
+      return await res.json() as T
     } finally {
       clearTimeout(timer)
     }
@@ -109,7 +120,7 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
       timeout: 15000,
       success: ({ statusCode, data }) => {
         if (statusCode >= 200 && statusCode < 300) resolve(data as T)
-        else reject(failure(statusCode, data))
+        else reject(checkSession(failure(statusCode, data), revision))
       },
       fail: () => reject(failure(0, null)),
     })
@@ -227,6 +238,7 @@ function setIdentity(result: SessionResult) {
   // #ifdef MP-WEIXIN
   if (result.access_token) uni.setStorageSync(tokenKey, result.access_token)
   // #endif
+  sessionRevision++
   identity.value = result.account
   return result.account
 }
@@ -238,19 +250,30 @@ function transport(): 'web' | 'bearer' {
   return 'web'
 }
 
-export function restoreIdentity() {
+export function restoreIdentity(refresh = false) {
   if (!live) return Promise.resolve()
-  initialization ||= api<Identity>('/auth/session')
-    .then((user) => { identity.value = user })
-    .catch((error) => {
-      if (error instanceof ApiError && error.status === 401) uni.removeStorageSync(tokenKey)
+  if (refresh && !restoring) initialization = undefined
+  if (initialization) return initialization
+  const revision = sessionRevision
+  restoring = true
+  initialization = api<Identity>('/auth/session')
+    .then((user) => {
+      if (revision !== sessionRevision) return
+      if (identity.value?.id !== user.id) sessionRevision++
+      identity.value = user
     })
+    .catch((error) => {
+      if (error instanceof ApiError && error.status === 401) return
+      if (revision === sessionRevision) initialization = undefined
+    })
+    .finally(() => { restoring = false })
   return initialization
 }
 
 export async function requireVisitor() {
   await restoreIdentity()
   if (identity.value) return identity.value
+  if (!initialization) throw new ApiError(0, 'session_unavailable', '暂时无法确认当前会话，请恢复连接后重试。')
   guestRequest ||= api<SessionResult>('/auth/guest', {
     method: 'POST', body: { transport: transport() },
   }).then(setIdentity).finally(() => { guestRequest = undefined })
@@ -259,8 +282,9 @@ export async function requireVisitor() {
 
 export async function authenticate(
   mode: 'login' | 'register',
-  fields: { identifier: string; password: string } | { username: string; password: string; display_name?: string },
+  fields: { identifier: string; password: string } | { username: string; password: string; display_name?: string; invite_code?: string },
   carryReading?: string,
+  preserveGuest = true,
 ) {
   await restoreIdentity()
   if (guestRequest) await guestRequest
@@ -268,6 +292,7 @@ export async function authenticate(
   const result = await api<SessionResult>('/auth/' + mode, {
     method: 'POST', body: {
       ...fields, transport: transport(),
+      preserve_guest: mode === 'register' ? preserveGuest : undefined,
       carry_reading_id: mode !== 'register' && identity.value?.is_guest ? carryReading : undefined,
     },
   })
@@ -294,7 +319,7 @@ export async function resetPassword(email: string, code: string, password: strin
 function wechatCode(): Promise<string> {
   // #ifdef MP-WEIXIN
   return new Promise((resolve, reject) => {
-    const failed = () => reject(new Error('微信授权未完成，请重试。'))
+    const failed = () => reject(new ApiError(0, 'wechat_cancelled', '微信验证未完成，请重试或使用账号密码登录。'))
     uni.login({ provider: 'weixin', success: ({ code }) => code ? resolve(code) : failed(), fail: failed })
   })
   // #endif
@@ -303,11 +328,11 @@ function wechatCode(): Promise<string> {
   // #endif
 }
 
-export async function authenticateWechat(carryReading?: string) {
+export async function authenticateWechat(carryReading?: string, preserveGuest = true, inviteCode?: string) {
   await restoreIdentity()
   if (guestRequest) await guestRequest
   const result = await api<SessionResult>('/auth/wechat', {
-    method: 'POST', body: { code: await wechatCode(), carry_reading_id: carryReading },
+    method: 'POST', body: { code: await wechatCode(), carry_reading_id: carryReading, preserve_guest: preserveGuest, invite_code: inviteCode },
   })
   setIdentity(result)
   return result
@@ -342,6 +367,7 @@ export async function signOut() {
 }
 
 export function clearIdentity() {
+  sessionRevision++
   uni.removeStorageSync(tokenKey)
   identity.value = null
 }

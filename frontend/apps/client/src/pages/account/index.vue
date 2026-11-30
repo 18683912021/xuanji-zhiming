@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { onLoad } from '@dcloudio/uni-app'
+import { onLoad, onPageScroll, onShareAppMessage } from '@dcloudio/uni-app'
 import AccountPage from './AccountPage.vue'
-import { destination, go, type Query } from '../../shared/navigation'
+import { destination, go, urlFor, type Query } from '../../shared/navigation'
 
 const query = ref<Query>()
+const scrollTop = ref(0)
+onPageScroll(event => { scrollTop.value = event.scrollTop })
 onLoad((value) => {
   if (value?.view === 'login') {
     const { view: _view, bind, ...redirect } = value
@@ -14,8 +16,17 @@ onLoad((value) => {
   }
   query.value = value || {}
 })
+// #ifdef MP-WEIXIN
+onShareAppMessage(() => {
+  const id = query.value?.id
+  if (query.value?.view === 'share' && id && /^[0-9a-f-]{36}$/i.test(id)) {
+    return { title: '玄机知命 · 分享摘要', path: urlFor(destination('account', 'share', { id })) }
+  }
+  return { title: '玄机知命', path: urlFor(destination('home')) }
+})
+// #endif
 </script>
 
 <template>
-  <AccountPage v-if="query" :query="query" />
+  <AccountPage v-if="query" :query="query" :scroll-top="scrollTop" />
 </template>

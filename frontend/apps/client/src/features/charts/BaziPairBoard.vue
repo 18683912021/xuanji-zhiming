@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import BaziBoard from './BaziBoard.vue'
+import BaziPairRelations from './BaziPairRelations.vue'
 import type { BaziPair } from './baziPair'
 
 defineProps<{ pair: BaziPair }>()
@@ -18,15 +19,7 @@ const selected = ref<'first' | 'second'>('first')
       <text>{{ pair.second.chart.pillars[index]?.text }}</text>
     </view>
 
-    <view class="stack">
-      <text class="panel-head">双方干支关系</text>
-      <text class="muted small">以双方已确定的干支逐柱对照，列出天干五合、地支六合、六冲和六害。</text>
-      <view v-for="(item, index) in pair.relations" :key="index" class="pair-relation">
-        <text class="gold">{{ item.type }} · {{ item.pair }}</text>
-        <text class="muted small">甲方{{ item.left }} · 乙方{{ item.right }}</text>
-      </view>
-      <text v-if="!pair.relations.length" class="muted">已确定的柱中没有出现上述关系。</text>
-    </view>
+    <BaziPairRelations :relations="pair.relations" />
 
     <view class="chips">
       <button v-for="side in (['first', 'second'] as const)" :key="side" class="chip"
@@ -49,5 +42,4 @@ const selected = ref<'first' | 'second'>('first')
   overflow-wrap: anywhere;
 }
 .pair-heading { color: #f2d29d; font-weight: 600; }
-.pair-relation { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; }
 </style>

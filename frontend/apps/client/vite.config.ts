@@ -41,7 +41,9 @@ export default defineConfig((): UserConfig => {
   return {
     plugins: [uni(), preloadRouteComponents, ...(miniProgram ? [] : [webTarotAssets])],
     publicDir: miniProgram ? false : sharedAssets,
-    server: { proxy, fs: { allow: [searchForWorkspaceRoot(process.cwd()), fileURLToPath(new URL('../../../backend/app/readings/tarot_catalog.json', import.meta.url))] } },
+    server: { proxy, fs: { allow: [searchForWorkspaceRoot(process.cwd()),
+      ...['tarot_catalog.json', 'light_catalog.json', 'personality_v1.json'].map(name => fileURLToPath(new URL('../../../backend/app/readings/' + name, import.meta.url))),
+    ] } },
     preview: { proxy },
   }
 })

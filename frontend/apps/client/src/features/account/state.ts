@@ -1,10 +1,9 @@
 import { computed } from 'vue'
-import { accountStore, api, apiMessage, identity, live, signOut, type Identity } from '../../shared/api'
+import { ApiError, accountStore, api, apiMessage, identity, live, signOut, type Identity } from '../../shared/api'
 import { toast } from '../../shared/navigation'
 import { birthInput } from './birth'
 import { lunarDateToSolar } from '../charts/bazi'
 import { dateKey, localStore, makeId, readStorage } from '../../shared/storage'
-import type { Destination } from '../../shared/navigation'
 
 export interface Account {
   nickname: string
@@ -39,12 +38,9 @@ export interface JournalEntry {
   updated: string
   date: string
   sourceId?: string
+  orphanedSource?: boolean
 }
-export interface Favorite {
-  id: string
-  title: string
-  to: Destination
-}
+export { favorites, toggleFavorite } from './favorites'
 export interface SharedItem {
   id: string
   title: string
@@ -123,7 +119,6 @@ export const journal = accountStore<JournalEntry[]>(
     }
   }),
 )
-export const favorites = accountStore<Favorite[]>('favorites', [])
 export const shares = accountStore<SharedItem[]>('shares', [])
 export const feedback = accountStore<Feedback[]>('feedback', [])
 export const preferences = localStore('preferences', {
@@ -229,13 +224,14 @@ interface ApiJournal {
   title: string
   body: string
   reading_id: string | null
+  source_was_linked?: boolean
   updated_at: string
 }
 
 function journalFromApi(value: ApiJournal): JournalEntry {
   return {
     id: value.entry_date, date: value.entry_date, title: value.title, content: value.body,
-    sourceId: value.reading_id || undefined, updated: value.updated_at,
+    sourceId: value.reading_id || undefined, orphanedSource: Boolean(value.source_was_linked && !value.reading_id), updated: value.updated_at,
   }
 }
 
@@ -265,6 +261,10 @@ export async function refreshBirthProfiles() {
   return pending
 }
 
+export async function fetchBirthProfile(id: string) {
+  return profileFromApi(await api<ApiProfile>('/me/profiles/' + encodeURIComponent(id)))
+}
+
 export async function saveBirthProfile(profile: BirthProfile) {
   const owner = identity.value?.id
   let item = { ...profile, id: profile.id || makeId(), isDefault: Boolean(profile.isDefault || !profiles.state.value.length) }
@@ -288,7 +288,10 @@ export async function saveBirthProfile(profile: BirthProfile) {
   }
   if (!live || identity.value?.id === owner) {
     profileRequest = undefined
-    profiles.write([item, ...profiles.state.value.filter((existing) => existing.id !== item.id)])
+    const records = profiles.state.value
+    profiles.write(records.some(existing => existing.id === item.id)
+      ? records.map(existing => existing.id === item.id ? item : existing)
+      : [item, ...records])
   }
   return item
 }
@@ -313,15 +316,32 @@ export async function deleteBirthProfile(id: string) {
     return
   }
   const remaining = profiles.state.value.filter((item) => item.id !== id)
-  if (remaining.length && !remaining.some((item) => item.isDefault)) remaining[0] = { ...remaining[0]!, isDefault: true }
+  const oldest = remaining.at(-1)
+  if (oldest && !remaining.some((item) => item.isDefault)) {
+    remaining[remaining.length - 1] = { ...oldest, isDefault: true }
+  }
   profiles.write(remaining)
 }
 
-export async function storeJournal(entry: JournalEntry, onlineReading: boolean) {
+export async function fetchJournalDay(day: string) {
+  try {
+    return journalFromApi(await api<ApiJournal>('/me/journal/' + encodeURIComponent(day)))
+  } catch (cause) {
+    if (cause instanceof ApiError && cause.code === 'journal_not_found') return undefined
+    throw cause
+  }
+}
+
+export async function searchJournal(search: string, before?: string) {
+  const query = 'limit=30&q=' + encodeURIComponent(search) + (before ? '&before=' + encodeURIComponent(before) : '')
+  return (await api<ApiJournal[]>('/me/journal?' + query)).map(journalFromApi)
+}
+
+export async function storeJournal(entry: JournalEntry, onlineReading: boolean, detachSource = false) {
   const item = live ? journalFromApi(await api<ApiJournal>('/me/journal/' + entry.date, {
     method: 'PUT', body: {
       title: entry.title, body: entry.content,
-      reading_id: onlineReading ? entry.sourceId : undefined,
+      reading_id: onlineReading ? entry.sourceId : undefined, detach_source: detachSource,
     },
   })) : entry
   journal.write([item, ...journal.state.value.filter((existing) => existing.id !== item.id)])
@@ -331,15 +351,6 @@ export async function storeJournal(entry: JournalEntry, onlineReading: boolean) 
 export async function deleteJournal(entry: JournalEntry) {
   if (live) await api('/me/journal/' + entry.date, { method: 'DELETE' })
   journal.write(journal.state.value.filter((item) => item.id !== entry.id))
-}
-
-export function toggleFavorite(value: Favorite) {
-  const items = favorites.state.value
-  if (items.some((item) => item.id === value.id)) {
-    favorites.write(items.filter((item) => item.id !== value.id))
-  } else {
-    favorites.write([{ ...value }, ...items])
-  }
 }
 
 export function createShare(title: string, summary: string) {

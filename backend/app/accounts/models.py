@@ -1,7 +1,18 @@
 from datetime import date, datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import JSON, Computed, ForeignKey, String, Text, UniqueConstraint, Uuid, false, text
+from sqlalchemy import (
+    JSON,
+    Computed,
+    ForeignKey,
+    Index,
+    String,
+    Text,
+    UniqueConstraint,
+    Uuid,
+    false,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base, UTCDateTime, utc_now
@@ -79,6 +90,54 @@ class JournalEntry(Base):
     reading_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("readings.id", ondelete="SET NULL"), index=True
     )
+    source_was_linked: Mapped[bool] = mapped_column(default=False, server_default=text("0"))
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
+
+
+class AccountFeedback(Base):
+    __tablename__ = "account_feedback"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    account_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"), index=True)
+    category: Mapped[str] = mapped_column(String(24))
+    body: Mapped[str] = mapped_column(Text)
+    platform: Mapped[str | None] = mapped_column(String(16))
+    status: Mapped[str] = mapped_column(String(16), default="received")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
+
+
+class AccountFavorite(Base):
+    __tablename__ = "account_favorites"
+    __table_args__ = (Index("ix_account_favorites_recent", "account_id", "active", "updated_at"),)
+
+    account_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True)
+    category: Mapped[str] = mapped_column(String(12), primary_key=True)
+    target_id: Mapped[str] = mapped_column(String(96), primary_key=True)
+    target: Mapped[dict] = mapped_column(JSON)
+    title: Mapped[str] = mapped_column(String(120))
+    active: Mapped[bool]
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
+
+
+class AccountCalendarEvent(Base):
+    __tablename__ = "account_calendar_events"
+    __table_args__ = (Index("ix_account_calendar_events_recent", "account_id", "updated_at"),)
+
+    account_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True)
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    details: Mapped[dict] = mapped_column(JSON)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
+
+
+class PrivateWish(Base):
+    __tablename__ = "private_wishes"
+    __table_args__ = (Index("ix_private_wishes_account_changed", "account_id", "updated_at", "id"),)
+
+    account_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True)
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    creation_hash: Mapped[str] = mapped_column(String(64))
+    details: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
 
 

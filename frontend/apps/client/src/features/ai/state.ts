@@ -4,6 +4,7 @@ import { localStore, makeId, dateKey, readPreviousWebData } from '../../shared/s
 import { destination, type Destination } from '../../shared/navigation'
 import { readings, type ReadingSection } from '../divination/records'
 import { savedProfiles } from '../account/state'
+import type { ReportSource } from './reports'
 
 export interface Role {
   id: string
@@ -13,16 +14,11 @@ export interface Role {
   opening: string
   questions: string[]
   privateRole?: boolean
+  domain?: string
+  portrait?: string
+  version?: number
 }
 export const officialRoles: Role[] = [
-  {
-    id: 'astrologer',
-    name: 'AI 占星师',
-    glyph: '⊙',
-    specialty: '西洋本命盘与星骰',
-    opening: '你想先了解某个占星概念，还是带一份盘面来一起看？',
-    questions: ['怎样理解第七宫？', '可以从这份盘面看哪里？'],
-  },
   {
     id: 'tarot',
     name: 'AI 塔罗师',
@@ -35,9 +31,17 @@ export const officialRoles: Role[] = [
     id: 'diviner',
     name: 'AI 占卜师',
     glyph: '䷀',
-    specialty: '签文、卦象与动爻',
-    opening: '可以带上当次的问签或卦象，看看哪条线索更贴近你的处境。',
+    specialty: '六爻、问签与星骰',
+    opening: '可以带上本次卦象、签文或骰面，看看哪条线索更贴近你的问题。',
     questions: ['怎样区分本卦与变卦？', '动爻可以怎样理解？'],
+  },
+  {
+    id: 'astrologer',
+    name: 'AI 占星师',
+    glyph: '⊙',
+    specialty: '本命盘、比较盘和行运',
+    opening: '你想先了解某个占星概念，还是带一份盘面来一起看？',
+    questions: ['怎样理解第七宫？', '可以从这份盘面看哪里？'],
   },
   {
     id: 'dream',
@@ -57,12 +61,13 @@ export const officialRoles: Role[] = [
   },
 ]
 export const privateRoles = accountStore<Role[]>('roles', [])
-export const roles = computed(() => [...officialRoles, ...privateRoles.state.value])
+export const syncedRoles = accountStore<Role[]>('synced-roles', [])
+export const roles = computed(() => [...officialRoles, ...(live ? syncedRoles : privateRoles).state.value])
 export function roleForReading(kind?: string) {
   if (kind === 'daily' || kind === 'tarot') return 'tarot'
-  if (kind === 'oracle' || kind === 'liuyao' || kind === 'book') return 'diviner'
+  if (kind === 'oracle' || kind === 'liuyao' || kind === 'book' || kind === 'dice') return 'diviner'
   if (kind === 'dream') return 'dream'
-  if (kind === 'bazi' || kind === 'ziwei' || (kind === 'match-bazi' || kind === 'bazi-study')) return 'report'
+  if (kind === 'bazi' || kind === 'ziwei' || kind === 'match-bazi' || kind === 'bazi-study' || kind === 'advanced-astro') return 'report'
   return 'astrologer'
 }
 
@@ -79,20 +84,40 @@ export interface Message {
   question: string
   answer?: string
   context?: Context
-  status: 'complete' | 'stopped' | 'failed'
+  status: 'sending' | 'running' | 'unconfirmed' | 'complete' | 'stopped' | 'failed'
+  attempt?: string
+  serverId?: string
+  errorCode?: string | null
   remote?: boolean
   task?: 'general' | 'reading'
-  citations?: { id: string; title: string; source: string; version: string }[]
+  citations?: Citation[]
+  points?: { text: string; source_ids: string[] }[]
+  followUp?: string | null
+  needsInput?: boolean
+}
+export interface Citation {
+  id: string
+  title: string
+  source: string
+  version: string
+  reading_id?: string | null
+  pointer?: string | null
+  excerpt?: string | null
+  method?: string | null
 }
 export interface Session {
   id: string
   roleId: string
   roleName: string
+  roleSnapshot?: Role
   title: string
   context?: Context
   messages: Message[]
   updated: string
   online?: boolean
+  archived?: boolean
+  readingId?: string
+  hasOlder?: boolean
 }
 function previousSessions(): Session[] {
   const previous = readPreviousWebData<
@@ -135,57 +160,23 @@ export const remaining = computed(() =>
       },
 )
 
-export const reportTemplates = [
-  {
-    id: 'bazi',
-    name: '四柱与五行报告',
-    category: '八字',
-    description: '从日主、四柱和藏干整理当次命盘。',
-    sections: ['命盘概览', '四柱结构', '五行统计', '大运'],
-  },
-  {
-    id: 'match-bazi',
-    name: '八字合盘报告',
-    category: '八字',
-    description: '从两份已排好的命盘读取四柱、日主和双方干支关系。',
-    sections: ['甲方命盘', '乙方命盘', '双方干支对照'],
-  },
-  {
-    id: 'astro',
-    name: '本命星盘报告',
-    category: '占星',
-    description: '沿着行星、宫位和相位阅读盘面。',
-    sections: ['盘面概览', '重点配置', '延伸观察'],
-  },
-  {
-    id: 'ziwei',
-    name: '紫微十二宫报告',
-    category: '紫微',
-    description: '分宫查看传统主题、四化和当前流限。',
-    sections: ['命身与四化', '十二宫索引', '当前阶段'],
-  },
-  {
-    id: 'match',
-    name: '关系与合盘报告',
-    category: '关系',
-    description: '从双方输入查看关系价值与磨合主题。',
-    sections: ['双方资料', '关系主题', '沟通练习'],
-  },
-  {
-    id: 'review',
-    name: '近期自我观察报告',
-    category: '通用',
-    description: '从一次体验梳理主题和可复查的依据。',
-    sections: ['原始体验', '回顾要点', '下一步'],
-  },
-]
+export interface ReportEvidence {
+  id: string
+  label: string
+  excerpt: string
+}
+export interface ReportSection extends ReadingSection {
+  evidence?: ReportEvidence[]
+}
 export interface Report {
   id: string
   template: string
   title: string
   category: string
   source?: Context
-  sections: ReadingSection[]
+  sections: ReportSection[]
+  sourceMeta?: ReportSource
+  polish?: { text: string; evidence_ids: string[] }[]
   createdAt: string
   online?: boolean
 }
@@ -232,6 +223,7 @@ export function newSession(role: Role, context?: Context) {
     id: makeId(),
     roleId: role.id,
     roleName: role.name,
+    roleSnapshot: role.privateRole ? { ...role } : undefined,
     title: context?.title || role.name + ' · 新对话',
     context,
     messages: [],

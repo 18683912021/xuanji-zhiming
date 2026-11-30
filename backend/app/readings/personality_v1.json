@@ -1,0 +1,434 @@
+{
+  "version": "preference-28-v1",
+  "near_margin": 2,
+  "axes": [
+    {
+      "id": "energy",
+      "name": "精力来源",
+      "symbol": "☉",
+      "left": "E",
+      "right": "I",
+      "left_label": "在交流中恢复精力",
+      "right_label": "在独处中恢复精力"
+    },
+    {
+      "id": "information",
+      "name": "信息偏好",
+      "symbol": "◇",
+      "left": "S",
+      "right": "N",
+      "left_label": "先留意细节与事实",
+      "right_label": "先留意联系与可能"
+    },
+    {
+      "id": "decision",
+      "name": "判断依据",
+      "symbol": "△",
+      "left": "T",
+      "right": "F",
+      "left_label": "先比较标准与论据",
+      "right_label": "先考虑价值与感受"
+    },
+    {
+      "id": "pace",
+      "name": "行动节奏",
+      "symbol": "◴",
+      "left": "J",
+      "right": "P",
+      "left_label": "先定计划与节点",
+      "right_label": "保留调整的余地"
+    }
+  ],
+  "questions": [
+    {
+      "id": "energy-1",
+      "axis": "energy",
+      "prompt": "独处或聚会之后，你更常有哪种感受？",
+      "options": [
+        "长时间独处之后，我常想找人交流。",
+        "结束密集交流后，我需要一段独处。"
+      ],
+      "weight": 2,
+      "reverse": false
+    },
+    {
+      "id": "information-1",
+      "axis": "information",
+      "prompt": "读一份新材料时，什么先抓住你的注意？",
+      "options": [
+        "我更注意事实与细节。",
+        "我更注意联系与可能性。"
+      ],
+      "weight": 2,
+      "reverse": false
+    },
+    {
+      "id": "decision-1",
+      "axis": "decision",
+      "prompt": "做一项影响团队的决定，你通常先核对什么？",
+      "options": [
+        "做决定时我先比较规则与证据。",
+        "做决定时我先想受影响的人。"
+      ],
+      "weight": 2,
+      "reverse": false
+    },
+    {
+      "id": "pace-1",
+      "axis": "pace",
+      "prompt": "安排接下来几天时，你更喜欢什么样的日程？",
+      "options": [
+        "我喜欢早点排完时间表。",
+        "我喜欢给日程留出随机选择。"
+      ],
+      "weight": 2,
+      "reverse": false
+    },
+    {
+      "id": "energy-2",
+      "axis": "energy",
+      "prompt": "到了一个陌生场合，你通常怎样开始？",
+      "options": [
+        "我喜欢先观察周围再开口。",
+        "和陌生人活动时，我容易先开口。"
+      ],
+      "weight": 1,
+      "reverse": true
+    },
+    {
+      "id": "information-2",
+      "axis": "information",
+      "prompt": "碰到一个第一次做的任务，你更愿意从哪里开始？",
+      "options": [
+        "我喜欢先比较新的方法。",
+        "我喜欢先试一套成熟方法。"
+      ],
+      "weight": 1,
+      "reverse": true
+    },
+    {
+      "id": "decision-2",
+      "axis": "decision",
+      "prompt": "听到不同意见，你最先留意哪一点？",
+      "options": [
+        "我先听对方的感受。",
+        "我先检查理由是否一致。"
+      ],
+      "weight": 1,
+      "reverse": true
+    },
+    {
+      "id": "pace-2",
+      "axis": "pace",
+      "prompt": "准备开始任务时，哪种情况会让你更安心？",
+      "options": [
+        "保留几个可选方案时我更放松。",
+        "确认计划后我更放松。"
+      ],
+      "weight": 1,
+      "reverse": true
+    },
+    {
+      "id": "energy-3",
+      "axis": "energy",
+      "prompt": "想理清一个新想法时，你偏向哪种方式？",
+      "options": [
+        "想法与人讨论后，我会理解得更清楚。",
+        "写下想法后，我更能确定自己的想法。"
+      ],
+      "weight": 1,
+      "reverse": false
+    },
+    {
+      "id": "information-3",
+      "axis": "information",
+      "prompt": "事后回想一个地方，你先记起什么？",
+      "options": [
+        "我常记得事物的实际样子。",
+        "我常记得它给我的联想。"
+      ],
+      "weight": 1,
+      "reverse": false
+    },
+    {
+      "id": "decision-3",
+      "axis": "decision",
+      "prompt": "给别人反馈时，你先想到什么？",
+      "options": [
+        "给反馈时我优先指出实质问题。",
+        "给反馈时我优先考虑对方如何接收。"
+      ],
+      "weight": 1,
+      "reverse": false
+    },
+    {
+      "id": "pace-3",
+      "axis": "pace",
+      "prompt": "面对有截止时间的事，你更常怎样分配精力？",
+      "options": [
+        "我习惯把任务提前完成。",
+        "我常在信息充分后集中完成。"
+      ],
+      "weight": 1,
+      "reverse": false
+    },
+    {
+      "id": "energy-4",
+      "axis": "energy",
+      "prompt": "临时空出半天，你更愿意怎样休息？",
+      "options": [
+        "休息时我偏向自己安排时间。",
+        "休息时我偏向约人一起活动。"
+      ],
+      "weight": 1,
+      "reverse": true
+    },
+    {
+      "id": "information-4",
+      "axis": "information",
+      "prompt": "哪种材料更容易让你产生兴趣？",
+      "options": [
+        "尚未解决的想法更能唤起我的兴趣。",
+        "明确的例子更能唤起我的兴趣。"
+      ],
+      "weight": 1,
+      "reverse": true
+    },
+    {
+      "id": "decision-4",
+      "axis": "decision",
+      "prompt": "团队意见分歧时，你通常怎样推进？",
+      "options": [
+        "团队意见分歧时我先确认各人的诉求。",
+        "团队意见分歧时我先列不同方案。"
+      ],
+      "weight": 1,
+      "reverse": true
+    },
+    {
+      "id": "pace-4",
+      "axis": "pace",
+      "prompt": "准备一次短途旅行，你更偏向哪种做法？",
+      "options": [
+        "旅行时我到了再选路线。",
+        "旅行时我预先安排主要路线。"
+      ],
+      "weight": 1,
+      "reverse": true
+    },
+    {
+      "id": "energy-5",
+      "axis": "energy",
+      "prompt": "遇到计划外的事情，你更常先做什么？",
+      "options": [
+        "遇到意外我会先找人聊聊。",
+        "遇到意外我倾向静下来整理。"
+      ],
+      "weight": 1,
+      "reverse": false
+    },
+    {
+      "id": "information-5",
+      "axis": "information",
+      "prompt": "开始规划新项目，你更常先做什么？",
+      "options": [
+        "规划时我先盘点已有资源。",
+        "规划时我先描绘可能的方向。"
+      ],
+      "weight": 1,
+      "reverse": false
+    },
+    {
+      "id": "decision-5",
+      "axis": "decision",
+      "prompt": "制定共同安排时，你优先考虑什么？",
+      "options": [
+        "我重视在相似场景下一致的标准。",
+        "我重视照顾各人具体的处境。"
+      ],
+      "weight": 1,
+      "reverse": false
+    },
+    {
+      "id": "pace-5",
+      "axis": "pace",
+      "prompt": "计划被打乱时，你先留意什么？",
+      "options": [
+        "改变计划时我更关心如何善后。",
+        "改变计划时我更关心新机会。"
+      ],
+      "weight": 1,
+      "reverse": false
+    },
+    {
+      "id": "energy-6",
+      "axis": "energy",
+      "prompt": "闲聊的场景里，你更喜欢哪种交流？",
+      "options": [
+        "深入的一对一交流更适合我。",
+        "多人对话常让我有精神。"
+      ],
+      "weight": 1,
+      "reverse": true
+    },
+    {
+      "id": "information-6",
+      "axis": "information",
+      "prompt": "接触一个新工具，你首先想弄清什么？",
+      "options": [
+        "我先想它将来还能怎么用。",
+        "我先弄清事情如何运转。"
+      ],
+      "weight": 1,
+      "reverse": true
+    },
+    {
+      "id": "decision-6",
+      "axis": "decision",
+      "prompt": "做一项艰难的决定，你习惯先核对哪一点？",
+      "options": [
+        "艰难决定中我先核对自己珍视的事。",
+        "艰难决定中我先核对推理。"
+      ],
+      "weight": 1,
+      "reverse": true
+    },
+    {
+      "id": "pace-6",
+      "axis": "pace",
+      "prompt": "推进一个持续几周的目标时，什么更有帮助？",
+      "options": [
+        "可以调整目标对我有帮助。",
+        "有清楚的截止点对我有帮助。"
+      ],
+      "weight": 1,
+      "reverse": true
+    },
+    {
+      "id": "energy-7",
+      "axis": "energy",
+      "prompt": "准备表达观点时，你通常怎样组织？",
+      "options": [
+        "我通常边说边完善自己的观点。",
+        "我通常想好再表达观点。"
+      ],
+      "weight": 1,
+      "reverse": false
+    },
+    {
+      "id": "information-7",
+      "axis": "information",
+      "prompt": "遇到复杂问题时，你从哪里入手？",
+      "options": [
+        "我倾向把问题拆成具体步骤。",
+        "我倾向从整体模式理解问题。"
+      ],
+      "weight": 1,
+      "reverse": false
+    },
+    {
+      "id": "decision-7",
+      "axis": "decision",
+      "prompt": "与熟人意见不合时，你更常从哪里谈起？",
+      "options": [
+        "意见不合时我习惯讨论论据。",
+        "意见不合时我习惯先确认共同点。"
+      ],
+      "weight": 1,
+      "reverse": false
+    },
+    {
+      "id": "pace-7",
+      "axis": "pace",
+      "prompt": "有多件待办时，你喜欢怎样切换？",
+      "options": [
+        "我喜欢逐项结束正在做的事。",
+        "我喜欢在几个主题之间切换。"
+      ],
+      "weight": 1,
+      "reverse": false
+    }
+  ],
+  "types": {
+    "ISTJ": {
+      "title": "有序落实",
+      "description": "偏向先把范围、步骤和标准核对清楚，再留出时间独立执行。",
+      "reflection": "下次交接时，可以先问清哪些细节对接手的人最重要。"
+    },
+    "ISFJ": {
+      "title": "细致照应",
+      "description": "偏向留意日常细节和他人的实际需要，再用熟悉的做法持续推进。",
+      "reflection": "照顾共同安排时，也可以说清你自己的时间边界。"
+    },
+    "INFJ": {
+      "title": "安静梳理",
+      "description": "偏向先在独处中整理零散感受，再把关心的人和长期方向放到同一个计划里。",
+      "reflection": "把一个抽象想法写成近期能观察到的小变化。"
+    },
+    "INTJ": {
+      "title": "长线推演",
+      "description": "偏向先独立理解系统与长期方向，再找出可以检验的策略。",
+      "reflection": "执行前让同伴指出假设中最值得先验证的一项。"
+    },
+    "ISTP": {
+      "title": "动手排查",
+      "description": "偏向靠实际证据找问题所在，对可以现场调整的办法保持开放。",
+      "reflection": "记录一条能复用的排查顺序，方便下次从已有证据开始。"
+    },
+    "ISFP": {
+      "title": "具体体察",
+      "description": "偏向在具体体验中确认自己的感受，也给当下的细节留出调整余地。",
+      "reflection": "说说哪一种环境或节奏能让你更投入。"
+    },
+    "INFP": {
+      "title": "从价值出发",
+      "description": "偏向独立理解自己重视什么，再观察不同选择会带来怎样的可能。",
+      "reflection": "给一条重要价值配一个本周能做的小行动。"
+    },
+    "INTP": {
+      "title": "拆解概念",
+      "description": "偏向先在脑中梳理可能的解释，再用逻辑比较它们。",
+      "reflection": "在结论成熟前分享一个小例子，听听读者是否理解。"
+    },
+    "ESTP": {
+      "title": "现场判断",
+      "description": "偏向在交流和尝试中了解现场，用眼前证据调整行动。",
+      "reflection": "开始试做前，和同伴约定何时停下来检查效果。"
+    },
+    "ESFP": {
+      "title": "参与当下",
+      "description": "偏向从共同经历和具体反馈中了解别人，也愿意随现场变化调整。",
+      "reflection": "活动结束时，留一个简短环节听听安静参与者的看法。"
+    },
+    "ENFP": {
+      "title": "连接可能",
+      "description": "偏向在交流中形成灵感，把人的感受与不同选择联系起来。",
+      "reflection": "给最想继续的一条想法安排一个小验证。"
+    },
+    "ENTP": {
+      "title": "探索反例",
+      "description": "偏向在讨论中比较不同构想，用反例和推理寻找更多选项。",
+      "reflection": "在提出新选项前，先复述一次对方真正希望解决的问题。"
+    },
+    "ESTJ": {
+      "title": "组织执行",
+      "description": "偏向通过交流确认事实、标准和分工，再按明确节点推进。",
+      "reflection": "安排节点时，给可能出现的新信息留一次调整机会。"
+    },
+    "ESFJ": {
+      "title": "照顾协作",
+      "description": "偏向了解参与者的具体需要，用清楚的安排帮助大家一起完成事情。",
+      "reflection": "核对任务时，也问问成员希望怎样接受提醒。"
+    },
+    "ENFJ": {
+      "title": "凝聚方向",
+      "description": "偏向在对话中了解价值与动机，再把共同方向转成可行动的安排。",
+      "reflection": "让不同意见也有一个能直接反馈的入口。"
+    },
+    "ENTJ": {
+      "title": "推动方案",
+      "description": "偏向通过讨论找到长线目标，再用明确标准拆分决策和执行步骤。",
+      "reflection": "先问一问现有方案需要谁配合，以及他们看到的主要限制。"
+    }
+  }
+}

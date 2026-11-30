@@ -51,6 +51,7 @@ docker compose --profile legacy-postgres stop db
 | 西洋本命盘 | `POST /readings/astro` 使用 pyephemera 计算盘面，支持普拉西德、等宫制和整宫制、回归或恒星黄道，以及相位容许度。 |
 | 轻占卜与梦境 | `/readings/dice`、`/readings/book`、`/readings/dream` 保存对应结果，梦境可以绑定解梦助手。 |
 | 分享与基础报告 | `/shares` 生成七天有效的可撤回摘要，`/reports` 按体验快照生成八字、本命盘或回顾报告。 |
+| 体验权益 | `/me/benefits` 返回免费额度、试用期、星币及活动状态，`/me/benefits/usage` 和 `/me/benefits/stars` 可查看按账号归属的流水。每日额度和签到在北京时间 00:00 刷新。 |
 | 图鉴、运势、历法 | `/zodiac`、`/zodiac/{sign}`、`/fortune/{sign}`、`/calendar/day`。运势当前使用基础编辑内容，接口用 `content_kind` 标明。 |
 | AI 对话 | `/ai/roles`、`/ai/conversations`、`/ai/conversations/{id}/turns`。每个新会话独立保存，读取历史无需模型。发送使用 POST SSE 返回状态和校验后的结果。 |
 
@@ -88,3 +89,9 @@ uv run python -m pytest -q
 将 `TEST_DATABASE_URL` 指向独立的 MySQL 测试数据库。先以该地址作为 `DATABASE_URL` 运行 `uv run alembic upgrade head` 和 `uv run python -m scripts.seed_knowledge`。集成测试使用模型替身验证对话、工具和引用，真实模型联调取决于模型配置。
 
 前端联调与现有示例范围见[前端 README](../frontend/README.md)。进阶盘型、云端深度报告、真人社交和权益服务仍属后续范围。支付保持关闭。
+
+## 社区审核与真人匹配
+
+开发环境管理员可从「关系与社区 → 社区审核」处理举报。正式环境用 `COMMUNITY_REVIEWER_IDS` 配置已注册普通账号的 UUID 数组，审核权限由服务端校验。
+
+开发环境默认开放真人匹配。正式环境在私聊、审核和拉黑验收后通过 `COMMUNITY_MATCHING_ENABLED=true` 开放入口。用户仍需先开放主页并明确参与。同生日选项仅使用本人选择公开的公历月日。

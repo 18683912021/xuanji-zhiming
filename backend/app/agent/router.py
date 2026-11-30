@@ -6,14 +6,18 @@ from datetime import timedelta
 from typing import Annotated
 from uuid import UUID, uuid4
 
-from anyio import CancelScope
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.sse import EventSourceResponse, ServerSentEvent
-from sqlalchemy import select
+from pydantic_ai.exceptions import UnexpectedModelBehavior, UsageLimitExceeded
+from sqlalchemy import func, or_, select
 
 from app.accounts.auth import Member
+from app.agent.evidence import citation_reading_id, reading_snapshot
 from app.agent.models import Conversation, Turn
-from app.agent.prompts import PROMPT_VERSION, ROLES
+from app.agent.private_roles import owned_role
+from app.agent.private_roles import router as private_roles_router
+from app.agent.private_roles import snapshot as private_role_snapshot
+from app.agent.prompts import PROMPT_VERSION, READING_LABELS, ROLES, supports_reading
 from app.agent.schemas import (
     ConversationInput,
     ConversationOut,
@@ -21,8 +25,10 @@ from app.agent.schemas import (
     Reply,
     TurnInput,
     TurnOut,
+    TurnStop,
 )
 from app.agent.workflow import TurnContext, ask_for_input, run_model
+from app.benefits.quota import lock_account, reserve, settle
 from app.core.db import DbSession, utc_now
 from app.core.errors import ApiError
 from app.readings.models import Reading
@@ -30,6 +36,7 @@ from app.readings.router import owned_reading
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/ai", tags=["AI 对话"])
+router.include_router(private_roles_router)
 
 
 async def owned_conversation(db: DbSession, account: Member, conversation_id: UUID, *, lock=False):
@@ -53,6 +60,8 @@ async def roles(request: Request) -> list[dict]:
             "name": spec["name"],
             "scope": spec["scope"],
             "reading_kinds": spec["reading_kinds"],
+            "reading_labels": [READING_LABELS[kind] for kind in spec["reading_kinds"]],
+            "example": spec["example"],
             "model_available": ready,
         }
         for role, spec in ROLES.items()
@@ -63,16 +72,23 @@ async def roles(request: Request) -> list[dict]:
 async def create_conversation(
     payload: ConversationInput, db: DbSession, account: Member
 ) -> ConversationOut:
-    role = ROLES[payload.role]
+    private = None
+    if payload.private_role_id is not None:
+        private = private_role_snapshot(await owned_role(payload.private_role_id, db, account, lock=True))
+    domain = private.domain if private else payload.role
+    if payload.dream_context is not None and (domain != "dream" or payload.reading_id is None):
+        raise ApiError(422, "invalid_dream_context", "梦境线索需关联一份私人梦境记录。")
     if payload.reading_id is not None:
         reading = await owned_reading(db, account, payload.reading_id)
-        if reading.kind not in role["reading_kinds"]:
+        if not supports_reading(domain, reading.kind):
             raise ApiError(422, "unsupported_reading", "此角色无法解读该类体验。")
     conversation = Conversation(
         account_id=account.id,
-        role=payload.role,
-        title=payload.title or role["name"],
+        role=domain,
+        title=payload.title or (private.name if private else ROLES[domain]["name"]),
+        role_snapshot=private.model_dump(mode="json") if private else None,
         reading_id=payload.reading_id,
+        dream_context=payload.dream_context.model_dump() if payload.dream_context else None,
     )
     db.add(conversation)
     await db.commit()
@@ -85,11 +101,17 @@ async def list_conversations(
     account: Member,
     limit: Annotated[int, Query(ge=1, le=100)] = 30,
     offset: Annotated[int, Query(ge=0, le=10000)] = 0,
+    archived: bool = False,
+    search: Annotated[str, Query(max_length=96)] = "",
 ) -> list[ConversationOut]:
+    query = select(Conversation).where(Conversation.account_id == account.id, Conversation.archived == archived)
+    if term := search.strip():
+        matching_roles = [key for key, spec in ROLES.items() if term.casefold() in spec["name"].casefold()]
+        role_name = func.json_unquote(func.json_extract(Conversation.role_snapshot, "$.name"))
+        query = query.where(or_(Conversation.title.icontains(term, autoescape=True),
+                               role_name.icontains(term, autoescape=True), Conversation.role.in_(matching_roles)))
     rows = await db.scalars(
-        select(Conversation)
-        .where(Conversation.account_id == account.id)
-        .order_by(Conversation.updated_at.desc(), Conversation.id.desc())
+        query.order_by(Conversation.updated_at.desc(), Conversation.id.desc())
         .limit(limit)
         .offset(offset)
     )
@@ -98,6 +120,7 @@ async def list_conversations(
 
 @router.delete("/conversations/{conversation_id}", status_code=204)
 async def delete_conversation(conversation_id: UUID, db: DbSession, account: Member):
+    await lock_account(db, account.id)
     conversation = await owned_conversation(db, account, conversation_id, lock=True)
     if await db.scalar(
         select(Turn.id).where(
@@ -125,11 +148,15 @@ async def update_conversation(
     item = await owned_conversation(db, account, conversation_id, lock=True)
     if payload.title is not None:
         item.title = payload.title
+    if payload.archived is not None:
+        item.archived = payload.archived
     if "reading_id" in payload.model_fields_set:
         if payload.reading_id is not None:
             reading = await owned_reading(db, account, payload.reading_id)
-            if reading.kind not in ROLES[item.role]["reading_kinds"]:
+            if not supports_reading(item.role, reading.kind):
                 raise ApiError(422, "unsupported_reading", "此角色无法解读该类体验。")
+        if item.reading_id != payload.reading_id:
+            item.dream_context = None
         item.reading_id = payload.reading_id
     item.updated_at = utc_now()
     await db.commit()
@@ -169,12 +196,25 @@ async def list_turns(
 class PreparedTurn:
     output: TurnOut
     attempt_id: UUID
+    owner_id: UUID
     context: TurnContext | None = None
+    worker: asyncio.Task | None = None
+
+
+def history_matches(row: Turn, reference: str | None) -> bool:
+    if row.task == "general":
+        return True
+    if reference is None:
+        return False
+    if row.usage and "reference_reading_id" in row.usage:
+        return row.usage["reference_reading_id"] == reference
+    return any(citation_reading_id(item) == reference for item in (row.reply or {}).get("citations", []))
 
 
 async def prepare_turn(
     conversation_id: UUID, payload: TurnInput, request: Request, db: DbSession, account: Member
 ) -> PreparedTurn:
+    await lock_account(db, account.id)
     conversation = await owned_conversation(db, account, conversation_id, lock=True)
     now = utc_now()
     prior = await db.scalar(
@@ -190,10 +230,12 @@ async def prepare_turn(
         if prior_state.status == "running":
             raise ApiError(409, "turn_running", "此消息正在生成。")
         if prior_state.status == "complete" or not payload.retry:
-            return PreparedTurn(prior_state, prior.attempt_id)
+            return PreparedTurn(prior_state, prior.attempt_id, account.id)
     elif payload.retry:
         raise ApiError(404, "turn_not_found", "待重试的消息不存在。")
 
+    if conversation.archived:
+        raise ApiError(409, "conversation_archived", "请先恢复此会话再继续发送。")
     active = await db.scalar(
         select(Turn.id).where(
             Turn.conversation_id == conversation.id,
@@ -204,70 +246,41 @@ async def prepare_turn(
     if active is not None:
         raise ApiError(409, "turn_running", "此对话已有一条消息正在生成。")
 
-    snapshot = None
-    if payload.task == "reading" and conversation.reading_id is not None:
+    snapshot, facts = None, {}
+    reference_id = conversation.reading_id if payload.task == "reading" else None
+    reference = str(reference_id) if reference_id is not None else None
+    if prior is not None and prior.usage and "reference_reading_id" in prior.usage:
+        if prior.usage["reference_reading_id"] != reference:
+            raise ApiError(409, "turn_source_changed", "关联资料已更新。请按当前资料发送一条新消息。")
+    if reference_id is not None:
         reading = await db.scalar(
             select(Reading).where(
-                Reading.id == conversation.reading_id, Reading.account_id == account.id
+                Reading.id == reference_id, Reading.account_id == account.id
             )
         )
-        if reading is not None and reading.kind in ROLES[conversation.role]["reading_kinds"]:
-            snapshot = {
-                "kind": reading.kind,
-                "result": {
-                    key: value
-                    for key, value in reading.result.items()
-                    if key
-                    not in {
-                        "utc",
-                        "solar_date",
-                        "birth_snapshot",
-                        "birth_city",
-                        "birth_utc",
-                        "effective_time",
-                        "longitude",
-                        "major_cycles",
-                    }
-                },
-                "rules_version": reading.rules_version,
-            }
-            if reading.kind == "bazi-study":
-                data = reading.result
-                snapshot["result"] = {key: data[key] for key in
-                                      ("chapter", "year", "scene", "cards", "segments", "groups")}
-                snapshot["result"]["charts"] = [
-                    {"id": m["id"], "pillars": m["chart"]["pillars"]} for m in data["members"]
-                ]
-            if reading.kind == "match-bazi":
-                snapshot["result"] = {
-                    side: {
-                        key: reading.result[side]["chart"][key]
-                        for key in ("pillars", "day_master", "elements")
-                    }
-                    for side in ("first", "second")
-                }
-                snapshot["result"]["relations"] = reading.result["relations"]
-            if reading.kind == "dream":
-                snapshot["result"]["text"] = reading.request_data["text"]
+        if reading is not None and supports_reading(conversation.role, reading.kind, legacy=True):
+            snapshot, facts = reading_snapshot(reading, conversation.dream_context)
 
     history_query = select(Turn).where(
         Turn.conversation_id == conversation.id, Turn.status == "complete"
     )
     if prior is not None:
         history_query = history_query.where(Turn.created_at < prior.created_at)
-    recent = await db.scalars(
-        history_query.order_by(Turn.created_at.desc(), Turn.id.desc()).limit(6)
-    )
+    rows = await db.scalars(history_query.order_by(Turn.created_at.desc(), Turn.id.desc()).limit(24))
+    authorized = [row for row in rows if history_matches(row, reference if snapshot else None)]
     context = TurnContext(
         role=conversation.role,
         task=payload.task,
         question=payload.text,
         history=[
             {"question": row.question[:450], "answer": (row.reply or {}).get("text", "")[:750]}
-            for row in reversed(recent.all())
+            for row in reversed(authorized[:6])
         ],
-        reference_id=conversation.reading_id,
+        history_summary=[row.question[:150] for row in reversed(authorized[6:10])],
+        reference_id=reference_id if snapshot else None,
         snapshot=snapshot,
+        facts=facts,
+        private_role=conversation.role_snapshot,
     )
     clarification = ask_for_input(context)
     state = request.app.state
@@ -276,6 +289,7 @@ async def prepare_turn(
 
     if prior is None:
         turn = Turn(
+            id=uuid4(),
             conversation_id=conversation.id,
             client_message_id=payload.client_message_id,
             question=payload.text,
@@ -290,10 +304,20 @@ async def prepare_turn(
     turn.model = None if clarification else state.settings.ai_model
     turn.prompt_version = PROMPT_VERSION
     turn.error_code = None
+    turn.usage = {"reference_reading_id": reference}
     turn.updated_at = conversation.updated_at = now
     turn.lease_until = now + timedelta(seconds=state.settings.ai_timeout_seconds + 15)
+    if clarification is None:
+        await reserve(db, account.id, "ai", "turn:" + turn.id.hex, "assistant_answer",
+                      turn.attempt_id, turn.lease_until, now=now)
     await db.commit()
-    return PreparedTurn(turn_out(turn), turn.attempt_id, None if clarification else context)
+    prepared = PreparedTurn(turn_out(turn), turn.attempt_id, account.id, None if clarification else context)
+    if prepared.context is not None:
+        workers = state.ai_workers
+        worker = asyncio.create_task(generate(request, prepared))
+        prepared.worker = workers[turn.attempt_id] = worker
+        worker.add_done_callback(lambda task: workers.pop(prepared.attempt_id, None))
+    return prepared
 
 
 async def finish_turn(
@@ -305,46 +329,91 @@ async def finish_turn(
     error_code: str | None = None,
     usage: dict | None = None,
 ) -> TurnOut:
-    now = utc_now()
     async with request.app.state.sessions() as db:
+        await lock_account(db, prepared.owner_id)
+        now = utc_now()
         row = await db.get(Turn, prepared.output.id, with_for_update=True)
-        if row is None or row.attempt_id != prepared.attempt_id or row.status != "running":
+        if row is None or row.attempt_id != prepared.attempt_id:
             return prepared.output
+        if row.status != "running":
+            return turn_out(row)
+        delivered = await settle(
+            db, prepared.owner_id, "ai", "turn:" + row.id.hex, prepared.attempt_id,
+            delivered=status == "complete", outcome=error_code, now=now,
+        )
+        if status == "complete" and not delivered:
+            status, reply, error_code = "failed", None, "model_timeout"
         row.status = status
         row.updated_at = now
-        row.usage = usage
+        row.usage = {**(row.usage or {}), **(usage or {})}
         row.error_code = error_code
         row.reply = reply.model_dump(mode="json") if reply else None
         await db.commit()
         return turn_out(row)
 
 
+async def generate(request: Request, prepared: PreparedTurn) -> TurnOut:
+    state = request.app.state
+    try:
+        async with asyncio.timeout(state.settings.ai_timeout_seconds):
+            async with state.ai_slots:
+                reply, usage = await run_model(state, prepared.context)
+    except asyncio.CancelledError:
+        return await finish_turn(request, prepared, "stopped", error_code="interrupted")
+    except TimeoutError:
+        return await finish_turn(request, prepared, "failed", error_code="model_timeout")
+    except UsageLimitExceeded:
+        return await finish_turn(request, prepared, "failed", error_code="model_limit")
+    except UnexpectedModelBehavior:
+        return await finish_turn(request, prepared, "failed", error_code="model_unverified")
+    except Exception as error:
+        logger.warning("Agent turn %s failed (%s)", prepared.output.id, type(error).__name__)
+        return await finish_turn(request, prepared, "failed", error_code="model_failed")
+    return await finish_turn(request, prepared, "complete", reply=reply, usage=usage)
+
+
 @router.post("/conversations/{conversation_id}/turns", response_class=EventSourceResponse)
 async def send(
-    request: Request, prepared: Annotated[PreparedTurn, Depends(prepare_turn, scope="function")]
+    prepared: Annotated[PreparedTurn, Depends(prepare_turn, scope="function")],
 ) -> AsyncIterator[ServerSentEvent]:
-    if prepared.context is None:
-        yield ServerSentEvent(event="result", data=prepared.output)
-        return
-
-    finished = False
-    try:
+    if prepared.worker is not None:
         yield ServerSentEvent(event="status", data=prepared.output)
-        state = request.app.state
-        try:
-            async with asyncio.timeout(state.settings.ai_timeout_seconds):
-                async with state.ai_slots:
-                    reply, usage = await run_model(state, prepared.context)
-        except TimeoutError:
-            output = await finish_turn(request, prepared, "failed", error_code="model_timeout")
-        except Exception as error:
-            logger.warning("Agent turn %s failed (%s)", prepared.output.id, type(error).__name__)
-            output = await finish_turn(request, prepared, "failed", error_code="model_failed")
-        else:
-            output = await finish_turn(request, prepared, "complete", reply=reply, usage=usage)
-        finished = True
-        yield ServerSentEvent(event="result", data=output)
-    finally:
-        if not finished:
-            with CancelScope(shield=True):
-                await finish_turn(request, prepared, "stopped", error_code="interrupted")
+        yield ServerSentEvent(event="result", data=await asyncio.shield(prepared.worker))
+    else:
+        yield ServerSentEvent(event="result", data=prepared.output)
+
+
+async def message_turn(db: DbSession, conversation_id: UUID, message_id: UUID, *, lock=False) -> Turn:
+    query = select(Turn).where(Turn.conversation_id == conversation_id, Turn.client_message_id == message_id)
+    row = await db.scalar(query.with_for_update() if lock else query)
+    if row is None:
+        raise ApiError(404, "turn_not_found", "此消息尚未提交到服务器。")
+    return row
+
+
+@router.get("/conversations/{conversation_id}/turns/{message_id}")
+async def get_turn(conversation_id: UUID, message_id: UUID, db: DbSession, account: Member) -> TurnOut:
+    await owned_conversation(db, account, conversation_id)
+    return turn_out(await message_turn(db, conversation_id, message_id))
+
+
+@router.put("/conversations/{conversation_id}/turns/{message_id}/stop")
+async def stop_turn(
+    request: Request, conversation_id: UUID, message_id: UUID, payload: TurnStop,
+    db: DbSession, account: Member,
+) -> TurnOut:
+    await lock_account(db, account.id)
+    await owned_conversation(db, account, conversation_id, lock=True)
+    row = await message_turn(db, conversation_id, message_id, lock=True)
+    if row.attempt_id != payload.attempt_id:
+        raise ApiError(409, "turn_attempt_changed", "该消息已开始新一次生成，请刷新状态后再操作。")
+    if row.status == "running":
+        row.status = "stopped"
+        row.error_code = "interrupted"
+        row.updated_at = utc_now()
+        await settle(db, account.id, "ai", "turn:" + row.id.hex, row.attempt_id,
+                     delivered=False, outcome="interrupted", now=row.updated_at)
+        await db.commit()
+        if worker := request.app.state.ai_workers.get(payload.attempt_id):
+            worker.cancel()
+    return turn_out(row)

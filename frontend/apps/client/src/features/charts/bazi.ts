@@ -35,7 +35,7 @@ export type MajorCycles =
 type WirePillar = {
   ganzhi: string
   elements: string
-  hidden_stems: string[]
+  hidden_stems?: string[]
   stem_ten_god: string | null
   branch_ten_gods?: string[] | null
   nayin: string
@@ -44,14 +44,16 @@ type WirePillar = {
   self_stage?: string
 }
 
+type BaziBirthSnapshot = {
+  calendar?: string; birth_time?: string | null
+  year?: number; month?: number; day?: number; leap_month?: boolean; fold?: number | null
+}
+
 export type BaziWireResult = {
   solar_date: string
   timezone: string
   day_boundary: string
-  birth_snapshot: {
-    calendar: string; birth_time: string | null
-    year?: number; month?: number; day?: number; leap_month?: boolean; fold?: number | null
-  }
+  birth_snapshot?: BaziBirthSnapshot
   time_precision?: 'minute' | 'second' | 'unknown'
   hour_stem_basis?: 'day_stem' | 'split_zi'
   pillars: Record<PillarKey, WirePillar | null>
@@ -103,18 +105,18 @@ export type BaziReading = {
 
 type ChartResult = { ok: true; reading: BaziReading } | { ok: false; error: string; needsOccurrence?: boolean }
 
-export function projectBazi(result: BaziWireResult): BaziReading {
-  const birth = result.birth_snapshot
-  const birthDate = birth.year && birth.month && birth.day
+export function projectBazi(result: BaziWireResult, recordedBirth?: BaziBirthSnapshot): BaziReading {
+  const birth = result.birth_snapshot ?? recordedBirth
+  const birthDate = birth?.year && birth.month && birth.day
     ? [birth.year, birth.month, birth.day].map((value) => String(value).padStart(2, '0')).join('-')
     : undefined
   const pillars = pillarKeys.map((key, index) => {
     const data = result.pillars[key]
     return {
       label: pillarNames[index]!,
-      text: data?.ganzhi || (key === 'hour' && !birth.birth_time ? '时辰不详' : '待确定'),
+      text: data?.ganzhi || (key === 'hour' && !birth?.birth_time ? '时辰不详' : '待确定'),
       elements: data?.elements || '—',
-      hidden: data?.hidden_stems.join('、') || '—',
+      hidden: data?.hidden_stems?.join('、') || '—',
       deity: data?.stem_ten_god || undefined,
       hiddenDeities: data?.branch_ten_gods || undefined,
       sound: data?.nayin,
@@ -126,13 +128,13 @@ export function projectBazi(result: BaziWireResult): BaziReading {
   return {
     pillars,
     solarDate: result.solar_date,
-    calendar: result.birth_snapshot.calendar === 'lunar' ? '农历输入' : '公历输入',
+    calendar: birth?.calendar === 'lunar' ? '农历输入' : '公历输入',
     lateZi: result.day_boundary === 'local_23',
     timezone: result.timezone,
-    birthTime: result.time_precision === 'second' ? birth.birth_time || undefined : birth.birth_time?.slice(0, 5),
-    birthDate: birthDate && birth.calendar === 'lunar' ? '农历 ' + (birth.leap_month ? '闰 ' : '') + birthDate : birthDate,
+    birthTime: result.time_precision === 'second' ? birth?.birth_time || undefined : birth?.birth_time?.slice(0, 5),
+    birthDate: birthDate && birth?.calendar === 'lunar' ? '农历 ' + (birth.leap_month ? '闰 ' : '') + birthDate : birthDate,
     birthCity: result.birth_city || undefined,
-    occurrence: birth.fold ?? undefined,
+    occurrence: birth?.fold ?? undefined,
     timePrecision: result.time_precision,
     splitZi: result.hour_stem_basis === 'split_zi',
     dayMaster: result.day_master || undefined,

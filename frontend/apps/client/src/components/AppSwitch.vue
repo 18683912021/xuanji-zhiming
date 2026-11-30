@@ -24,6 +24,9 @@ const emit = defineEmits<{ change: [checked: boolean] }>()
   width: 49px;
   min-height: 44px;
   margin: 0;
+  padding: 0;
+  border: 0;
+  box-sizing: border-box;
   flex: 0 0 49px;
   align-self: center;
   display: grid;
@@ -34,6 +37,9 @@ const emit = defineEmits<{ change: [checked: boolean] }>()
   width: 44px;
   height: 24px;
   padding: 3px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
   border: 1px solid #8a6f96;
   border-radius: 12px;
   background: #20142e;

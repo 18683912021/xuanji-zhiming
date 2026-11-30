@@ -8,20 +8,52 @@ type Role = Literal["astrologer", "tarot", "diviner", "dream", "report"]
 type Task = Literal["general", "reading"]
 
 
+class DreamContext(BaseModel):
+    scenes: Annotated[str, StringConstraints(strip_whitespace=True, max_length=600)] = ""
+    people: Annotated[str, StringConstraints(strip_whitespace=True, max_length=160)] = ""
+    feelings: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] = ""
+    include_original: bool = False
+    include_topic: bool = False
+
+
+class PrivateRoleProfile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=24)]
+    domain: Role
+    avatar: Role
+    opening: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=180)]
+    expertise: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] = ""
+    questions: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=72)]] = Field(default_factory=list, max_length=4)
+
+
+class PrivateRoleSnapshot(PrivateRoleProfile):
+    id: UUID
+    version: int
+
+
 class ConversationInput(BaseModel):
     role: Role
+    private_role_id: UUID | None = None
     title: (
         Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=96)] | None
     ) = None
     reading_id: UUID | None = None
+    dream_context: DreamContext | None = None
 
 
-class ConversationOut(ConversationInput):
+class ConversationOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
+    role: Role
+    title: str
+    reading_id: UUID | None
+    dream_context: DreamContext | None
+    role_snapshot: PrivateRoleSnapshot | None
     created_at: datetime
     updated_at: datetime
+    archived: bool = False
 
 
 class ConversationUpdate(BaseModel):
@@ -29,6 +61,7 @@ class ConversationUpdate(BaseModel):
         Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=96)] | None
     ) = None
     reading_id: UUID | None = None
+    archived: bool | None = None
 
 
 class TurnInput(BaseModel):
@@ -43,11 +76,21 @@ class Citation(BaseModel):
     title: str
     source: str
     version: str
+    reading_id: UUID | None = None
+    pointer: str | None = None
+    excerpt: str | None = None
+    method: str | None = None
+
+
+class AnswerPoint(BaseModel):
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=350)]
+    source_ids: list[str] = Field(max_length=4)
 
 
 class Answer(BaseModel):
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=3000)]
     source_ids: list[str] = Field(max_length=6)
+    points: list[AnswerPoint] = Field(default_factory=list, max_length=4)
     follow_up: Annotated[str, StringConstraints(strip_whitespace=True, max_length=240)] | None = (
         None
     )
@@ -56,6 +99,7 @@ class Answer(BaseModel):
 class Reply(BaseModel):
     text: str
     citations: list[Citation] = Field(default_factory=list)
+    points: list[AnswerPoint] = Field(default_factory=list)
     follow_up: str | None = None
     needs_input: bool = False
 
@@ -65,6 +109,7 @@ class TurnOut(BaseModel):
 
     id: UUID
     client_message_id: UUID
+    attempt_id: UUID
     question: str
     task: Task
     status: Literal["running", "complete", "failed", "stopped"]
@@ -72,3 +117,7 @@ class TurnOut(BaseModel):
     error_code: str | None
     created_at: datetime
     updated_at: datetime
+
+
+class TurnStop(BaseModel):
+    attempt_id: UUID

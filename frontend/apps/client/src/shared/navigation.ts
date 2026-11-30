@@ -1,3 +1,8 @@
+// #ifdef H5
+import { dismissCurrentModal, releaseModalHistory } from './modalHistory'
+import { mobileArtworkMedia, scenes, type Scene } from './artwork'
+// #endif
+
 export type Section =
   | 'home'
   | 'explore'
@@ -57,7 +62,6 @@ function openPage(url: string, mode: NavigationMode) {
 
 // #ifdef H5
 const loadedPages = new Map<string, Promise<void>>()
-const decodedBackgrounds = new Map<string, Promise<void>>()
 let navigationSequence = 0
 
 function preloadPage(path: string) {
@@ -67,33 +71,6 @@ function preloadPage(path: string) {
       uni.preloadPage({ url: path, success: () => resolve(), fail: reject })
     }).catch(() => { loadedPages.delete(path) })
     loadedPages.set(path, loading)
-  }
-  return loading
-}
-
-function preloadBackground({ section, view, query }: Destination) {
-  let url: string
-  if (section === 'home') {
-    url = matchMedia('(max-width: 767px)').matches ? '/static/h5/home/hero-mobile-v02.webp' : '/static/h5/home/hero-desktop.webp'
-  } else if (section === 'explore' && (!view || ['index', 'relationships', 'divination', 'collection', 'concern'].includes(view))) {
-    url = matchMedia('(max-width: 767px)').matches ? '/static/h5/explore/mobile.webp' : '/static/h5/explore/desktop.webp'
-  } else if (section === 'charts' && (!view || ['bazi', 'cycles', 'match-bazi'].includes(view) || (view === 'settings' && query?.scope === 'bazi'))) {
-    url = matchMedia('(max-width: 767px)').matches ? '/static/h5/bazi/mobile.webp' : '/static/h5/bazi/desktop.webp'
-  } else if (section === 'login' || section === 'register' || section === 'security') {
-    url = matchMedia('(max-width: 900px)').matches ? '/static/h5/auth/mobile.webp' : '/static/h5/auth/desktop.webp'
-  } else {
-    return
-  }
-  let loading = decodedBackgrounds.get(url)
-  if (!loading) {
-    const image = new Image()
-    const decoded = new Promise<void>((resolve, reject) => {
-      image.onload = () => resolve()
-      image.onerror = () => reject()
-      image.src = url
-    }).then(() => image.decode?.())
-    loading = decoded.catch(() => { decodedBackgrounds.delete(url) })
-    decodedBackgrounds.set(url, loading)
   }
   return loading
 }
@@ -115,9 +92,14 @@ async function goWeb(target: Destination, url: string, mode: NavigationMode) {
   const from = location.hash
   // Uni registers the entry page as / and accepts /pages/home/index as a navigation alias.
   const preloadPath = target.section === 'home' ? '/' : url.split('?', 1)[0]!
-  await Promise.all([preloadPage(preloadPath), preloadBackground(target)])
-  // Keep the current page mounted during cold loads. A newer navigation owns the next screen.
-  if (sequence === navigationSequence && location.hash === from) return openPage(url, mode)
+  await Promise.all([preloadPage(preloadPath), releaseModalHistory()])
+  // Keep the current page mounted while the next route loads. Its artwork loads independently.
+  if (sequence !== navigationSequence || location.hash !== from) return
+  try {
+    return await openPage(url, mode)
+  } catch {
+    toast('页面暂时无法打开，请重试。')
+  }
 }
 // #endif
 
@@ -135,9 +117,10 @@ export function go(target: Destination, mode: NavigationMode = 'push') {
   // #endif
 }
 
-export function back(fallback: Destination) {
+export async function back(fallback: Destination) {
   // #ifdef H5
   navigationSequence++
+  if (dismissCurrentModal()) return
   // #endif
   if (getCurrentPages().length > 1) return uni.navigateBack()
   return go(fallback, 'root')

@@ -1,0 +1,75 @@
+import json
+from calendar import monthrange
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from typing import Literal
+from zoneinfo import ZoneInfo
+
+from app.core.errors import ApiError
+
+type FortunePeriod = Literal["today", "tomorrow", "week", "month", "year"]
+type FortuneCycle = Literal["day", "week", "month", "year"]
+
+with Path(__file__).with_name("fortune_editorial.json").open(encoding="utf-8") as file:
+    catalog = json.load(file)
+
+EDITIONS = {}
+for edition in catalog["editions"]:
+    if edition.get("status", "published") != "published":
+        continue
+    key = (edition["sign"], edition["cycle"], date.fromisoformat(edition["start"]))
+    EDITIONS.setdefault(key, []).append((datetime.fromisoformat(edition["published_at"]), edition))
+
+SECTION_TITLES = {
+    "general": "综合", "love": "爱情", "social": "人际", "work": "工作与学习", "wealth": "财富观察",
+}
+
+
+def window(anchor: date, period: FortunePeriod) -> tuple[FortuneCycle, date, date]:
+    if period == "tomorrow":
+        day = anchor + timedelta(days=1)
+        return "day", day, day
+    if period == "week":
+        start = anchor - timedelta(days=anchor.weekday())
+        return "week", start, start + timedelta(days=6)
+    if period == "month":
+        return "month", anchor.replace(day=1), anchor.replace(day=monthrange(anchor.year, anchor.month)[1])
+    if period == "year":
+        return "year", date(anchor.year, 1, 1), date(anchor.year, 12, 31)
+    return "day", anchor, anchor
+
+
+def fortune_for(sign: str, base: dict, base_version: str, period: FortunePeriod, *,
+                day: date | None, timezone: ZoneInfo, now: datetime) -> dict:
+    local_day = now.astimezone(timezone).date()
+    anchor = day or local_day
+    if not 1901 <= anchor.year <= 2099:
+        raise ApiError(422, "unsupported_date", "运势查询范围为 1901 至 2099 年。")
+    cycle, start, end = window(anchor, period)
+    latest = max(
+        (entry for published_at, entry in EDITIONS.get((sign, cycle, start), ()) if published_at <= now),
+        key=lambda entry: entry["revision"], default=None,
+    )
+    content = {
+        "sign": sign, "period": period, "cycle": cycle, "anchor": anchor, "date": start,
+        "start_date": start, "end_date": end, "timezone": timezone.key,
+    }
+    if latest:
+        fields = latest["sections"]
+        return {
+            **content, "availability": "published", "content_kind": "period_editorial",
+            "source": catalog["source"], "content_version": f"{start.isoformat()}-r{latest['revision']}",
+            "published_at": latest["published_at"], "summary": fields["general"], "relationship": fields["love"],
+            "sections": [{"id": key, "title": title, "content": fields[key]} for key, title in SECTION_TITLES.items()],
+            "cultural": latest.get("cultural", {}),
+        }
+    return {
+        **content, "availability": "missing", "content_kind": "base_editorial",
+        "source": "玄机知命星座基础图鉴", "content_version": base_version,
+        "summary": base["prompt"], "relationship": base["relationship"],
+        "sections": [
+            {"id": "general", "title": "基础观察", "content": base["prompt"]},
+            {"id": "social", "title": "关系观察", "content": base["relationship"]},
+        ],
+        "cultural": {},
+    }

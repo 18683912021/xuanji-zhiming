@@ -1,0 +1,78 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import DetailDialog from '../../components/DetailDialog.vue'
+import NavLink from '../../components/NavLink.vue'
+import { destination } from '../../shared/navigation'
+import type { Context, Report, ReportEvidence, ReportSection } from './state'
+
+const props = defineProps<{
+  sections: ReportSection[]
+  source?: Context
+  version?: string
+  polish?: Report['polish']
+}>()
+const opened = ref([0])
+const evidenceView = ref<{ title: string; items: ReportEvidence[]; insight?: string }>()
+const allEvidence = computed(() => new Map(props.sections.flatMap(part => part.evidence || []).map(item => [item.id, item])))
+
+function toggle(index: number) {
+  opened.value = opened.value.includes(index) ? opened.value.filter(item => item !== index) : [...opened.value, index]
+}
+function showNote(ids: string[]) {
+  evidenceView.value = { title: 'AI 阅读提示的依据', items: ids.flatMap(id => allEvidence.value.get(id) || []) }
+}
+</script>
+
+<template>
+  <view class="stack">
+    <view v-if="polish?.length" class="panel stack chapter">
+      <text class="section-title">AI 阅读提示</text>
+      <view v-for="(note, index) in polish" :key="index" class="ai-note stack">
+        <text>{{ note.text }}</text>
+        <button class="link chapter-link" @tap="showNote(note.evidence_ids)">查看这条提示的依据</button>
+      </view>
+    </view>
+    <view v-for="(part, index) in sections" :id="'report-chapter-' + index" :key="index" class="panel chapter">
+      <text class="panel-head chapter-desktop">{{ part.title }}</text>
+      <button class="chapter-toggle" :aria-expanded="opened.includes(index)" @tap="toggle(index)">
+        <text class="panel-head">{{ part.title }}</text><text class="gold small">{{ opened.includes(index) ? '收起' : '展开' }}</text>
+      </button>
+      <view class="chapter-body" :class="{ 'chapter-open': opened.includes(index) }">
+        <text class="chapter-copy" selectable>{{ part.content }}</text>
+        <button v-if="part.evidence?.length || part.insight_id" class="link chapter-link"
+          @tap="evidenceView = { title: part.title, items: part.evidence || [], insight: part.insight_id || undefined }">查看依据</button>
+      </view>
+    </view>
+    <DetailDialog v-if="evidenceView" :title="evidenceView.title" category="报告依据" return-label="返回报告" @close="evidenceView = undefined">
+      <view class="stack">
+        <text v-if="version" class="small gold">来源规则版本 {{ version }}</text>
+        <view v-for="item in evidenceView.items" :key="item.id" class="stack evidence-item">
+          <text class="gold">{{ item.label }}</text><text class="chapter-copy" selectable>{{ item.excerpt }}</text>
+        </view>
+        <NavLink v-if="source && evidenceView.insight" class="btn"
+          :to="destination('charts', 'bazi', { snapshot: source.id, insight: evidenceView.insight })" @tap="evidenceView = undefined">打开原盘中的详细依据</NavLink>
+        <NavLink v-else-if="source" class="btn" :to="source.to" @tap="evidenceView = undefined">打开原始体验结果</NavLink>
+      </view>
+    </DetailDialog>
+  </view>
+</template>
+
+<style scoped>
+.chapter { background:linear-gradient(160deg,#281a35e8,#171020ee); border-color:#846b575c; scroll-margin-top:calc(var(--shell-header-height) + 22px); box-shadow:0 10px 25px #09060e42,inset 0 1px #edca8f14; }
+.chapter-desktop,.chapter-body { display:none; }
+.chapter-toggle { display:flex; align-items:center; justify-content:space-between; gap:12px; text-align:left; width:100%; margin:0; padding:4px 0; background:transparent; border:0; color:inherit; box-shadow:none; line-height:1.4; }
+.chapter-toggle::after { border:0; }
+.chapter-toggle .small { flex-shrink:0; }
+.chapter-body.chapter-open { display:grid; gap:10px; margin-top:12px; }
+.chapter-copy { display:block; line-height:1.75; white-space:pre-line; overflow-wrap:anywhere; }
+.chapter-link { justify-self:start; text-align:left; }
+.evidence-item,.ai-note { padding-top:12px; border-top:1px solid #bc9a6550; }
+.chapter-desktop,.chapter-toggle { text-shadow:0 2px 8px #0009; }
+/* #ifdef H5 */
+@media (min-width: 768px) {
+  .chapter-desktop { display:block; }
+  .chapter-toggle { display:none; }
+  .chapter-body { display:grid; gap:10px; margin-top:12px; }
+}
+/* #endif */
+</style>

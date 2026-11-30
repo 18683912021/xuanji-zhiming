@@ -5,16 +5,23 @@ import NavLink from '../../components/NavLink.vue'
 import DateField from '../../components/DateField.vue'
 import SelectField from '../../components/SelectField.vue'
 import ToolCard from '../../components/ToolCard.vue'
-import { account, clearDemoAccount, defaultProfile, deleteBirthProfile, feedback, logoutAccount, makeDefaultBirthProfile, preferences, profiles, refreshBirthProfiles, saveBirthProfile, updateAccount, type BirthProfile } from './state'
+import LunarBirthField from './LunarBirthField.vue'
+import { account, clearDemoAccount, defaultProfile, deleteBirthProfile, fetchBirthProfile, logoutAccount, makeDefaultBirthProfile, preferences, profiles, refreshBirthProfiles, saveBirthProfile, updateAccount, type BirthProfile } from './state'
 import { ApiError, apiMessage, authStatus, bindWechat, identity as signedIdentity, live, restoreIdentity } from '../../shared/api'
 import { BEIJING_TIME_ZONE, birthTimezoneLabel, clockOccurrences } from './birth'
-import { remaining } from '../ai/state'
-import { calculateBazi } from '../charts/bazi'
+import { calculateBazi, lunarDateToSolar, solarDateToLunar } from '../charts/bazi'
 import { studyQuery } from '../charts/study'
-import { confirmAction, destination, go, toast, type Query } from '../../shared/navigation'
-import { dateKey, makeId } from '../../shared/storage'
+import { profileReturnFields, returnFromProfileEditor } from './profileFlow'
+import { back, confirmAction, destination, go, toast, type Query } from '../../shared/navigation'
+import { dateKey } from '../../shared/storage'
+import FeedbackPanel from './FeedbackPanel.vue'
+import { demoAllowed, useShopAccess } from '../commerce/shop'
 
 const props = defineProps<{ view: string; query: Query }>()
+const { access: shopAccess, refresh: refreshShopAccess } = useShopAccess()
+watch([() => props.view, () => signedIdentity.value?.id], ([view]) => {
+  if (view === 'index') void refreshShopAccess()
+}, { immediate: true })
 const profilePending = ref(false)
 const profilesLoading = ref(false)
 const profileError = ref('')
@@ -46,28 +53,43 @@ function linkWechat() {
   })
 }
 const edit = ref(account.state.value ? { ...account.state.value } : null)
-watch(() => account.state.value, (value) => {
+watch([() => signedIdentity.value?.id, () => account.state.value], ([id, value], [previousId]) => {
   if (!value) edit.value = null
-  else if (!edit.value) edit.value = { ...value }
+  else if (!edit.value || id !== previousId) edit.value = { ...value }
 })
-const entry = computed(() => profiles.state.value.find((item) => item.id === props.query.id))
+const directProfile = ref<{ owner: string; value: BirthProfile }>()
+const entry = computed(() => profiles.state.value.find((item) => item.id === props.query.id)
+  || (directProfile.value?.owner === signedIdentity.value?.id ? directProfile.value?.value : undefined))
 const managedProfiles = computed(() => [
   ...(defaultProfile.value ? [defaultProfile.value] : []),
   ...profiles.state.value.filter((item) => item.id !== defaultProfile.value?.id),
 ])
-watch(() => props.view, async (view) => {
+const profileGroups = computed(() => [
+  { label: '本人', items: managedProfiles.value.filter(item => item.relation === '本人') },
+  { label: '亲友', items: managedProfiles.value.filter(item => ['伴侣', '家人', '朋友'].includes(item.relation)) },
+  { label: '其他', items: managedProfiles.value.filter(item => !['本人', '伴侣', '家人', '朋友'].includes(item.relation)) },
+].filter(group => group.items.length))
+
+async function loadProfiles() {
+  const { view } = props
   if (!live || !['profiles', 'profile', 'profile-edit'].includes(view)) return
   profilesLoading.value = true
   profileError.value = ''
   try {
     await restoreIdentity()
     await refreshBirthProfiles()
+    const owner = signedIdentity.value
+    if (props.query.id && owner && !owner.is_guest && !entry.value) {
+      const value = await fetchBirthProfile(props.query.id)
+      if (signedIdentity.value?.id === owner.id) directProfile.value = { owner: owner.id, value }
+    }
   } catch (cause) {
     profileError.value = apiMessage(cause)
   } finally {
     profilesLoading.value = false
   }
-}, { immediate: true })
+}
+watch(() => props.view, loadProfiles, { immediate: true })
 const profile = ref<BirthProfile>(
   entry.value
     ? { ...entry.value }
@@ -85,6 +107,41 @@ const profile = ref<BirthProfile>(
       },
 )
 const error = ref('')
+const calendar = ref<'lunar' | 'solar'>(profile.value.lunarBirth ? 'lunar' : 'solar')
+const maxBirthYear = Number(dateKey().slice(0, 4))
+function lunarForm(value?: BirthProfile['lunarBirth']) {
+  if (!value) return { year: '', month: '', day: '' }
+  const [year, month, day] = value.date.split('-').map(Number)
+  return { year: String(year), month: String(value.leap ? -month! : month), day: String(day) }
+}
+const lunar = ref(lunarForm(profile.value.lunarBirth))
+const lunarEntry = computed(() => {
+  const { year, month, day } = lunar.value
+  if (!year || !month || !day) return
+  return { date: [year, String(Math.abs(Number(month))).padStart(2, '0'), day.padStart(2, '0')].join('-'), leap: Number(month) < 0 }
+})
+function useCalendar(next: 'solar' | 'lunar') {
+  if (calendar.value === next) return
+  if (next === 'lunar' && profile.value.date) {
+    const { year, month, day } = solarDateToLunar(profile.value.date)
+    if (year >= 1901) lunar.value = { year: String(year), month: String(month), day: String(day) }
+  } else if (next === 'solar' && lunarEntry.value) {
+    const { date, leap } = lunarEntry.value
+    profile.value.date = lunarDateToSolar(date, leap)
+  }
+  calendar.value = next
+  profile.value.occurrence = ''
+  needsBirthOccurrence.value = false
+  error.value = ''
+}
+function changeBirthTime(time: string) {
+  profile.value.time = time
+  profile.value.occurrence = ''
+}
+function birthDateLabel(value: BirthProfile) {
+  const original = value.lunarBirth
+  return original ? '农历 ' + (original.leap ? '闰月 ' : '') + original.date + '（公历 ' + value.date + '）' : '公历 ' + value.date
+}
 const needsBirthOccurrence = ref(false)
 const secondOptions = [
   { value: '', label: '未填写' },
@@ -101,21 +158,20 @@ const birthSecond = computed({
   },
 })
 watch(entry, (value) => {
-  if (value && profile.value.id !== value.id) profile.value = { ...value }
+  if (!value || profile.value.id === value.id) return
+  profile.value = { ...value }
+  calendar.value = value.lunarBirth ? 'lunar' : 'solar'
+  lunar.value = lunarForm(value.lunarBirth)
 })
 watch([() => profile.value.date, () => profile.value.time], () => { needsBirthOccurrence.value = false })
-const subject = ref('使用反馈')
-const feedbackText = ref('')
 const menu = [
   ['档案管理', '保存多人出生资料，设置默认档案', '☯', destination('account', 'profiles')],
   ['体验记录', '查看测算、笔记和来源', '▤', destination('account', 'records')],
   ['我的收藏', '回看图鉴、日期与运势', '☆', destination('account', 'favorites')],
-  ['深度报告', '查看已生成的报告', '▧', destination('ai', 'my-reports')],
   ['私人日记', '按日期写下观察', '▱', destination('account', 'journal')],
+  ['特别日期', '管理私人事件、生日和倒数', '☼', destination('account', 'events')],
   ['历史对话', '新建、续聊和管理会话', '✧', destination('ai', 'history')],
-  ['特别日期', '生日、提醒和倒数', '☼', destination('account', 'events')],
-  ['消息中心', '私聊、邀请及通知', '◎', destination('social', 'messages')],
-  ['体验权益', '免费额度、星币与任务', '◇', destination('commerce')],
+  ['分享管理', '查看和撤回已有分享', '☼', destination('account', 'shares')],
   ['设置与隐私', '账号和通知管理', '⚙', destination('account', 'settings')],
 ] as const
 
@@ -124,19 +180,21 @@ function options(values: string[]) {
 }
 async function saveProfile() {
   error.value = ''
-  if (live && !account.state.value) {
-    go(destination('login', undefined, { ...props.query, nextView: 'profile-edit', view: undefined, id: props.query.id }), 'replace')
-    return
-  }
-  if (!profile.value.name.trim() || !profile.value.date) {
+  if (profilePending.value || (props.query.id && !entry.value)) return
+  const original = calendar.value === 'lunar' ? lunarEntry.value : undefined
+  const date = calendar.value === 'solar' ? profile.value.date : original && lunarDateToSolar(original.date, original.leap)
+  if (!profile.value.name.trim() || !date) {
     error.value = '请填写档案名称与出生日期。'
     return
   }
-  if (profilePending.value) return
-  if (!live && profile.value.time) {
-    const { date, time, timezone, occurrence } = profile.value
-    const check = calculateBazi({ calendar: 'solar', date, time, timezone, occurrence,
-      leapMonth: false, timeUnknown: false, lateZi: false })
+  if (date > dateKey()) {
+    error.value = '出生日期不能晚于今天。'
+    return
+  }
+  if (!live) {
+    const { time, timezone, occurrence } = profile.value
+    const check = calculateBazi({ calendar: calendar.value, date: original?.date || date, time, timezone, occurrence,
+      leapMonth: original?.leap || false, timeUnknown: !time, lateZi: false })
     if (!check.ok) {
       error.value = check.error
       needsBirthOccurrence.value = Boolean(check.needsOccurrence)
@@ -144,8 +202,14 @@ async function saveProfile() {
     }
   }
   profilePending.value = true
+  const editor = getCurrentPages().at(-1)
   try {
-    const item = await saveBirthProfile({ ...profile.value, name: profile.value.name.trim() })
+    const item = await saveBirthProfile({ ...profile.value, date, lunarBirth: original, name: profile.value.name.trim() })
+    if (getCurrentPages().at(-1) !== editor) return
+    if (props.query.returnView) {
+      await returnFromProfileEditor(props.query, item.id)
+      return
+    }
     if (props.query.baziReturn === '1') {
       const { chapter, year, topic, scene, members: previous } = studyQuery(props.query)
       const members = chapter === 'relations' ? [...new Set([...(previous || '').split(/[,~]/).filter(Boolean), item.id])] : [item.id]
@@ -157,6 +221,10 @@ async function saveProfile() {
   } finally {
     profilePending.value = false
   }
+}
+function cancelProfile() {
+  if (props.query.returnView) return returnFromProfileEditor(props.query)
+  return back(destination('account', entry.value ? 'profile' : 'profiles', { id: entry.value?.id }))
 }
 async function chooseDefault(id: string) {
   if (makingDefault.value || defaultProfile.value?.id === id) return
@@ -201,25 +269,12 @@ function deactivate() {
 async function saveAccount() {
   if (edit.value && await updateAccount(edit.value)) toast('已保存个人资料。')
 }
-function sendFeedback() {
-  if (!feedbackText.value.trim()) return
-  if (
-    feedback.write([
-      { id: makeId(), category: subject.value, text: feedbackText.value.trim(), createdAt: dateKey() },
-      ...feedback.state.value,
-    ])
-  ) {
-    feedbackText.value = ''
-    toast('反馈已保存到 Mock 环境。')
-  }
-}
 </script>
 
 <template>
   <view class="content-width stack">
     <template v-if="view === 'index'">
-      <view class="split">
-        <view class="panel stack"
+      <view class="panel stack account-overview"
           ><text class="avatar">{{ account.state.value?.nickname.slice(0, 1) || '玄' }}</text>
           <text class="panel-head">{{ account.state.value?.nickname || '你好，观星人' }}</text>
           <text class="muted">{{
@@ -234,25 +289,9 @@ function sendFeedback() {
             <NavLink v-else class="btn primary" :to="destination('account', 'public-edit')"
               >编辑个人资料</NavLink
             >
-            <NavLink
-              v-if="account.state.value"
-              class="btn"
-              :to="destination('social', 'person', { id: 'self' })"
-              >查看公开主页</NavLink
-            >
-            <NavLink class="btn" :to="destination('account', 'records')">体验记录</NavLink></view
+            <NavLink class="btn" :to="destination('account', 'records', { mode: 'drafts' })">继续未完成</NavLink></view
           >
         </view>
-        <view class="panel stack"
-          ><text class="panel-head">今日体验权益</text
-          ><view class="row"
-            ><text>AI 追问</text><text class="gold">{{ remaining.ai }} 次</text></view
-          >
-          <view class="row"
-            ><text>深度报告</text><text class="gold">{{ remaining.reports }} 次</text></view
-          ><NavLink class="link" :to="destination('commerce')">权益详情</NavLink></view
-        >
-      </view>
       <view class="cols-3"
         ><ToolCard
           v-for="[title, description, glyph, to] in menu"
@@ -261,7 +300,29 @@ function sendFeedback() {
           :description="description"
           :glyph="glyph"
           :to="to"
-      /></view>
+        />
+        <ToolCard
+          v-if="shopAccess.benefits"
+          title="体验权益"
+          description="查看 AI 与报告额度、星币和签到"
+          glyph="☆"
+          :to="destination('commerce')"
+        />
+        <ToolCard
+          v-if="shopAccess.catalog"
+          title="珍宝阁"
+          description="浏览样品、查看和收藏规格"
+          glyph="✦"
+          :to="destination('commerce', 'shop')"
+        />
+        <ToolCard
+          v-if="demoAllowed(shopAccess)"
+          title="内部商城演示"
+          description="使用虚构地址演练结算与订单"
+          glyph="▤"
+          :to="destination('commerce', 'demo')"
+        />
+      </view>
     </template>
     <template v-else-if="view === 'public-edit'">
       <view v-if="edit" class="panel stack account-form">
@@ -279,21 +340,7 @@ function sendFeedback() {
           label="主页主题"
           :options="options(['紫宸夜', '星雾紫', '玄夜金'])"
         />
-        <view class="switch-row"
-          ><text>公开生日月日</text
-          ><AppSwitch
-            label="公开生日月日"
-            :checked="edit.publicBirthday"
-            @change="edit.publicBirthday = $event"
-        /></view>
-        <view class="switch-row"
-          ><text>公开星座</text
-          ><AppSwitch label="公开星座" :checked="edit.publicSign" @change="edit.publicSign = $event"
-        /></view>
-        <view class="switch-row"
-          ><text>公开 MBTI {{ edit.mbti }}</text
-          ><AppSwitch label="公开 MBTI" :checked="edit.publicMbti" @change="edit.publicMbti = $event"
-        /></view>
+        <NavLink v-if="live" class="link" :to="destination('social', 'profile-edit')">编辑社区公开资料</NavLink>
         <button
           class="btn primary"
           :disabled="!edit.nickname.trim()"
@@ -319,15 +366,19 @@ function sendFeedback() {
         </view>
         <text v-if="profileError" class="error">{{ profileError }}</text>
         <text v-if="!managedProfiles.length && !profileError" class="muted">还没有出生档案。</text>
-        <view v-for="item in managedProfiles" :key="item.id" class="profile-row">
-          <NavLink class="profile-row-link" :to="destination('account', 'profile', { id: item.id })">
-            <text class="profile-row-name">{{ item.name }}</text>
-            <text class="muted small">{{ item.relation }} · {{ item.date }} · {{ item.time || '时辰不详' }}</text>
-          </NavLink>
-          <text v-if="item.id === defaultProfile?.id" class="profile-default">默认档案</text>
-          <button v-else class="btn profile-default-action" :disabled="Boolean(makingDefault)"
-            :aria-label="'设为默认档案 · ' + item.name" @tap="chooseDefault(item.id)"
-          >{{ makingDefault === item.id ? '正在设置…' : '设为默认' }}</button>
+        <view v-for="group in profileGroups" :key="group.label" class="profile-group">
+          <text class="field-label">{{ group.label }}</text>
+          <view v-for="item in group.items" :key="item.id" class="profile-row">
+            <NavLink class="profile-row-link" :to="destination('account', 'profile', { id: item.id })">
+              <text class="profile-row-name">{{ item.name }}</text>
+              <text class="muted small">{{ item.relation }}</text>
+            </NavLink>
+            <text v-if="item.id === defaultProfile?.id" class="profile-default">默认档案</text>
+            <button v-else class="btn profile-default-action" :disabled="Boolean(makingDefault)"
+              role="button" tabindex="0" :aria-label="'设为默认档案 · ' + item.name"
+              @tap="chooseDefault(item.id)" @keydown.enter.prevent="chooseDefault(item.id)" @keydown.space.prevent="chooseDefault(item.id)"
+            >{{ makingDefault === item.id ? '正在设置…' : '设为默认' }}</button>
+          </view>
         </view>
       </view>
     </template>
@@ -336,11 +387,13 @@ function sendFeedback() {
         <text class="avatar">{{ entry.name.slice(0, 1) }}</text
         ><text class="panel-head">{{ entry.name }} · {{ entry.relation }}</text>
         <text v-if="entry.id === defaultProfile?.id" class="gold small">默认档案</text>
-        <text>出生日期 {{ entry.date }} · {{ entry.time || '时辰不详' }}</text>
+        <text>出生日期 {{ birthDateLabel(entry) }}</text>
+        <text>出生时刻 {{ entry.time ? entry.time + (entry.time.length > 5 ? ' · 精确到秒' : ' · 精确到分钟') : '时辰不详' }}</text>
         <text class="muted">时区 · {{ birthTimezoneLabel(entry.timezone) }}</text>
         <view class="actions">
           <NavLink class="btn primary" :to="destination('charts', 'bazi', { id: entry.id })">排八字</NavLink>
           <NavLink class="btn" :to="destination('charts', 'astro', { id: entry.id })">查看星盘</NavLink>
+          <NavLink class="btn" :to="destination('charts', 'mansion', { mode: 'natal', id: entry.id })">本命星宿</NavLink>
           <NavLink class="btn" :to="destination('charts', 'match-bazi', { id: entry.id })">八字合盘</NavLink>
           <NavLink class="btn" :to="destination('account', 'profile-edit', { id: entry.id })">编辑</NavLink
           ><button v-if="entry.id !== defaultProfile?.id" class="btn" :disabled="Boolean(makingDefault)"
@@ -351,7 +404,18 @@ function sendFeedback() {
       <text v-else class="panel muted">{{ profilesLoading ? '正在读取档案…' : profileError || '这份档案已不可用。' }}</text>
     </template>
     <template v-else-if="view === 'profile-edit'">
-      <view class="panel stack account-form">
+      <view v-if="profilesLoading && !entry" class="panel" role="status">正在读取档案…</view>
+      <view v-else-if="live && !account.state.value" class="panel stack">
+        <text>登录后可编辑出生档案。</text>
+        <NavLink class="btn primary" :to="destination('login', undefined, { ...profileReturnFields(query), nextView: 'profile-edit', id: query.id })" mode="redirect">登录</NavLink>
+        <button class="btn" @tap="cancelProfile">取消</button>
+      </view>
+      <view v-else-if="query.id && !entry" class="panel stack">
+        <text class="muted">{{ profileError || '这份档案已不可用。' }}</text>
+        <button v-if="profileError" class="btn" @tap="loadProfiles">重试</button>
+        <button class="btn" @tap="cancelProfile">返回</button>
+      </view>
+      <view v-else class="panel stack account-form">
         <view
           ><text class="field-label">档案名称</text
           ><input v-model="profile.name" class="field" maxlength="24" placeholder="例如自己、家人昵称"
@@ -366,16 +430,28 @@ function sendFeedback() {
             label="性别（可选）"
             :options="options(['暂不填写', '女', '男', '其他'])"
         /></view>
-        <view class="cols-2"
-          ><DateField :model-value="profile.date" label="公历出生日期" start="1901-01-01" :end="dateKey()"
-            @update:model-value="profile.date = $event; profile.occurrence = ''" /><DateField
+        <view class="stack">
+          <text class="field-label">出生日期</text>
+          <view class="chips">
+            <button class="chip" :class="{ selected: calendar === 'solar' }" :aria-pressed="calendar === 'solar'" @tap="useCalendar('solar')">公历</button>
+            <button class="chip" :class="{ selected: calendar === 'lunar' }" :aria-pressed="calendar === 'lunar'" @tap="useCalendar('lunar')">农历</button>
+          </view>
+          <DateField v-if="calendar === 'solar'" :model-value="profile.date" label="公历出生日期" start="1901-01-01" :end="dateKey()"
+            @update:model-value="profile.date = $event; profile.occurrence = ''" />
+          <LunarBirthField v-else :model-value="lunar" :last-year="maxBirthYear"
+            @update:model-value="lunar = $event; profile.occurrence = ''; needsBirthOccurrence = false" />
+        </view>
+        <view class="cols-2">
+          <DateField
             :model-value="profile.time.slice(0, 5)"
-            @update:model-value="profile.time = $event; profile.occurrence = ''"
+            @update:model-value="changeBirthTime"
             label="出生时刻（可选）"
             mode="time"
-        /></view>
-        <text v-if="!profile.time" class="muted small">西洋本命盘和八字大运需要出生时刻，可以稍后补充。</text>
-        <SelectField v-if="profile.time" v-model="birthSecond" label="出生秒数（可选）" :options="secondOptions" />
+          />
+          <SelectField v-if="profile.time" v-model="birthSecond" label="出生秒数（可选）" :options="secondOptions" />
+        </view>
+        <view v-if="profile.time" class="actions"><button class="btn" @tap="changeBirthTime('')">设为时辰不详</button></view>
+        <text v-else class="muted small">时辰不详。西洋本命盘和八字大运需补充出生时刻。</text>
         <SelectField v-if="profile.time && (needsBirthOccurrence || profile.occurrence)" :model-value="profile.occurrence || ''"
           label="夏令时回拨（出生时刻出现两次时填写）" :options="clockOccurrences"
           @update:model-value="profile.occurrence = $event" />
@@ -383,14 +459,18 @@ function sendFeedback() {
           <text class="field-label">时区</text>
           <text>{{ birthTimezoneLabel(profile.timezone) }}</text>
         </view>
-        <text v-if="error" class="error">{{ error }}</text
-        ><button class="btn primary" :disabled="profilePending" @tap="saveProfile">保存出生档案</button>
+        <text v-if="error" class="error" role="alert">{{ error }}</text>
+        <view class="actions">
+          <button class="btn primary" :disabled="profilePending" @tap="saveProfile">{{ profilePending ? '正在保存…' : '保存出生档案' }}</button>
+          <button class="btn" :disabled="profilePending" @tap="cancelProfile">取消</button>
+        </view>
       </view>
     </template>
     <template v-else-if="view === 'settings'">
       <view class="split">
         <view class="panel stack">
           <text class="panel-head">偏好与通知</text>
+          <text class="muted small">这些偏好保存在当前设备，用于应用内提醒。</text>
           <view class="switch-row"
             ><text>事件提醒</text
             ><AppSwitch
@@ -398,7 +478,8 @@ function sendFeedback() {
               :checked="preferences.state.value.reminders"
               @change="preferences.write({ ...preferences.state.value, reminders: $event })"
           /></view>
-          <view class="switch-row"
+          <NavLink v-if="live" class="link" :to="destination('social', 'messages', { settings: '1' })">设置消息提醒</NavLink>
+          <view v-else class="switch-row"
             ><text>互动消息提醒</text
             ><AppSwitch
               label="互动消息提醒"
@@ -440,39 +521,22 @@ function sendFeedback() {
             ><button v-if="!live" class="btn" @tap="deactivate">注销体验账号</button></view
           >
         </view>
+        <view class="panel stack">
+          <text class="panel-head">社区与分享</text>
+          <NavLink class="link" :to="destination('social', 'profile-edit')">编辑社区主页公开范围</NavLink>
+          <NavLink class="link" :to="destination('account', 'shares')">管理已公开的分享链接</NavLink>
+        </view>
       </view>
     </template>
-    <template v-else-if="view === 'support'">
-      <view class="split"
-        ><view class="panel stack">
-          <text class="panel-head">提交反馈</text
-          ><SelectField
-            v-model="subject"
-            label="反馈类型"
-            :options="options(['使用反馈', '资料问题', '内容纠错', '隐私请求'])"
-          />
-          <textarea
-            v-model="feedbackText"
-            class="field area"
-            maxlength="600"
-            placeholder="描述你遇到的情况"
-          /><button class="btn primary" :disabled="!feedbackText.trim()" @tap="sendFeedback">
-            保存反馈
-          </button> </view
-        ><view class="panel stack"
-          ><text class="panel-head">我的反馈</text>
-          <view v-for="item in feedback.state.value" :key="item.id" class="stack"
-            ><text class="gold">{{ item.category }} · {{ item.createdAt }}</text
-            ><text>{{ item.text }}</text
-            ><text class="muted small">本机已记录</text></view
-          >
-          <text v-if="!feedback.state.value.length" class="muted">还没有反馈。</text></view
-        ></view
-      >
-    </template>
+    <FeedbackPanel v-else-if="view === 'support'" :resume="query.resume" />
   </view>
 </template>
 <style scoped>
+.account-overview {
+  background: linear-gradient(122deg, #2c1936e8, #171020f3);
+  border-color: #c69e666b;
+  box-shadow: inset 0 1px #dfbd7b30;
+}
 .account-form {
   max-width: 680px;
 }

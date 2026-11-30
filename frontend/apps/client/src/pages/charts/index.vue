@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { onLoad, onPageScroll } from '@dcloudio/uni-app'
-import { Solar } from 'lunar-typescript'
 import AppShell from '../../components/AppShell.vue'
 import AppSwitch from '../../components/AppSwitch.vue'
 import NavLink from '../../components/NavLink.vue'
@@ -9,31 +8,37 @@ import DateField from '../../components/DateField.vue'
 import SelectField from '../../components/SelectField.vue'
 import DataTable from '../../components/DataTable.vue'
 import SectionHeading from '../../components/SectionHeading.vue'
-import ChartWheel from '../../features/charts/ChartWheel.vue'
+import ChartWheel from './ChartWheel.vue'
+import SceneImage from '../../components/SceneImage.vue'
+import NatalWorkspace from './NatalWorkspace.vue'
+import MansionWorkspace from './MansionWorkspace.vue'
+import AdvancedWorkspace from './AdvancedWorkspace.vue'
+import TransitWorkspace from './TransitWorkspace.vue'
+import ZiweiWorkspace from './ZiweiWorkspace.vue'
+import SynastryWorkspace from './SynastryWorkspace.vue'
+import { natalAtlas } from './astroKnowledge'
 import { apiMessage, live, requestId, restoreIdentity } from '../../shared/api'
 import { birthInput } from '../../features/account/birth'
 import { astroDisplay, baziProfileLongitude, birthCities, parseLongitude } from '../../features/charts/astro'
 import { refreshBirthProfiles, savedProfiles, type BirthProfile } from '../../features/account/state'
 import BirthProfilePicker from '../../features/account/BirthProfilePicker.vue'
 import ProfileRequired from '../../features/account/ProfileRequired.vue'
-import { birthdaySign, compatibility } from '../../features/catalog/zodiac'
+import { openChartProfileEditor } from '../../features/account/profileFlow'
 import { collectionDestination } from '../../features/catalog/tools'
 import { baziBoundaryChoices, baziGender, baziStemRelation, calculateBazi, pillarKeys } from '../../features/charts/bazi'
-import BaziBackdrop from '../../features/charts/BaziBackdrop.vue'
-import BaziStudyWorkspace from '../../features/charts/BaziStudyWorkspace.vue'
-import BaziPicker from '../../features/charts/BaziPicker.vue'
+import BaziBackdrop from './BaziBackdrop.vue'
+import BaziStudyWorkspace from './BaziStudyWorkspace.vue'
+import BaziWorkspace from './BaziWorkspace.vue'
+import BaziPairWorkspace from './BaziPairWorkspace.vue'
+import BaziPicker from './BaziPicker.vue'
 import {
   astroTypes,
-  astrologyKnowledge,
   baseSettings,
   chartFixture,
   cycleTypes,
   fixtureSeed,
-  mansions,
-  synastryTypes,
-  ziweiFixture,
 } from '../../features/charts/fixtures'
-import { createReading, fetchReading, performReading, readings, removeReading, type Reading, type ReadingSection } from '../../features/divination/records'
+import { createReading, fetchReading, loadReadingSummaries, performReading, readings, removeReading, type Reading, type ReadingSection } from '../../features/divination/records'
 import { confirmAction, destination, go, toast, type Query } from '../../shared/navigation'
 import { dateKey, localStore, offsetDate, parseDate } from '../../shared/storage'
 
@@ -44,7 +49,9 @@ const titles: Record<string, string> = {
   mansion: '二十八星宿',
   'match-bazi': '八字合盘',
   astro: '西洋星盘',
-  'match-astro': '西洋合盘',
+  advanced: '进阶星盘',
+  transit: '行运与实时天象',
+  'match-astro': '西洋比较盘',
   match: '缘分合盘',
   history: '缘分合盘历史',
   knowledge: '星盘知识',
@@ -57,6 +64,7 @@ let pageScroll = 0
 const currentScroll = () => pageScroll
 onPageScroll(({scrollTop}) => { pageScroll = scrollTop })
 const studyRoute = computed(() => ['bazi','match-bazi'].includes(view.value) || (view.value==='cycles' && !query.value.source))
+const pairRoute = computed(() => ['match', 'match-astro'].includes(view.value))
 const settings = localStore('chart-settings', { ...baseSettings })
 const edits = ref({ ...settings.state.value })
 const baziSettings = computed(() => view.value === 'settings' && query.value.scope === 'bazi')
@@ -69,7 +77,8 @@ const firstOverride = ref('')
 const secondOverride = ref('')
 const firstProfile = computed(() => savedProfiles.value.find((item) => item.id === firstOverride.value) || savedProfiles.value[0])
 const otherProfiles = computed(() => savedProfiles.value.filter((item) => item.id !== firstProfile.value?.id))
-const secondProfile = computed(() => otherProfiles.value.find((item) => item.id === secondOverride.value) || otherProfiles.value[0])
+const secondProfile = computed(() => otherProfiles.value.find((item) => item.id === secondOverride.value)
+  || (otherProfiles.value.length === 1 ? otherProfiles.value[0] : undefined))
 const first = computed({
   get: () => firstProfile.value?.id || '',
   set: (id: string) => { firstOverride.value = id },
@@ -78,18 +87,17 @@ const second = computed({
   get: () => secondProfile.value?.id || '',
   set: (id: string) => { secondOverride.value = id },
 })
-const isPair = computed(() => ['match', 'match-astro'].includes(view.value))
-const astro = computed(() => ['astro', 'match-astro'].includes(view.value))
+const astro = computed(() => view.value === 'astro')
+const sampleNatal = computed(() => view.value === 'astro' && query.value.sample === '1')
 const chartType = ref(astroTypes[0]!)
 const timePoint = ref(dateKey())
 const schedule = ref('流年')
 const known = ref('')
-const compared = ref(false)
 const dual = ref(false)
 const error = ref('')
 const pending = ref(false)
 const onlineNatal = ref<Reading>()
-const realNatal = computed(() => live && view.value === 'astro' && chartType.value === '本命盘')
+const realNatal = computed(() => live && view.value === 'astro' && !sampleNatal.value && chartType.value === '本命盘')
 const longitude = ref('')
 const latitude = ref('')
 const cycleLongitude = ref('')
@@ -113,11 +121,10 @@ async function runNatal(payload: object) {
   }
 }
 const place = ref('')
-const mansionType = ref('值日')
-const needsFirst = computed(() => !(view.value === 'cycles' && query.value.source) && !(view.value === 'mansion' && mansionType.value === '值日'))
-const needsSecond = computed(() => isPair.value || (view.value === 'mansion' && mansionType.value === '关系') || (astro.value && !realNatal.value && dual.value))
-const stepSize = computed(() => ({ 大运: 3650, 流年: 365, 流月: 30, 流日: 1, 流时: 0 })[schedule.value] || 1)
-const hour = ref(12)
+const needsFirst = computed(() => !sampleNatal.value && !(view.value === 'cycles' && query.value.source))
+const needsSecond = computed(() => (astro.value && !sampleNatal.value && !realNatal.value && dual.value))
+const firstOptions = computed(() => needsSecond.value && second.value
+  ? savedProfiles.value.filter(item => item.id !== second.value) : savedProfiles.value)
 const cycleClock = ref('12:00')
 const cycleLoading = ref(false)
 const periodNames = cycleTypes.slice(1)
@@ -126,16 +133,18 @@ onLoad(async (value) => {
   query.value = value || {}
   routeLoaded.value = true
   if (studyRoute.value) { uni.setNavigationBarTitle({ title: '八字运势' }); return }
+  if (pairRoute.value || ['astro', 'mansion'].includes(view.value)) return
+  if (view.value === 'history') { await loadMatchHistory(); return }
   if (view.value === 'cycles' && query.value.date && /^\d{4}-\d{2}-\d{2}$/.test(query.value.date)
     && dateKey(parseDate(query.value.date)) === query.value.date) timePoint.value = query.value.date
   if (view.value === 'cycles' && query.value.period && cycleTypes.includes(query.value.period))
     schedule.value = query.value.period
-  if (live && (query.value.id || ['bazi', 'match-bazi', 'cycles', 'astro', 'match', 'match-astro', 'ziwei', 'mansion'].includes(view.value))) {
+  if (live && (query.value.id || ['bazi', 'match-bazi', 'cycles', 'astro', 'match', 'match-astro', 'ziwei'].includes(view.value))) {
     await restoreIdentity()
     await refreshBirthProfiles().catch(() => undefined)
   }
   if (query.value.id) first.value = query.value.id
-  if (query.value.second) second.value = query.value.second
+  if (query.value.second && query.value.second !== first.value) second.value = query.value.second
   if (live && view.value === 'cycles' && query.value.source) {
     cycleLoading.value = true
     try {
@@ -147,9 +156,22 @@ onLoad(async (value) => {
       cycleLoading.value = false
     }
   }
-  if (view.value === 'match-astro') chartType.value = synastryTypes[0]!
   if (view.value === 'knowledge') known.value = query.value.topic || 'planet'
 })
+
+function editChartProfile(id?: string) {
+  const slot = needsSecond.value && first.value && !id ? 'second' : 'first'
+  const target = destination('charts', view.value, { id: first.value || undefined, second: second.value || undefined })
+  void openChartProfileEditor(target, slot, (savedId) => {
+    if (slot === 'second') second.value = savedId
+    else first.value = savedId
+    onlineNatal.value = undefined
+  }, id)
+}
+
+function showSampleNatal() {
+  void go(destination('charts', 'astro', { sample: '1' }))
+}
 
 function calculateSource(item: BirthProfile) {
   const selected = settings.state.value
@@ -209,7 +231,7 @@ const natal = computed(() => realNatal.value ? onlineNatal.value?.natal : undefi
 const astroData = computed(() => natal.value
   ? astroDisplay(natal.value) : chartFixture(seed.value, settings.state.value.extras))
 
-watch([firstProfile, realNatal], () => {
+watch([() => firstProfile.value?.id, realNatal], () => {
   onlineNatal.value = undefined
   if (!realNatal.value) return
   const profile = firstProfile.value
@@ -232,8 +254,11 @@ async function calculateNatal() {
     return
   }
   const house = { 普拉西德: 'placidus', 整宫制: 'whole_sign', 等宫制: 'equal' }[settings.state.value.house] || 'placidus'
+  const original = person.lunarBirth
   const input = {
-    birth: birthInput(person.date, person.time, person.timezone, 'solar', false, person.occurrence),
+    birth: birthInput(original?.date || person.date, person.time, person.timezone,
+      original ? 'lunar' : 'solar', original?.leap, person.occurrence),
+    time_precision: person.time.length > 5 ? 'second' : 'minute',
     longitude: Number(longitude.value), latitude: Number(latitude.value), house_system: house,
     zodiac: settings.state.value.zodiac === '恒星黄道' ? 'sidereal' : 'tropical',
     extras: settings.state.value.extras, orb,
@@ -243,12 +268,6 @@ async function calculateNatal() {
 }
 const secondData = computed(() =>
   secondProfile.value && chartFixture(fixtureSeed(secondProfile.value.date + chartType.value), settings.state.value.extras),
-)
-const ziwei = computed(() =>
-  ziweiFixture(fixtureSeed((firstProfile.value?.date || '') + schedule.value + timePoint.value)),
-)
-const compatibilityData = computed(() =>
-  firstProfile.value && secondProfile.value && compatibility(birthdaySign(firstProfile.value.date), birthdaySign(secondProfile.value.date)),
 )
 const firstBazi = computed(() => firstProfile.value && calculateSource(firstProfile.value))
 const cycleOrigin = computed(() => query.value.source
@@ -271,15 +290,25 @@ const selectedCycle = computed(() => cycleChart.value?.pillars[cycleIndex.value]
 const cycleTenGod = computed(() => cycleOrigin.value?.dayMaster && selectedCycle.value?.sound
   ? baziStemRelation(cycleOrigin.value.dayMaster, selectedCycle.value.text)
   : undefined)
-const man = computed(() =>
-  Solar.fromDate(
-    parseDate(mansionType.value === '值日' ? timePoint.value : firstProfile.value?.date || timePoint.value),
-  ).getLunar(),
-)
-const mansionName = computed(() => man.value.getXiu())
-const secondMansion = computed(() => secondProfile.value && Solar.fromDate(parseDate(secondProfile.value.date)).getLunar().getXiu())
-const matchHistory = computed(() => readings.state.value.filter((item) => item.kind.startsWith('match')))
+const matchHistory = computed(() => readings.state.value.filter(item => !item.online && item.kind.startsWith('match')))
+const pairHistory = ref<Reading[]>([])
+const historyOffset = ref<number | null>(null)
+const historyPending = ref(false)
+const historyError = ref('')
 const useText = computed(() => settings.state.value.text)
+
+async function loadMatchHistory(append = false) {
+  if (historyPending.value || (append && historyOffset.value === null)) return
+  historyPending.value = true
+  historyError.value = ''
+  try {
+    await restoreIdentity()
+    const page = await loadReadingSummaries({ kind: 'match-astro', saved: true, limit: 30, offset: append ? historyOffset.value! : 0 })
+    pairHistory.value = append ? [...pairHistory.value, ...page.items] : page.items
+    historyOffset.value = page.next
+  } catch (cause) { historyError.value = apiMessage(cause) }
+  finally { historyPending.value = false }
+}
 
 function advance(amount: number) {
   if (view.value === 'cycles') {
@@ -296,29 +325,16 @@ function advance(amount: number) {
     } else timePoint.value = offsetDate(timePoint.value, amount)
     return
   }
-  const date = view.value === 'ziwei' ? amount * stepSize.value : amount
-  if (schedule.value === '流时' && view.value === 'ziwei') {
-    const next = hour.value + amount
-    hour.value = (next + 24) % 24
-    if (next < 0 || next > 23) timePoint.value = offsetDate(timePoint.value, amount)
-  } else {
-    timePoint.value = offsetDate(timePoint.value, date)
-  }
-}
-function compare() {
-  if (!first.value || !second.value) return toast('请分别选择两个档案。')
-  compared.value = true
+  timePoint.value = offsetDate(timePoint.value, amount)
 }
 function saveChart() {
   const left = firstProfile.value
-  const right = secondProfile.value
   if (!left) return
   if (realNatal.value) {
     if (onlineNatal.value) go(destination('account', 'result', { id: onlineNatal.value.id }))
     return
   }
-  if (isPair.value && (!compared.value || !right)) return
-  const topic = isPair.value && right ? left.name + ' × ' + right.name : left.name
+  const topic = left.name
   if (astro.value) {
     return sendReading(
       view.value,
@@ -331,30 +347,6 @@ function saveChart() {
       })),
     )
   }
-  if (view.value === 'ziwei')
-    return sendReading(
-      'ziwei',
-      '紫微斗数',
-      topic,
-      schedule.value + ' · ' + timePoint.value,
-      ziwei.value.map((item) => ({
-        title: item.label,
-        content: item.star + ' · ' + item.transformation + ' · ' + item.period,
-      })),
-    )
-  const pair = compatibilityData.value
-  if (!pair || !right) return
-  sendReading(view.value, titles[view.value]!, topic, '互动参考 ' + pair.score + ' 分', [
-    {
-      title: '相处主题',
-      content:
-        birthdaySign(left.date).relationship +
-        ' ' +
-        birthdaySign(right.date).relationship,
-    },
-    { title: '星宿观察', content: mansionName.value + '宿 × ' + secondMansion.value + '宿' },
-    { title: '口径', content: '关系指数为 Mock 示例指标。双方出生数据保留在档案页。' },
-  ])
 }
 function saveSettings() {
   if (baziSettings.value) {
@@ -378,7 +370,6 @@ function selectBoundary(value: string) {
 
 function jumpToToday() {
   timePoint.value = dateKey()
-  hour.value = 12
   cycleClock.value = '12:00'
 }
 </script>
@@ -386,9 +377,36 @@ function jumpToToday() {
 <template>
   <AppShell section="charts" :title="studyRoute ? undefined : baziSettings ? '八字生辰设置' : titles[view]"
     :back-to="chartCollection" detail>
-    <template v-if="['bazi', 'match-bazi', 'cycles'].includes(view) || baziSettings" #backdrop><BaziBackdrop /></template>
+    <template v-if="['bazi', 'match-bazi', 'cycles', 'astro', 'advanced', 'knowledge', 'transit', 'mansion', 'ziwei'].includes(view) || baziSettings || pairRoute" #backdrop>
+      <view v-if="['astro', 'advanced', 'knowledge', 'transit'].includes(view) || pairRoute" class="natal-backdrop"><SceneImage scene="natal" /></view>
+      <view v-else-if="view === 'ziwei'" class="natal-backdrop"><SceneImage scene="ziwei" /></view>
+      <BaziBackdrop v-else />
+    </template>
     <template v-if="studyRoute">
-      <BaziStudyWorkspace v-if="routeLoaded" :query="query" :current-scroll="currentScroll" :boundary-default="settings.state.value.lateZi ? 'late' : settings.state.value.splitZi ? 'split' : 'midnight'" :solar-default="settings.state.value.solar" />
+      <BaziStudyWorkspace v-if="live && routeLoaded" :query="query" :current-scroll="currentScroll" :boundary-default="settings.state.value.lateZi ? 'late' : settings.state.value.splitZi ? 'split' : 'midnight'" :solar-default="settings.state.value.solar" />
+      <BaziPairWorkspace v-else-if="!live && routeLoaded && view === 'match-bazi'" :profile-id="query.id" :second-id="query.second"
+        :late-zi="settings.state.value.lateZi" :split-zi="settings.state.value.splitZi" :solar="settings.state.value.solar" />
+      <BaziWorkspace v-else-if="!live && routeLoaded" :profile-id="query.id" :late-zi-default="settings.state.value.lateZi"
+        :split-zi-default="settings.state.value.splitZi" :solar-default="settings.state.value.solar" />
+    </template>
+    <template v-else-if="view === 'astro'">
+      <NatalWorkspace v-if="routeLoaded" :key="query.snapshot || query.id || query.sample || 'natal'" :query="query" :defaults="settings.state.value" />
+    </template>
+    <template v-else-if="view === 'advanced'">
+      <AdvancedWorkspace v-if="routeLoaded" :key="query.snapshot || [query.method, query.id, query.second].join(':')" :query="query" />
+    </template>
+    <template v-else-if="view === 'transit'">
+      <TransitWorkspace v-if="routeLoaded" :key="query.snapshot || query.natal || query.profile || 'sky'" :query="query" />
+    </template>
+    <template v-else-if="view === 'mansion'">
+      <MansionWorkspace v-if="routeLoaded" :query="query" />
+    </template>
+    <template v-else-if="view === 'ziwei'">
+      <ZiweiWorkspace v-if="routeLoaded" :key="query.snapshot || query.id || query.sample || 'natal'" :query="query" />
+    </template>
+    <template v-else-if="pairRoute">
+      <SynastryWorkspace v-if="routeLoaded" :key="query.snapshot || [view, query.id, query.second, query.resume].join(':')"
+        class="content-width" :query="query" :settings="settings.state.value" />
     </template>
     <view v-else class="content-width stack">
       <view v-if="baziSettings" class="panel stack">
@@ -447,7 +465,7 @@ function jumpToToday() {
         <view class="workspace"
           ><view class="panel stack">
             <button
-              v-for="item in astrologyKnowledge"
+              v-for="item in natalAtlas"
               :key="item.id"
               class="btn"
               :class="{ primary: known === item.id }"
@@ -456,12 +474,12 @@ function jumpToToday() {
               {{ item.title }}
             </button> </view
           ><view
-            v-for="item in astrologyKnowledge.filter((item) => item.id === known)"
+            v-for="item in natalAtlas.filter((item) => item.id === known)"
             :key="item.id"
             class="panel stack"
           >
             <text class="panel-head">{{ item.title }}</text
-            ><text>{{ item.body }}</text>
+            ><view v-for="row in item.rows" :key="row.title" class="stack atlas-entry"><text class="gold">{{ row.title }}</text><text>{{ row.body }}</text></view>
             <view class="actions"
               ><NavLink class="btn" :to="destination('charts', 'astro')">打开本命盘</NavLink
               ><NavLink class="btn" :to="destination('ai', 'new', { role: 'astrologer' })"
@@ -473,9 +491,14 @@ function jumpToToday() {
       </template>
       <template v-else-if="view === 'history'">
         <view class="panel stack">
+          <SectionHeading title="已保存的比较盘" :to="destination('charts', 'match-astro')" action="新建比较盘" />
+          <NavLink v-for="item in pairHistory" :key="item.id" class="row-link pair-history"
+            :to="destination('charts', 'match-astro', { snapshot: item.id })">
+            <text>{{ item.summary || item.title }}</text><text class="muted small">{{ item.date }}</text>
+          </NavLink>
           <view v-for="item in matchHistory" :key="item.id" class="row">
             <NavLink class="link" :to="destination('account', 'result', { id: item.id })"
-              >{{ item.title }} · {{ item.topic }}</NavLink
+              >{{ item.title }} · {{ item.topic }}（本机历史）</NavLink
             >
             <button
               class="link"
@@ -488,7 +511,10 @@ function jumpToToday() {
               删除
             </button>
           </view>
-          <text v-if="!matchHistory.length" class="muted">还没有保存合盘。</text>
+          <view v-if="historyError" class="notice error"><text>{{ historyError }}</text> <button class="link" @tap="loadMatchHistory()">重试</button></view>
+          <text v-else-if="historyPending" class="muted" role="status">正在读取合盘历史…</text>
+          <text v-else-if="!pairHistory.length && !matchHistory.length" class="muted">还没有保存合盘。</text>
+          <button v-if="historyOffset !== null" class="btn" :disabled="historyPending" @tap="loadMatchHistory(true)">加载更多</button>
         </view>
       </template>
       <template v-else>
@@ -497,10 +523,9 @@ function jumpToToday() {
             <BirthProfilePicker
               v-if="needsFirst && firstProfile"
               v-model="first"
-              :label="isPair ? '第一份出生档案' : '出生档案'"
-              :items="savedProfiles"
+              label="出生档案"
+              :items="firstOptions"
               :disabled="pending"
-              @update:model-value="compared = false"
             />
             <BirthProfilePicker
               v-if="needsSecond && otherProfiles.length"
@@ -508,20 +533,19 @@ function jumpToToday() {
               label="第二份出生档案"
               :items="otherProfiles"
               :disabled="pending"
-              @update:model-value="compared = false"
             />
             <SelectField
               v-if="astro"
               v-model="chartType"
               label="盘型"
-              :options="(isPair ? synastryTypes : astroTypes).map((value) => ({ value, label: value }))"
+              :options="astroTypes.map((value) => ({ value, label: value }))"
             />
             <SelectField
-              v-if="['cycles', 'ziwei'].includes(view)"
+              v-if="view === 'cycles'"
               v-model="schedule"
               label="流盘周期"
               :options="
-                (view === 'ziwei' ? ['大限', ...periodNames] : cycleTypes).map((value) => ({
+                cycleTypes.map((value) => ({
                   value,
                   label: value,
                 }))
@@ -535,31 +559,24 @@ function jumpToToday() {
                 经度范围为 −180 至 180 度。
               </text>
             </view>
-            <SelectField
-              v-if="view === 'mansion'"
-              v-model="mansionType"
-              label="星宿类型"
-              :options="['值日', '本命', '关系'].map((value) => ({ value, label: value }))"
-            />
             <view v-if="chartType === '地点重置盘'"
               ><text class="field-label">重置地点</text
               ><input v-model="place" class="field" placeholder="输入城市"
             /></view>
-            <DateField v-if="!realNatal && (!isPair || astro)" v-model="timePoint" label="查看日期" />
+            <DateField v-if="!realNatal" v-model="timePoint" label="查看日期" />
             <DateField v-if="view === 'cycles' && ['大运', '流时'].includes(schedule)"
               v-model="cycleClock" :label="schedule === '大运' ? '查看时间（UTC+08:00）' : '查看时间'" mode="time" />
-            <view v-if="!realNatal && (!isPair || astro)" class="actions"
+            <view v-if="!realNatal" class="actions"
               ><button class="btn" @tap="advance(-1)">‹ 上一段</button
               ><button class="btn" @tap="jumpToToday">回今天</button
               ><button class="btn" @tap="advance(1)">下一段</button></view
             >
-            <view v-if="astro && !isPair && !realNatal" class="switch-row"
+            <view v-if="astro && !realNatal" class="switch-row"
               ><text>双盘对照</text><AppSwitch label="双盘对照" :checked="dual" @change="dual = $event"
             /></view>
-            <button v-if="isPair && firstProfile && secondProfile" class="btn primary" @tap="compare">查看双方对照</button>
             <view v-if="realNatal && firstProfile && !firstProfile.time" class="stack">
               <text class="muted">西洋本命盘需要出生时刻。</text>
-              <NavLink class="btn" :to="destination('account', 'profile-edit', { id: firstProfile.id })">补充出生时刻</NavLink>
+              <button class="btn" @tap="editChartProfile(firstProfile.id)">补充出生时刻</button>
             </view>
             <template v-else-if="realNatal && firstProfile">
               <view class="cols-2">
@@ -575,8 +592,10 @@ function jumpToToday() {
             >{{ view === 'cycles' ? '八字生辰设置' : '排盘设置' }}</NavLink>
           </view>
           <view class="stack">
-            <view v-if="(needsFirst && !firstProfile) || (needsSecond && !secondProfile)" class="panel"><ProfileRequired :pair="needsSecond" /></view>
-            <view v-else-if="isPair && !compared" class="panel muted">选定双方档案后，打开盘面与关系摘要。</view>
+            <view v-if="(needsFirst && !firstProfile) || (needsSecond && !otherProfiles.length)" class="panel">
+              <ProfileRequired :pair="needsSecond" :add="editChartProfile" :sample="view === 'astro' ? showSampleNatal : undefined" />
+            </view>
+            <view v-else-if="needsSecond && !secondProfile" class="panel muted">请从第二份出生档案中选择另一位成员。</view>
             <view v-else-if="realNatal && !natal" class="panel muted">{{ firstProfile?.time
               ? '确认出生地经纬度后，可计算星体、宫位和相位。' : '补充出生时刻后即可继续。' }}</view>
             <template v-else-if="astro">
@@ -587,12 +606,14 @@ function jumpToToday() {
                   action="盘面术语"
                 />
                 <text class="muted small">{{ natal
-                  ? '上升 ' + natal.ascendant.toFixed(2) + '° · 天顶 ' + natal.midheaven.toFixed(2) + '° · ' + settings.state.value.house
+                  ? (natal.ascendant != null && natal.midheaven != null
+                  ? '上升 ' + (natal.ascendant?.toFixed(2) || '待定') + '° · 天顶 ' + (natal.midheaven?.toFixed(2) || '待定') + '° · ' + settings.state.value.house
+                    : '出生时刻未知 · 宫位与四轴省略')
                   : '示例盘面 · ' + timePoint }}</text>
                 <ChartWheel
                   :title="chartType"
                   :data="astroData"
-                  :second="!realNatal && (dual || isPair) ? secondData : undefined"
+                  :second="!realNatal && dual ? secondData : undefined"
                   :cusps="natal?.cusps"
                 />
                 <DataTable
@@ -618,32 +639,19 @@ function jumpToToday() {
                       ['水星', '2044', '2057'],
                     ]"
                 /></view>
-                <view class="actions"
+                <view v-if="sampleNatal" class="actions">
+                  <NavLink class="btn" :to="destination('charts', 'astro')" mode="redirect">用自己的档案排盘</NavLink>
+                </view>
+                <view v-else class="actions"
                   ><button class="btn primary" @tap="saveChart">保存盘面</button
                   ><NavLink
                     class="btn"
-                    :to="destination('charts', isPair ? 'astro' : 'match-astro', { id: first })"
-                    >{{ isPair ? '查看单方本命盘' : '进入合盘' }}</NavLink
-                  >
-                  <NavLink v-if="isPair" class="btn" :to="destination('charts', 'astro', { id: second })"
-                    >查看另一方</NavLink
+                    :to="destination('charts', 'match-astro', { id: first })"
+                    >进入合盘</NavLink
                   ></view
                 >
               </view>
             </template>
-            <view v-else-if="view === 'ziwei'" class="panel stack">
-              <SectionHeading title="十二宫与四化" /><text class="muted"
-                >Mock 命主 · 禄存　身主 · 天相　{{ schedule }} {{ timePoint }}</text
-              >
-              <view class="cols-4"
-                ><view v-for="palace in ziwei" :key="palace.label" class="panel stack"
-                  ><text class="gold">{{ palace.label }}</text
-                  ><text>{{ palace.star }} · {{ palace.transformation }}</text
-                  ><text class="muted small">{{ palace.period }}</text></view
-                ></view
-              >
-              <button class="btn primary" @tap="saveChart">保存紫微盘</button>
-            </view>
             <view v-else-if="view === 'cycles'" class="panel stack">
               <text class="panel-head"
                 >{{ schedule }} · {{ timePoint }}{{ schedule === '流时' ? ' ' + cycleClock : '' }}</text
@@ -701,47 +709,15 @@ function jumpToToday() {
                 >查看个人运势</NavLink
               >
             </view>
-            <view v-else-if="view === 'mansion'" class="panel stack">
-              <text class="panel-head gold"
-                >{{ mansionName }}宿{{ mansionType === '关系' ? ' × ' + secondMansion + '宿' : '' }}</text
-              >
-              <text class="muted"
-                >{{ mansionType }}星宿 · {{ mansionType === '值日' ? timePoint : firstProfile?.name }}</text
-              >
-              <view v-for="group in mansions" :key="group[0]" class="row"
-                ><text>{{ group[0] }}</text
-                ><text class="gold">{{ group[1] }}</text></view
-              >
-              <NavLink class="link" :to="destination('charts', 'match', { id: first })"
-                >前往缘分合盘</NavLink
-              >
-            </view>
-            <view v-else-if="isPair && compatibilityData && firstProfile && secondProfile" class="panel stack">
-              <SectionHeading
-                :title="firstProfile.name + ' × ' + secondProfile.name"
-                :to="destination('charts', 'history')"
-                action="合盘历史"
-              />
-              <text class="gold"
-                >互动 {{ compatibilityData.score }} · 交流 {{ compatibilityData.ease }} · 节奏
-                {{ compatibilityData.rhythm }}</text
-              >
-              <text
-                >{{ birthdaySign(firstProfile.date).relationship }}
-                {{ birthdaySign(secondProfile.date).relationship }}</text
-              >
-              <view class="actions"
-                ><button class="btn primary" @tap="saveChart">保存合盘</button
-                ><NavLink class="btn" :to="destination('charts', 'bazi', { id: first })"
-                  >查看第一方命盘</NavLink
-                ><NavLink class="btn" :to="destination('charts', 'bazi', { id: second })"
-                  >查看第二方命盘</NavLink
-                ></view
-              >
-            </view>
           </view>
         </view>
       </template>
     </view>
   </AppShell>
 </template>
+
+<style scoped>
+.natal-backdrop { position:absolute; inset:0; }
+.natal-backdrop::after { content:''; position:absolute; inset:0; background:linear-gradient(180deg,#120b1a32,#100b1c67 72%,#100b1ca8); }
+.atlas-entry { border-top:1px solid #a6806759; padding-top:12px; gap:5px; }
+</style>

@@ -1,12 +1,12 @@
 <script setup lang="ts">
-// #ifdef H5
-import WebModalLayer from '../../components/WebModalLayer.vue'
-// #endif
+import ModalLayer from '../../components/ModalLayer.vue'
 import { computed, nextTick, ref } from 'vue'
 import AppIcon from '../../components/AppIcon.vue'
 import NavLink from '../../components/NavLink.vue'
 import { destination } from '../../shared/navigation'
-import { preferences, type BirthProfile } from './state'
+import { silkTexture } from '../../shared/artwork'
+import { useReducedMotion } from '../../shared/reducedMotion'
+import type { BirthProfile } from './state'
 
 defineOptions({ options: { virtualHost: true } })
 
@@ -24,10 +24,7 @@ const canChoose = computed(() => props.clearable || props.items.length > 1 || !s
 const opened = ref(false)
 const panel = ref()
 const opener = ref()
-let silk = '/static/h5/explore/silk.webp'
-// #ifdef MP-WEIXIN
-silk = '/static/mp-weixin/silk.jpg'
-// #endif
+const reducedMotion = useReducedMotion()
 
 // #ifdef H5
 function element(refValue: { $el?: HTMLElement } | HTMLElement | undefined): HTMLElement | undefined {
@@ -86,7 +83,7 @@ function onKeydown(event: KeyboardEvent) {
 </script>
 
 <template>
-  <view v-if="items.length" class="profile-picker" :class="{ 'motion-off': preferences.state.value.reducedMotion }">
+  <view v-if="items.length" class="profile-picker" :class="{ 'motion-off': reducedMotion }">
     <view v-if="!canChoose && selected" class="profile-trigger">
       <view class="profile-emblem"><AppIcon name="user" /></view>
       <view class="profile-identity">
@@ -108,13 +105,11 @@ function onKeydown(event: KeyboardEvent) {
       <text class="pick-chevron" aria-hidden="true">⌄</text>
     </button>
 
-    <!-- #ifdef H5 -->
-    <WebModalLayer v-if="opened" :label="'选择' + label" @close="close()">
-    <!-- #endif -->
-    <view v-if="opened" class="pick-overlay">
+    <ModalLayer v-if="opened" :label="'选择' + label" @close="close()">
+    <view class="pick-overlay">
       <view class="pick-scrim" aria-hidden="true" @tap="close()" @touchmove.stop.prevent @wheel.prevent />
       <view ref="panel" class="pick-panel" role="dialog" aria-modal="true" :aria-label="'选择' + label" @keydown="onKeydown">
-        <image class="pick-texture" :src="silk" mode="aspectFill" aria-hidden="true" />
+        <image class="pick-texture" :src="silkTexture" mode="aspectFill" aria-hidden="true" />
         <view class="pick-heading">
           <view class="pick-seal"><AppIcon name="seal" /></view>
           <text class="pick-title">选择{{ label }}</text>
@@ -150,9 +145,7 @@ function onKeydown(event: KeyboardEvent) {
         </view>
       </view>
     </view>
-    <!-- #ifdef H5 -->
-    </WebModalLayer>
-    <!-- #endif -->
+    </ModalLayer>
   </view>
 </template>
 
@@ -228,7 +221,7 @@ function onKeydown(event: KeyboardEvent) {
 .pick-chevron { color: var(--profile-gold); font-size: 20px; line-height: 1; }
 .pick-overlay {
   position: fixed;
-  inset: var(--shell-header-height, 0px) 0 var(--shell-bottom-inset, 0px);
+  inset: 0;
   z-index: 50;
   display: grid;
   place-items: center;
@@ -348,7 +341,4 @@ function onKeydown(event: KeyboardEvent) {
   .pick-panel, .pick-scrim { animation: none; }
   .profile-interactive { transition: none; }
 }
-/* #ifdef H5 */
-.pick-overlay { inset: 0; }
-/* #endif */
 </style>

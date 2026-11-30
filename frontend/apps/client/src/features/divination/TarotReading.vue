@@ -9,6 +9,7 @@ const props = defineProps<{
   spread?: string
   version: string
   meanings?: string[]
+  spreadReading?: string
   compact?: boolean
 }>()
 const expanded = ref<number>()
@@ -28,6 +29,7 @@ const rows = computed(() => props.drawn.map((card, index) => {
   }
 }))
 const together = computed(() => {
+  if (props.spreadReading !== undefined) return props.spreadReading
   const [a, b, c] = rows.value
   if (!a || !b || !c) return ''
   switch (props.spread) {

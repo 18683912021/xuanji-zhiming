@@ -10,18 +10,28 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
 from app.accounts.auth import provision_development_admin
+from app.accounts.calendar_events import router as events_router
+from app.accounts.favorites import router as favorites_router
 from app.accounts.router import private
 from app.accounts.router import router as auth_router
+from app.accounts.wishes import router as wish_router
 from app.agent.router import router as agent_router
 from app.agent.workflow import build_agent, make_client
+from app.benefits.router import router as benefits_router
+from app.commerce import router as commerce_router
+from app.community.matching import router as matching_router
+from app.community.router import router as community_router
 from app.core.config import Settings, get_settings
 from app.core.db import DbSession, create_database
 from app.core.errors import install_error_handling
+from app.readings.almanac import router as almanac_router
 from app.readings.bazi_routes import router as bazi_study_router
 from app.readings.reports import router as report_router
 from app.readings.router import catalog_router
 from app.readings.router import router as reading_router
 from app.readings.shares import router as share_router
+from app.social.pairing import router as pairing_router
+from app.social.router import router as social_router
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -32,6 +42,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         engine, sessions = create_database(settings)
         api.state.sessions = sessions
         api.state.ai_slots = asyncio.Semaphore(settings.ai_max_concurrent)
+        api.state.ai_workers = {}
         client = make_client(settings)
         api.state.ai_client = client
         api.state.agent = (
@@ -45,6 +56,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     await provision_development_admin(db, settings)
             yield
         finally:
+            workers = list(api.state.ai_workers.values())
+            for worker in workers:
+                worker.cancel()
+            if workers:
+                await asyncio.gather(*workers, return_exceptions=True)
             if client is not None:
                 await client.close()
             await engine.dispose()
@@ -79,13 +95,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     for router in (
         auth_router,
+        commerce_router,
         private,
+        favorites_router,
+        events_router,
+        wish_router,
+        benefits_router,
+        social_router,
+        community_router,
+        matching_router,
         catalog_router,
+        almanac_router,
         reading_router,
         bazi_study_router,
         share_router,
         report_router,
         agent_router,
+        pairing_router,
     ):
         api.include_router(router, prefix="/api/v1")
     default_art = Path(__file__).resolve().parents[2] / "frontend/assets/tarot"

@@ -1,0 +1,80 @@
+import { shallowRef, watch } from 'vue'
+import { api, identity, live } from '../../shared/api'
+
+type QuotaKind = 'ai' | 'report'
+interface Quota {
+  limit: number
+  used: number
+  pending: number
+  remaining: number
+}
+export interface Benefits {
+  day: string
+  timezone: string
+  server_time: string
+  reset_at: string
+  quotas: Record<QuotaKind, Quota>
+  balance: number
+  ai_available: boolean
+  payment_enabled: boolean
+  trial: {
+    available: boolean
+    status: 'unused' | 'active' | 'expired'
+    duration_days: number
+    started_at: string | null
+    expires_at: string | null
+    free_limits: Record<QuotaKind, number>
+    trial_limits: Record<QuotaKind, number>
+  }
+  checkin: { available: boolean; completed: boolean; reward: number }
+  referral: { available: boolean; code: string | null; reward: number; credited_count: number }
+}
+export interface QuotaEntry {
+  id: string
+  kind: QuotaKind
+  day: string
+  reason: string
+  state: 'reserved' | 'consumed' | 'released'
+  outcome: string | null
+  accepted_at: string
+  updated_at: string
+}
+export interface StarEntry {
+  id: string
+  kind: 'checkin' | 'referral'
+  reason: string
+  delta: number
+  day: string
+  created_at: string
+}
+
+export const benefits = shallowRef<Benefits>()
+let sequence = 0
+const root = '/me/benefits'
+watch(() => identity.value?.id, () => { sequence++; benefits.value = undefined }, { flush:'sync' })
+
+export async function loadBenefits(action?: 'trial' | 'check-in' | 'invite-code') {
+  const member = identity.value
+  if (!live || !member || member.is_guest) return
+  const stamp = ++sequence
+  const value = await api<Benefits>(root + (action ? '/' + action : ''), action ? { method:'POST' } : {})
+  if (identity.value?.id === member.id && stamp === sequence) benefits.value = value
+  return value
+}
+
+export function refreshBenefits() {
+  void loadBenefits().catch(() => undefined)
+}
+
+export const benefitPageSize = 20
+export const fetchQuotaEntries = (offset: number, kind = '') =>
+  api<QuotaEntry[]>(root + '/usage?offset=' + offset + '&limit=' + benefitPageSize + (kind ? '&kind=' + kind : ''))
+export const fetchStarEntries = (offset: number) =>
+  api<StarEntry[]>(root + '/stars?offset=' + offset + '&limit=' + benefitPageSize)
+
+export function beijingTime(value: string | null | undefined) {
+  if (!value) return ''
+  const utc = Date.parse(value)
+  if (!Number.isFinite(utc)) return ''
+  return new Date(utc + 8 * 3600_000).toISOString().slice(0,16).replace('T',' ')
+}

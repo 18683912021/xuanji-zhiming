@@ -10,9 +10,11 @@
   },
   "mp-weixin": {
     "appid": "wx99173f0f5cf30a60",
+    "optimization": { "subPackages": true },
     "setting": {
       "urlCheck": true,
-      "es6": true
+      "es6": true,
+      "minified": true
     },
     "usingComponents": true,
     "mergeVirtualHostAttributes": true

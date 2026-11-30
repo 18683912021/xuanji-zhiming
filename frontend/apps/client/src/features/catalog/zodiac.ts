@@ -146,8 +146,9 @@ export const signs = reactive([
     relationship: '听完对方的感受，再复述一次你听见的重点。',
   },
 ])
-export type Zodiac = (typeof signs)[number]
-export function signById(id?: string) {
+export type Zodiac = (typeof signs)[number] & { editorial_version?: string }
+export const zodiacEditorialVersion = '1.0.0'
+export function signById(id?: string): Zodiac {
   return signs.find((sign) => sign.id === id) ?? signs[0]!
 }
 
@@ -160,10 +161,22 @@ export function birthdaySign(value: string) {
   return ordered.find((item) => monthDay >= item.boundary)?.sign ?? signs[9]!
 }
 
-export function compatibility(a: Zodiac, b: Zodiac) {
-  const first = signs.indexOf(a)
-  const second = signs.indexOf(b)
-  const distance = Math.min(Math.abs(first - second), 12 - Math.abs(first - second))
-  const score = a.element === b.element ? 88 + distance : 69 + [0, 4, 12, 8, 10, 6, 16][distance]!
-  return { score, ease: Math.min(98, score + 4), rhythm: score - 5, space: score + 1 }
+export const pairEditorialVersion = '1.0.0'
+const angleNotes = [
+  { name: '同座', theme: '表达方式相近，容易用自己的经验猜对方的意思。', action: '面对同一件事，各自说一句「我最在意的是……」，听完再找共识。' },
+  { name: '半六合', theme: '两种相邻的表达方式接触频繁，切入点往往不同。', action: '先各自说出希望从哪里开始，再选一个能够兼顾的开头。' },
+  { name: '六合', theme: '容易找到合作切口，可以用不同方式推进同一件事。', action: '选一件共同想做的事，各自认领一个小步骤，并约好回顾时间。' },
+  { name: '四分相', theme: '两种做法容易在优先级上相遇，需要让分歧变得具体。', action: '把争论改成两个可观察的方案，约好用同一个标准各试一次。' },
+  { name: '三分相', theme: '容易理解彼此的表达，熟悉感也可能让重要细节被省略。', action: '各自补一句平时容易略过的条件，确认对方听到的意思。' },
+  { name: '梅花相', theme: '双方习惯的节奏不同，很多默契需要明确说出来。', action: '把期待改写成一个有时间和场景的请求，再请对方复述。' },
+  { name: '对分相', theme: '看法常分处同一主题的两端，可以从各自看重的条件找交集。', action: '先让每个人把优先事项说完整，再写下一项双方愿意尝试的安排。' },
+] as const
+
+export function zodiacPair(a: Zodiac, b: Zodiac) {
+  const first = signs.findIndex(sign => sign.id === a.id)
+  const second = signs.findIndex(sign => sign.id === b.id)
+  const direct = Math.abs(first - second)
+  const distance = Math.min(direct, signs.length - direct)
+  return { ...angleNotes[distance]!, angle: distance * 30,
+    sameElement: a.element === b.element, sameQuality: a.quality === b.quality }
 }

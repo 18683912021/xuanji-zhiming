@@ -1,42 +1,42 @@
 from datetime import datetime, timedelta
+from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter
-from pydantic import BaseModel, ConfigDict
+from fastapi import APIRouter, Query
+from pydantic import BaseModel, ConfigDict, model_validator
 from sqlalchemy import delete, select
 
 from app.accounts.auth import Member
 from app.core.db import DbSession, utc_now
 from app.core.errors import ApiError
-from app.readings.models import Reading, ReadingShare
+from app.readings.models import Reading, ReadingReport, ReadingShare
+from app.readings.router import READING_TITLES as TITLES
 from app.readings.router import owned_reading
 
 router = APIRouter(prefix="/shares", tags=["分享"])
-TITLES = {
-    "tarot": "塔罗占卜",
-    "daily": "今日塔罗",
-    "oracle": "占卜问签",
-    "liuyao": "六爻问事",
-    "bazi": "八字命盘",
-    "bazi-study": "八字解读",
-    "match-bazi": "八字合盘",
-    "astro": "西洋本命盘",
-    "dice": "星座骰子",
-    "book": "答案之书",
-    "dream": "梦境记录",
-}
-
 
 class ShareInput(BaseModel):
-    reading_id: UUID
+    reading_id: UUID | None = None
+    report_id: UUID | None = None
+    birthday: bool = False
+    include_summary: bool = True
+
+    @model_validator(mode="after")
+    def one_source(self) -> "ShareInput":
+        if sum((self.reading_id is not None, self.report_id is not None, self.birthday)) != 1:
+            raise ValueError("请选择一种分享内容。")
+        return self
 
 
-class ShareOut(BaseModel):
+class SharePreview(BaseModel):
+    title: str
+    summary: str
+
+
+class ShareOut(SharePreview):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
-    title: str
-    summary: str
     created_at: datetime
     expires_at: datetime
 
@@ -55,14 +55,57 @@ def summary(reading: Reading) -> str:
     return "本次完成了" + TITLES[reading.kind] + "体验。"
 
 
+async def share_contents(
+    payload: ShareInput, db: DbSession, account: Member
+) -> tuple[SharePreview, UUID | None]:
+    reading_id = payload.reading_id
+    if reading_id is not None:
+        reading = await owned_reading(db, account, reading_id)
+        title, excerpt = TITLES[reading.kind], summary(reading)
+    elif payload.report_id is not None:
+        report = await db.scalar(
+            select(ReadingReport).where(
+                ReadingReport.id == payload.report_id, ReadingReport.account_id == account.id
+            )
+        )
+        if report is None:
+            raise ApiError(404, "report_not_found", "这份报告不存在。")
+        if report.reading_id is None:
+            raise ApiError(409, "report_source_missing", "原始记录已删除，报告摘要无法分享。")
+        reading_id = report.reading_id
+        title, excerpt = "解读报告", f"一份{report.category}主题报告，共 {len(report.sections)} 个章节。"
+    else:
+        title, excerpt = "生日祝福", "愿新的日子有值得期待的发现。"
+    return SharePreview(title=title, summary=excerpt if payload.include_summary else ""), reading_id
+
+
+@router.post("/preview")
+async def preview_share(payload: ShareInput, db: DbSession, account: Member) -> SharePreview:
+    preview, _ = await share_contents(payload, db, account)
+    return preview
+
+
+@router.get("")
+async def list_shares(
+    db: DbSession, account: Member, limit: Annotated[int, Query(ge=1, le=100)] = 50
+) -> list[ShareOut]:
+    entries = await db.scalars(
+        select(ReadingShare)
+        .where(ReadingShare.account_id == account.id, ReadingShare.expires_at > utc_now())
+        .order_by(ReadingShare.created_at.desc(), ReadingShare.id.desc())
+        .limit(limit)
+    )
+    return [ShareOut.model_validate(entry) for entry in entries]
+
+
 @router.post("", status_code=201)
 async def publish(payload: ShareInput, db: DbSession, account: Member) -> ShareOut:
-    reading = await owned_reading(db, account, payload.reading_id)
+    preview, reading_id = await share_contents(payload, db, account)
     entry = ReadingShare(
-        reading_id=reading.id,
+        reading_id=reading_id,
+        report_id=payload.report_id,
         account_id=account.id,
-        title=TITLES[reading.kind],
-        summary=summary(reading),
+        **preview.model_dump(),
         expires_at=utc_now() + timedelta(days=7),
     )
     db.add(entry)

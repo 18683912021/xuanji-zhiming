@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import JSON, ForeignKey, Index, String, Text, UniqueConstraint
+from sqlalchemy import JSON, ForeignKey, Index, String, Text, UniqueConstraint, false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base, UTCDateTime, utc_now
@@ -9,17 +9,35 @@ from app.core.db import Base, UTCDateTime, utc_now
 EMBEDDING_DIMENSIONS = 1536
 
 
+class PrivateRole(Base):
+    __tablename__ = "private_agent_roles"
+    __table_args__ = (UniqueConstraint("account_id", "creation_key", name="uq_private_role_creation"),)
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    account_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"))
+    creation_key: Mapped[str] = mapped_column(String(72))
+    version: Mapped[int] = mapped_column(default=1)
+    profile: Mapped[dict] = mapped_column(JSON)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
+
+
 class Conversation(Base):
     __tablename__ = "conversations"
-    __table_args__ = (Index("ix_conversations_account_updated", "account_id", "updated_at"),)
+    __table_args__ = (
+        Index("ix_conversations_account_updated", "account_id", "updated_at"),
+        Index("ix_conversations_account_archive", "account_id", "archived", "updated_at"),
+    )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     account_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"))
     role: Mapped[str] = mapped_column(String(16))
     title: Mapped[str] = mapped_column(String(96))
+    role_snapshot: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
+    archived: Mapped[bool] = mapped_column(default=False, server_default=false())
     reading_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("readings.id", ondelete="SET NULL"), index=True
     )
+    dream_context: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
 

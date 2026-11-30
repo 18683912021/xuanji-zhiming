@@ -1,14 +1,16 @@
 import { destination, type Destination } from '../../shared/navigation'
+import { advancedDestination } from '../charts/advancedAstro'
 
 export const toolCollections = [
   { id: 'bazi', title: '八字运势', description: '命盘、大运、流年与多人关系', glyph: '☯' },
   { id: 'zodiac', title: '星座指南', description: '星座运势、图鉴与配对', glyph: '♈' },
   { id: 'tarot', title: '塔罗指引', description: '塔罗占卜、每日塔罗与牌义', glyph: '✧' },
   { id: 'divination', title: '占卜问事', description: '六爻、问签、星骰与答案之书', glyph: '䷀' },
-  { id: 'astrology', title: '星盘解读', description: '西洋本命盘与关系合盘', glyph: '⊙' },
+  { id: 'astrology', title: '专业星盘', description: '西洋本命盘、关系合盘与进阶推运', glyph: '⊙' },
   { id: 'eastern', title: '紫微与星宿', description: '紫微斗数与二十八星宿', glyph: '⋇' },
-  { id: 'self', title: '解梦与性格', description: '解梦、测验与传统相学', glyph: '☽' },
+  { id: 'self', title: '自我探索', description: '解梦、测验与传统相学', glyph: '☽' },
   { id: 'connections', title: '缘分交友', description: '心动匹配与同生日匹配', glyph: '♡' },
+  { id: 'reports', title: '报告', description: '用已完成的盘面和体验生成报告', glyph: '▧' },
 ] as const
 
 export type ToolCollection = typeof toolCollections[number]
@@ -24,6 +26,9 @@ export type Tool = {
   to: Destination
   collection?: ToolCollection['id']
   keywords?: string
+  aliases?: string[]
+  needs?: string
+  status?: '示例' | '本机体验' | '暂不开放'
 }
 
 export const tools: Tool[] = [
@@ -33,7 +38,7 @@ export const tools: Tool[] = [
     glyph: '☯',
     to: destination('charts', 'bazi'),
     collection: 'bazi',
-    keywords: '生辰 四柱',
+    keywords: '生辰 四柱 农历出生日期 生辰八字', needs: '出生档案，时辰可选',
   },
   {
     title: '塔罗占卜',
@@ -41,6 +46,7 @@ export const tools: Tool[] = [
     glyph: '✧',
     to: destination('divination', 'tarot'),
     collection: 'tarot',
+    aliases: ['塔罗', '抽牌'], keywords: '占卜 牌阵',
   },
   {
     title: '六爻问事',
@@ -48,6 +54,7 @@ export const tools: Tool[] = [
     glyph: '䷀',
     to: destination('divination', 'liuyao'),
     collection: 'divination',
+    aliases: ['六爻', '起卦'], keywords: '占卜 三钱 两难 决定',
   },
   {
     title: '占卜问签',
@@ -55,6 +62,7 @@ export const tools: Tool[] = [
     glyph: '籤',
     to: destination('divination', 'oracle'),
     collection: 'divination',
+    aliases: ['问签', '抽签'], keywords: '占卜 求签',
   },
   {
     title: '十二星座',
@@ -62,7 +70,18 @@ export const tools: Tool[] = [
     glyph: '♈',
     to: destination('explore', 'zodiac'),
     collection: 'zodiac',
+    aliases: ['星座图鉴'], keywords: '日期 星座性格',
   },
+  { title: '按生日查星座', description: '用生日定位图鉴，需要区分交界日时可查实际太阳位置', glyph: '♈',
+    to: destination('explore', 'zodiac', { lookup: '1' }), collection: 'zodiac', aliases: ['生日', '查星座'], needs: '公历出生日期' },
+  { title: '星象月历', description: '按日期查看节气、月相和班休', glyph: '☾',
+    to: destination('today', 'calendar'), collection: 'zodiac', aliases: ['星象日历'], keywords: '农历 节气 节假日 月相' },
+  { title: '万年历', description: '查公历、农历、闰月和节假日', glyph: '☼',
+    to: destination('today', 'perpetual'), collection: 'zodiac', aliases: ['农历', '公农历'], keywords: '农历生日 阴历 阳历 闰月' },
+  { title: '节气图鉴', description: '查看二十四节气与发生时刻', glyph: '☼',
+    to: destination('today', 'terms'), collection: 'zodiac', aliases: ['二十四节气'], keywords: '冬至 春分 立春 公农历' },
+  { title: '老黄历', description: '查看指定日期的传统宜忌和时辰', glyph: '▤',
+    to: destination('today', 'almanac'), collection: 'zodiac', aliases: ['黄历', '宜忌'], keywords: '农历 择吉 时辰' },
   {
     title: '星座运势',
     description: '查看每日与近期主题',
@@ -72,18 +91,21 @@ export const tools: Tool[] = [
   },
   {
     title: '西洋星盘',
-    description: '在一张盘里查看行星与宫位',
+    description: '计算西洋本命盘，查看星体、宫位与相位',
     glyph: '⊙',
     to: destination('charts', 'astro'),
     collection: 'astrology',
-    keywords: '本命盘 本命 行运',
+    aliases: ['本命盘', '西洋本命盘'], keywords: '星盘 占星', needs: '完整本命盘需出生时刻和经纬度，仅知道日期时可看日期盘',
   },
+  { title: '实时天象与行运', description: '查看星体位置，结合本命盘查看行运相位', glyph: '⊙',
+    to: destination('charts', 'transit'), collection: 'astrology', aliases: ['行运', '实时天象'], keywords: '双盘 入相 出相 行星 逆行' },
   {
     title: '紫微斗数',
     description: '查看十二宫、四化与大限',
     glyph: '✦',
     to: destination('charts', 'ziwei'),
     collection: 'eastern',
+    needs: '含出生时辰的档案', aliases: ['紫微命盘', '斗数'], keywords: '命身宫 十四主星 四化 大限 流年',
   },
   {
     title: '二十八星宿',
@@ -91,6 +113,7 @@ export const tools: Tool[] = [
     glyph: '⋇',
     to: destination('charts', 'mansion'),
     collection: 'eastern',
+    needs: '值日用日期，本命需出生档案',
   },
   {
     title: '八字流年',
@@ -98,7 +121,7 @@ export const tools: Tool[] = [
     glyph: '☯',
     to: destination('charts','bazi',{chapter:'annual'}),
     collection: 'bazi',
-    keywords: '八字流盘 八字六盘 年度 大运',
+    keywords: '八字流盘 八字六盘 年度 大运 跳槽 事业', needs: '出生档案，大运需出生时刻',
   },
   {
     title: '八字合盘',
@@ -106,27 +129,44 @@ export const tools: Tool[] = [
     glyph: '◇',
     to: destination('charts', 'match-bazi'),
     collection: 'bazi',
+    keywords: '关系 沟通 家人 朋友 双人 多人', needs: '两份或更多不同出生档案',
   },
   {
     title: '西洋合盘',
-    description: '比较盘、组合盘和关系相位',
+    description: '比较双方星体相位、落宫和关系视角',
     glyph: '◎',
     to: destination('charts', 'match-astro'),
     collection: 'astrology',
+    aliases: ['西洋比较盘', '比较盘'], keywords: '人际 关系 沟通', needs: '两份出生档案',
   },
+  { title: '组合盘', description: '查看双方星体、四轴和宫头的圆周中点', glyph: '◎', collection: 'astrology',
+    to: advancedDestination('composite'), aliases: ['中点盘', '组合星盘'], needs: '两份出生档案的时刻与坐标' },
+  { title: '日返与月返', description: '求日月返回本命黄经的时刻并按所选地点排盘', glyph: '☼', collection: 'astrology',
+    to: advancedDestination('solar-return'), aliases: ['日返盘', '月返盘', '太阳返回', '月亮返回'], needs: '出生时刻、坐标与返回地点' },
+  { title: '三限、次限与日弧', description: '选择目标日，查看推运星体与所用星历时刻', glyph: '✧', collection: 'astrology',
+    to: advancedDestination('secondary'), aliases: ['三限盘', '次限盘', '日弧盘', '进阶推运'], needs: '出生时刻与坐标' },
+  { title: '法达与年小限', description: '查看昼夜法达主段、子段和传统整宫年小限', glyph: '☽', collection: 'astrology',
+    to: advancedDestination('firdaria'), aliases: ['法达盘', '小限盘', '年小限'], needs: '出生时刻与坐标' },
+  { title: '地点重置盘', description: '保留原出生瞬间，对照新地点的宫位与四轴', glyph: '⊙', collection: 'astrology',
+    to: advancedDestination('relocation'), aliases: ['迁移盘', '重置星盘'], needs: '出生时刻、新旧地点坐标与时区' },
+  { title: '时空盘与马盘 A/B', description: '等待确认采用的计算流派和方向', glyph: '◎', collection: 'astrology',
+    to: destination('charts', 'advanced', { method: 'methods' }), aliases: ['时空盘', '马盘', '马盘 A', '马盘 B'],
+    status: '暂不开放' },
   {
     title: '缘分合盘',
     description: '查看互动维度与沟通建议',
     glyph: '❋',
     to: destination('charts', 'match'),
     collection: 'astrology',
+    needs: '两份出生档案', status: '示例',
   },
   {
     title: '星座配对',
-    description: '比较两个星座或查看排行',
+    description: '查看互动主题、沟通建议和配对依据',
     glyph: '♡',
     to: destination('explore', 'compatibility'),
     collection: 'zodiac',
+    keywords: '关系 伴侣 沟通', needs: '两个星座',
   },
   {
     title: '心动匹配',
@@ -141,6 +181,7 @@ export const tools: Tool[] = [
     glyph: '♧',
     to: destination('social', 'birthday'),
     collection: 'connections',
+    keywords: '生日 同一天出生',
   },
   {
     title: '星座骰子',
@@ -148,6 +189,7 @@ export const tools: Tool[] = [
     glyph: '⚄',
     to: destination('divination', 'dice'),
     collection: 'divination',
+    aliases: ['星骰'], keywords: '占卜 行星 星座 宫位',
   },
   {
     title: '答案之书',
@@ -171,8 +213,8 @@ export const tools: Tool[] = [
     collection: 'tarot',
   },
   {
-    title: '许愿与接好运',
-    description: '写下愿望，给彼此一点回应',
+    title: '私人许愿',
+    description: '写下心愿，选择星象或自己的记录时段',
     glyph: '✹',
     to: destination('divination', 'wishes'),
     collection: 'self',
@@ -183,24 +225,29 @@ export const tools: Tool[] = [
     glyph: '☽',
     to: destination('divination', 'dream'),
     collection: 'self',
+    needs: '梦里的情节或醒来感受',
   },
   {
-    title: '手相',
-    description: '看传统手纹释义示例',
+    title: '手相文化图鉴',
+    description: '按手掌位置查传统掌纹术语，也可在本机检查照片',
     glyph: '掌',
     to: destination('divination', 'palm'),
     collection: 'self',
+    aliases: ['手相', '掌纹', '手纹'], keywords: '感情线 智慧线 生命线 手掌 拍摄',
   },
   {
-    title: '面相',
-    description: '看传统面部文化条目',
+    title: '面相文化图鉴',
+    description: '按额、眉、鼻和唇查古籍部位词，也可在本机检查照片',
     glyph: '相',
     to: destination('divination', 'face'),
     collection: 'self',
+    aliases: ['面相', '面部图鉴'], keywords: '发际 眉间 印堂 山根 人中 拍摄',
   },
   {
     title: 'MBTI 测试',
-    description: '28 道题，回顾四组偏好',
+    aliases: ['四维性格测验', '16 型图鉴'],
+    keywords: '自我观察 类型 四维 偏好 性格',
+    description: '28 道情境题，查看四维得分和 16 型图鉴',
     glyph: '▦',
     to: destination('divination', 'mbti'),
     collection: 'self',
@@ -216,14 +263,14 @@ export const tools: Tool[] = [
     title: '八字报告',
     description: '从已有命盘查看四柱、五行与大运',
     glyph: '▧',
-    to: destination('charts','bazi'),
-    collection: 'bazi',
+    to: destination('ai', 'reports', { role: 'bazi' }),
+    collection: 'reports', needs: '已有八字命盘或解读记录',
   },
   {
     title: '深度报告',
     description: '从盘面和实际结果展开阅读',
     glyph: '▧',
     to: destination('ai', 'reports'),
-    keywords: '报告中心 八字报告 星盘报告',
+    collection: 'reports', aliases: ['报告中心'], keywords: '八字报告 星盘报告', needs: '已完成的命盘、星盘或体验结果',
   },
 ]

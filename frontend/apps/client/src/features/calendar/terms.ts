@@ -47,8 +47,8 @@ export const groups = [
   },
 ] as const
 
-export function currentTerm() {
-  const solar = Solar.fromDate(new Date())
+export function currentTerm(date = new Date()) {
+  const solar = Solar.fromDate(date)
   const lunar = solar.getLunar()
   return {
     title: lunar.getJieQi() || lunar.getPrevJieQi(true).getName(),

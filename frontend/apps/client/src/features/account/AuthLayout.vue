@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import AppIcon from '../../components/AppIcon.vue'
 import NavLink from '../../components/NavLink.vue'
+import SceneImage from '../../components/SceneImage.vue'
+import { scenes } from '../../shared/artwork'
 import { destination } from '../../shared/navigation'
 
 defineProps<{ title: string; description?: string }>()
+const authSceneStyle = { '--auth-tail-image': `url(${scenes.auth.mobile})` }
 let headerTop = '0px'
 let headerReserve = '0px'
 // #ifdef MP-WEIXIN
@@ -23,17 +26,12 @@ if (capsule.top > 0) {
   <view class="auth-shell" :style="{ '--auth-header-top': headerTop, '--auth-header-reserve': headerReserve }">
     <view class="auth-scene" aria-hidden="true">
       <!-- #ifdef H5 -->
-      <image class="auth-sky auth-sky-desktop" src="/static/h5/auth/desktop.webp" mode="aspectFill" />
-      <view class="auth-tail">
-        <image src="/static/h5/auth/mobile.webp" mode="scaleToFill" />
-      </view>
-      <image class="auth-sky auth-sky-mobile" src="/static/h5/auth/mobile.webp" mode="widthFix" />
+      <view class="auth-tail" :style="authSceneStyle" />
       <!-- #endif -->
       <!-- #ifdef MP-WEIXIN -->
-      <image class="auth-sky auth-sky-desktop" src="/static/mp-weixin/auth.jpg" mode="aspectFill" />
-      <view class="auth-tail"><image src="/static/mp-weixin/auth.jpg" mode="scaleToFill" /></view>
-      <image class="auth-sky auth-sky-mobile" src="/static/mp-weixin/auth.jpg" mode="widthFix" />
+      <view class="auth-tail"><image :src="scenes.auth.miniProgram" mode="scaleToFill" /></view>
       <!-- #endif -->
+      <view class="auth-sky"><SceneImage scene="auth" /></view>
     </view>
     <view class="auth-header brand-bar">
       <view class="auth-header-inner">
@@ -74,14 +72,11 @@ if (capsule.top > 0) {
 }
 .auth-sky {
   position: absolute;
-  display: block;
-}
-.auth-sky-desktop {
   inset: 0;
   width: 100%;
   height: 100%;
 }
-.auth-sky-mobile, .auth-tail { display: none; }
+.auth-tail { display: none; }
 .auth-header {
   --bar-base: linear-gradient(180deg, #2b2034eb, #171020d9 55%, #100b16e3);
   padding-top: var(--auth-header-top);
@@ -133,7 +128,7 @@ if (capsule.top > 0) {
   padding: clamp(27px, 3.1vw, 43px);
   border: 1px solid #e1b37497;
   border-radius: 18px;
-  background-color: transparent;
+  background-color: #171021b8;
   box-shadow:
     0 20px 38px -21px #07040cee,
     0 3px 0 -1px #432a25a1,
@@ -201,7 +196,6 @@ if (capsule.top > 0) {
   .auth-header-inner { width: calc(100% - 34px); }
   .auth-brand { gap: 9px; }
   .auth-home { min-height: 36px; gap: 5px; padding: 5px 10px; font-size: 13px; }
-  .auth-sky-desktop { display: none; }
   .auth-tail {
     position: absolute;
     display: block;
@@ -210,17 +204,23 @@ if (capsule.top > 0) {
     -webkit-mask-image: linear-gradient(transparent, #000 30%);
     mask-image: linear-gradient(transparent, #000 30%);
   }
-  .auth-tail image {
+  .auth-tail::before, .auth-tail image {
     position: absolute;
     bottom: 0;
     width: 100%;
     height: 200%;
   }
-  .auth-sky-mobile {
-    display: block;
-    top: 8px;
-    left: 50%;
+  /* #ifdef H5 */
+  .auth-tail::before {
+    content: '';
+    background: var(--auth-tail-image) 0 0 / 100% 100% no-repeat;
+  }
+  /* #endif */
+  .auth-sky {
+    inset: 8px auto auto 50%;
     width: clamp(320px, 100vw, 705px);
+    height: auto;
+    aspect-ratio: 2 / 3;
     transform: translateX(-50%);
     -webkit-mask-image: linear-gradient(#000 62%, transparent 100%);
     mask-image: linear-gradient(#000 62%, transparent 100%);

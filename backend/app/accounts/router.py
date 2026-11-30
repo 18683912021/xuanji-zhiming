@@ -13,7 +13,7 @@ from pydantic import (
     StringConstraints,
     model_validator,
 )
-from sqlalchemy import delete, select, update
+from sqlalchemy import String, cast, delete, or_, select, update
 from sqlalchemy.dialects.mysql import insert
 from sqlalchemy.exc import IntegrityError
 
@@ -33,8 +33,16 @@ from app.accounts.auth import (
     password_hash,
     password_matches,
 )
-from app.accounts.models import Account, BirthProfile, JournalEntry, LoginSession, PasswordAttempt
+from app.accounts.models import (
+    Account,
+    AccountFeedback,
+    BirthProfile,
+    JournalEntry,
+    LoginSession,
+    PasswordAttempt,
+)
 from app.accounts.verification import COOLDOWN, consume_code, issue_code, password_window
+from app.benefits.rewards import credit_inviter
 from app.core.config import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH
 from app.core.db import DbSession, utc_now
 from app.core.errors import ApiError
@@ -65,6 +73,7 @@ class GuestInput(BaseModel):
 
 
 type Code = Annotated[str, StringConstraints(pattern=r"^[0-9]{6}$")]
+type InviteCode = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[0-9a-fA-F]{12}$")]
 
 
 class LoginTarget(GuestInput):
@@ -91,6 +100,8 @@ class RegisterInput(GuestInput):
     username: Username
     password: Password
     display_name: Name | None = None
+    preserve_guest: bool = True
+    invite_code: InviteCode | None = None
 
 
 class CredentialsInput(BaseModel):
@@ -116,6 +127,8 @@ class BindEmailInput(EmailInput):
 class WeChatInput(BaseModel):
     code: WeChatCode
     carry_reading_id: UUID | None = None
+    preserve_guest: bool = True
+    invite_code: InviteCode | None = None
 
 
 @router.get("/status")
@@ -175,21 +188,26 @@ async def register(
 ) -> SessionOut:
     username = normalize_new_username(payload.username)
     hashed = await password_hash(payload.password)
-    if current is None:
+    account = None
+    if current is not None:
+        _, existing = current
+        visitor = await db.get(Account, existing.id, with_for_update=True, populate_existing=True)
+        if visitor is None or not visitor.is_guest:
+            raise ApiError(409, "account_already_registered", "当前已登录，请先退出再注册新账号。")
+        if payload.preserve_guest:
+            account = visitor
+            await db.execute(delete(LoginSession).where(LoginSession.account_id == account.id))
+    if account is None:
         account = Account()
         db.add(account)
-    else:
-        _, existing = current
-        account = await db.get(Account, existing.id, with_for_update=True, populate_existing=True)
-        if account is None or not account.is_guest:
-            raise ApiError(409, "account_already_registered", "当前已登录，请先退出再注册新账号。")
-        await db.execute(delete(LoginSession).where(LoginSession.account_id == account.id))
     account.username = username
     account.display_name = payload.display_name or payload.username
     account.password_hash = hashed
     try:
         await db.flush()
-        return await issue_session(db, request, response, account, payload.transport)
+        invitation = await credit_inviter(db, request.app.state.settings, account, payload.invite_code)
+        result = await issue_session(db, request, response, account, payload.transport)
+        return result.model_copy(update={"invitation": invitation})
     except IntegrityError as error:
         await db.rollback()
         raise ApiError(409, "username_in_use", "该用户名已被使用，请换一个。") from error
@@ -330,11 +348,12 @@ async def wechat_login(
     open_id = await wechat.exchange_code(settings, payload.code)
     account = await wechat.linked_account(db, settings.wechat_app_id, open_id)
     if account is not None:
-        return await finish_login(
+        result = await finish_login(
             db, request, response, account, "bearer", payload.carry_reading_id
         )
+        return result.model_copy(update={"invitation": "existing" if payload.invite_code else None})
 
-    visitor = await current_visitor(request, db)
+    visitor = await current_visitor(request, db) if payload.preserve_guest else None
     account = (
         await db.get(Account, visitor.id, with_for_update=True, populate_existing=True)
         if visitor
@@ -352,7 +371,9 @@ async def wechat_login(
         # Rotate guest credentials before this account gains member privileges.
         await db.flush()
         await db.execute(delete(LoginSession).where(LoginSession.account_id == account.id))
-        return await issue_session(db, request, response, account, "bearer")
+        invitation = await credit_inviter(db, settings, account, payload.invite_code)
+        result = await issue_session(db, request, response, account, "bearer")
+        return result.model_copy(update={"invitation": invitation})
     except IntegrityError as error:
         await db.rollback()
         raise ApiError(409, "wechat_retry", "微信账号绑定状态已变更，请重新发起登录。") from error
@@ -419,6 +440,7 @@ async def carry_reading(db: DbSession, visitor: Account, account: Account, readi
             idempotency_key=item.idempotency_key,
             request_data=item.request_data,
             result=item.result,
+            snapshot=item.snapshot,
             rules_version=item.rules_version,
             created_at=item.created_at,
         )
@@ -480,12 +502,13 @@ class ProfileOut(ProfileInput):
     is_default: bool
 
 
-async def owned_profile(db: DbSession, account: Account, profile_id: UUID) -> BirthProfile:
-    profile = await db.scalar(
-        select(BirthProfile).where(
-            BirthProfile.id == profile_id, BirthProfile.account_id == account.id
-        )
+async def owned_profile(
+    db: DbSession, account: Account, profile_id: UUID, *, lock: bool = False
+) -> BirthProfile:
+    query = select(BirthProfile).where(
+        BirthProfile.id == profile_id, BirthProfile.account_id == account.id
     )
+    profile = await db.scalar(query.with_for_update() if lock else query)
     if profile is None:
         raise ApiError(404, "profile_not_found", "出生档案不存在。")
     return profile
@@ -514,9 +537,9 @@ async def list_profiles(
 async def create_profile(payload: ProfileInput, db: DbSession, account: Member) -> ProfileOut:
     await lock_profile_preferences(db, account)
     current_default = await db.scalar(
-        select(BirthProfile.id).where(
-            BirthProfile.account_id == account.id, BirthProfile.is_default
-        )
+        select(BirthProfile.id)
+        .where(BirthProfile.account_id == account.id, BirthProfile.is_default)
+        .with_for_update()
     )
     profile = BirthProfile(
         account_id=account.id,
@@ -540,7 +563,7 @@ async def update_profile(
     profile_id: UUID, payload: ProfileInput, db: DbSession, account: Member
 ) -> ProfileOut:
     await lock_profile_preferences(db, account)
-    profile = await owned_profile(db, account, profile_id)
+    profile = await owned_profile(db, account, profile_id, lock=True)
     profile.name = payload.name
     profile.birth = payload.birth.model_dump(mode="json")
     profile.details = payload.details.model_dump()
@@ -551,7 +574,7 @@ async def update_profile(
 @private.put("/profiles/{profile_id}/default")
 async def set_default_profile(profile_id: UUID, db: DbSession, account: Member) -> ProfileOut:
     await lock_profile_preferences(db, account)
-    profile = await owned_profile(db, account, profile_id)
+    profile = await owned_profile(db, account, profile_id, lock=True)
     if not profile.is_default:
         await db.execute(
             update(BirthProfile)
@@ -566,7 +589,7 @@ async def set_default_profile(profile_id: UUID, db: DbSession, account: Member) 
 @private.delete("/profiles/{profile_id}", status_code=204)
 async def delete_profile(profile_id: UUID, db: DbSession, account: Member):
     await lock_profile_preferences(db, account)
-    profile = await owned_profile(db, account, profile_id)
+    profile = await owned_profile(db, account, profile_id, lock=True)
     await db.delete(profile)
     if profile.is_default:
         await db.flush()
@@ -575,6 +598,7 @@ async def delete_profile(profile_id: UUID, db: DbSession, account: Member):
             .where(BirthProfile.account_id == account.id)
             .order_by(BirthProfile.created_at, BirthProfile.id)
             .limit(1)
+            .with_for_update()
         )
         if next_profile is not None:
             next_profile.is_default = True
@@ -598,8 +622,9 @@ class AccountUpdate(BaseModel):
 
 @private.put("")
 async def update_account(payload: AccountUpdate, db: DbSession, account: Member) -> AccountOut:
+    account = await db.get(Account, account.id, with_for_update=True, populate_existing=True)
     account.display_name = payload.display_name
-    account.details = payload.details.model_dump(mode="json")
+    account.details = {**(account.details or {}), **payload.details.model_dump(mode="json")}
     await db.commit()
     return account_out(account)
 
@@ -610,11 +635,16 @@ class JournalInput(BaseModel):
     reading_id: UUID | None = None
 
 
+class JournalWrite(JournalInput):
+    detach_source: bool = False
+
+
 class JournalOut(JournalInput):
     model_config = ConfigDict(from_attributes=True)
 
     entry_date: date
     updated_at: datetime
+    source_was_linked: bool
 
 
 @private.get("/journal")
@@ -623,23 +653,46 @@ async def list_journal(
     account: Member,
     before: date | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 30,
+    q: Annotated[str, Query(max_length=120)] = "",
 ) -> list[JournalOut]:
     query = select(JournalEntry).where(JournalEntry.account_id == account.id)
     if before is not None:
         query = query.where(JournalEntry.entry_date < before)
+    if q.strip():
+        keyword = q.strip()
+        query = query.where(or_(
+            JournalEntry.title.contains(keyword, autoescape=True),
+            JournalEntry.body.contains(keyword, autoescape=True),
+            cast(JournalEntry.entry_date, String).contains(keyword, autoescape=True),
+        ))
     entries = await db.scalars(query.order_by(JournalEntry.entry_date.desc()).limit(limit))
     return [JournalOut.model_validate(entry) for entry in entries]
 
 
+@private.get("/journal/{entry_date}")
+async def journal_entry(entry_date: date, db: DbSession, account: Member) -> JournalOut:
+    entry = await db.scalar(
+        select(JournalEntry).where(
+            JournalEntry.account_id == account.id, JournalEntry.entry_date == entry_date
+        )
+    )
+    if entry is None:
+        raise ApiError(404, "journal_not_found", "这一天还没有日记。")
+    return JournalOut.model_validate(entry)
+
+
 @private.put("/journal/{entry_date}")
 async def put_journal(
-    entry_date: date, payload: JournalInput, db: DbSession, account: Member
+    entry_date: date, payload: JournalWrite, db: DbSession, account: Member
 ) -> JournalOut:
     if payload.reading_id is not None and not await db.scalar(
         select(Reading.id).where(Reading.id == payload.reading_id, Reading.account_id == account.id)
     ):
         raise ApiError(404, "reading_not_found", "体验记录不存在。")
-    values = {**payload.model_dump(), "updated_at": utc_now()}
+    values = {"title": payload.title, "body": payload.body, "updated_at": utc_now()}
+    if payload.reading_id is not None or payload.detach_source:
+        values["reading_id"] = payload.reading_id
+        values["source_was_linked"] = payload.reading_id is not None
     await db.execute(
         insert(JournalEntry)
         .values(account_id=account.id, entry_date=entry_date, **values)
@@ -667,3 +720,36 @@ async def delete_journal(entry_date: date, db: DbSession, account: Member):
     if entry is not None:
         await db.delete(entry)
         await db.commit()
+
+
+class FeedbackIn(BaseModel):
+    category: Literal["使用反馈", "资料问题", "内容纠错", "隐私请求"]
+    body: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=600)]
+    platform: Literal["web", "mp-weixin"] | None = None
+
+
+class FeedbackOut(FeedbackIn):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    status: Literal["received", "reviewing", "resolved"]
+    created_at: datetime
+
+
+@private.get("/feedback")
+async def feedback_history(db: DbSession, account: Member) -> list[FeedbackOut]:
+    items = await db.scalars(
+        select(AccountFeedback)
+        .where(AccountFeedback.account_id == account.id)
+        .order_by(AccountFeedback.created_at.desc(), AccountFeedback.id.desc())
+        .limit(50)
+    )
+    return [FeedbackOut.model_validate(item) for item in items]
+
+
+@private.post("/feedback", status_code=201)
+async def submit_feedback(payload: FeedbackIn, db: DbSession, account: Member) -> FeedbackOut:
+    item = AccountFeedback(account_id=account.id, **payload.model_dump())
+    db.add(item)
+    await db.commit()
+    return FeedbackOut.model_validate(item)

@@ -10,7 +10,7 @@ from app.core.errors import ApiError
 async def exchange_code(settings: Settings, code: str) -> str:
     secret = settings.wechat_app_secret
     if not settings.wechat_login_enabled or secret is None:
-        raise ApiError(503, "wechat_unavailable", "小程序微信登录暂未配置，可使用邮箱登录。")
+        raise ApiError(503, "wechat_unavailable", "小程序微信登录暂未配置，可使用用户名或已绑定邮箱登录。")
     try:
         async with httpx2.AsyncClient(timeout=6) as client:
             response = await client.get(

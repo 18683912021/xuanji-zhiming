@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { onHide, onLoad } from '@dcloudio/uni-app'
+import { onHide, onLoad, onShow } from '@dcloudio/uni-app'
 import AiPage from './AiPage.vue'
 import type { Query } from '../../shared/navigation'
 
 const query = ref<Query>()
-const page = ref<{ stopRun: () => void }>()
+const page = ref<{ detachChat: () => void; resumeChat: () => void }>()
 onLoad((value) => { query.value = value || {} })
-onHide(() => page.value?.stopRun())
+onHide(() => page.value?.detachChat())
+onShow(() => page.value?.resumeChat())
 </script>
 
 <template>

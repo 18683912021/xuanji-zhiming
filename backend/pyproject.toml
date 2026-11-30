@@ -17,6 +17,7 @@ dependencies = [
     "tzdata>=2025.2",
     "uvicorn>=0.34,<1",
     "pyephemera==0.4.1",
+    "x-iztro==0.6.1",
 ]
 
 [project.optional-dependencies]

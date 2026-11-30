@@ -1,0 +1,101 @@
+<script setup lang="ts">
+import { ref } from 'vue'
+import NavLink from '../../components/NavLink.vue'
+import { account, updateAccount } from '../account/state'
+import { apiMessage, identity, live } from '../../shared/api'
+import { confirmAction, destination, go } from '../../shared/navigation'
+import { personalityCatalog, syncPersonality, type PersonalityResult } from './personality'
+import PersonalityTypeDetail from './PersonalityTypeDetail.vue'
+
+const props = defineProps<{ value: PersonalityResult; readingId?: string; online?: boolean }>()
+const expanded = ref(false)
+const inspected = ref('')
+const pending = ref(false)
+const message = ref('')
+const failed = ref(false)
+
+function sync() {
+  if (!props.readingId || pending.value || props.value.pattern.includes('X')) return
+  if (props.online && (!identity.value || identity.value.is_guest)) {
+    return void go(destination('login', undefined, { nextView: 'result', id: props.readingId }))
+  }
+  if (!live && !account.state.value) {
+    return void go(destination('login', undefined, { nextView: 'result', id: props.readingId }))
+  }
+  confirmAction('写入个人资料', '只写入四字母类型，设为仅自己可见。可在个人资料中另行开启公开展示。', async () => {
+    pending.value = true
+    message.value = ''
+    failed.value = false
+    try {
+      if (props.online) await syncPersonality(props.readingId!)
+      else if (!await updateAccount({ mbti: props.value.pattern, publicMbti: false })) return
+      message.value = '已写入个人资料，仅自己可见。'
+    } catch (cause) { failed.value = true; message.value = apiMessage(cause) }
+    finally { pending.value = false }
+  })
+}
+</script>
+
+<template>
+  <view class="stack preference-results">
+    <view class="preference-heading">
+      <text class="field-label">本次四维偏好</text>
+      <text class="preference-pattern">{{ value.pattern }}</text>
+      <text v-if="value.pattern.includes('X')" class="muted">X 表示该维两侧并列，本次结果保留并列。</text>
+      <text v-else class="gold">{{ personalityCatalog.types[value.pattern]?.title }}</text>
+    </view>
+    <view v-for="axis in value.axes" :key="axis.id" class="stack preference-axis">
+      <view class="preference-row">
+        <text>{{ axis.symbol }} · {{ axis.name }}</text>
+        <text class="muted small">{{ axis.preference === 'X' ? '并列' : axis.near_midline ? '接近中线' : '偏向 ' + axis.preference }} · 0–{{ axis.total }} 分</text>
+      </view>
+      <view class="preference-meter" aria-hidden="true">
+        <view class="left-pole" :style="{ width: axis.left_score / axis.total * 100 + '%' }" />
+        <view class="right-pole" :style="{ width: axis.right_score / axis.total * 100 + '%' }" />
+      </view>
+      <view class="preference-row pole-labels">
+        <text>{{ axis.left }} {{ axis.left_score }} · {{ axis.left_label }}</text>
+        <text>{{ axis.right }} {{ axis.right_score }} · {{ axis.right_label }}</text>
+      </view>
+    </view>
+    <text class="muted small">题库 {{ value.version }}。每维分差在 {{ value.near_margin }} 分以内标为接近中线。得分用于自我观察，会受答题情境影响。</text>
+    <view class="stack">
+      <text class="field-label">{{ value.candidates.length > 1 ? '可对照的类型' : '查看对应类型' }}</text>
+      <view class="chips">
+        <button v-for="code in value.candidates" :key="code" class="chip preference-type" role="button" tabindex="0"
+          @tap="inspected = code" @keydown.enter.prevent="inspected = code" @keydown.space.prevent="inspected = code">{{ code }}</button>
+      </view>
+    </view>
+    <view class="actions">
+      <button class="btn preference-evidence" role="button" tabindex="0" :aria-expanded="expanded"
+        @tap="expanded = !expanded" @keydown.enter.prevent="expanded = !expanded">{{ expanded ? '收起原题与计分' : '查看原题与计分' }}</button>
+      <NavLink class="btn" :to="destination('divination', 'mbti', { mode: 'atlas' })">16 型图鉴</NavLink>
+      <button v-if="readingId && (!live || online) && !value.pattern.includes('X')" class="btn preference-sync"
+        :disabled="pending" @tap="sync">写入个人资料</button>
+    </view>
+    <text v-if="message" class="small" :class="failed ? 'error' : 'gold'" role="status">{{ message }}</text>
+    <view v-if="expanded" class="stack">
+      <view v-for="(item, index) in value.review" :key="item.id" class="stack preference-audit">
+        <text>{{ index + 1 }}. {{ item.prompt }}</text>
+        <text v-for="(label, choice) in item.options" :key="choice" :class="choice === item.answer ? 'gold' : 'muted'">
+          {{ choice === item.answer ? '已选 · ' : '' }}{{ label }}
+        </text>
+        <text class="muted small">{{ item.award }} 侧 +{{ item.weight }} 分 · {{ item.reverse ? '反向排列' : '正向排列' }}</text>
+      </view>
+    </view>
+    <PersonalityTypeDetail v-if="inspected" :code="inspected" @close="inspected = ''" />
+  </view>
+</template>
+
+<style scoped>
+.preference-heading { display: grid; gap: 5px; justify-items: start; }
+.preference-pattern { font: 46px/1 var(--font-title, serif); color: #f0ce9a; letter-spacing: .1em; }
+.preference-axis { gap: 6px; }
+.preference-row { display: flex; justify-content: space-between; gap: 10px; }
+.pole-labels { font-size: 12px; color: var(--muted); }
+.pole-labels text:last-child { text-align: right; }
+.preference-meter { position: relative; display: flex; overflow: hidden; height: 10px; border-radius: 10px; }
+.preference-meter::after { content:''; position:absolute; top:0; bottom:0; left:50%; border-left:1px solid #faf5e5; }
+.left-pole { background: #e2b87d; }.right-pole { background: #9e78bf; }
+.preference-audit { gap: 5px; padding: 12px 0; border-top: 1px solid #c49c6344; }
+</style>

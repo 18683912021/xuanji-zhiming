@@ -1,13 +1,27 @@
-import { shallowRef, watch, type Ref } from 'vue'
+import { computed, shallowRef, watch, type Ref } from 'vue'
 import { api, live } from '../../shared/api'
-import { deviceTimezone } from '../account/birth'
+import { todayClock } from '../calendar/todayClock'
 import { signs, type Zodiac } from './zodiac'
 
-interface Fortune {
+export type FortunePeriod = 'today' | 'tomorrow' | 'week' | 'month' | 'year'
+
+export interface Fortune {
   sign: string
   date: string
+  anchor: string
+  period: FortunePeriod
+  start_date: string
+  end_date: string
+  timezone: string
+  availability: 'published' | 'missing'
+  content_kind: 'base_editorial' | 'period_editorial' | 'transit_theme'
+  content_version: string
+  source: string
+  published_at?: string
   summary: string
   relationship: string
+  sections: { id: string; title: string; content: string }[]
+  cultural: { color?: string; number?: number; direction?: string }
 }
 interface CalendarInfo {
   date: string
@@ -24,30 +38,52 @@ export async function refreshZodiac() {
 }
 
 export function useFortune(sign: Readonly<Ref<Zodiac>>, date: Readonly<Ref<string>>) {
+  return useFortunePeriod(sign, date, shallowRef('today')).result
+}
+
+export function useFortunePeriod(sign: Readonly<Ref<Zodiac>>, date: Readonly<Ref<string>>, period: Readonly<Ref<FortunePeriod>>) {
   const result = shallowRef<Fortune>()
-  watch([sign, date], ([current, day], _old, onCleanup) => {
+  const loading = shallowRef(false)
+  const failed = shallowRef(false)
+  const refresh = shallowRef(0)
+  const timezone = computed(() => todayClock.value.timezone)
+  watch([sign, date, period, refresh, timezone], ([current, day, cycle, _count, zone], _old, onCleanup) => {
     result.value = undefined
+    failed.value = false
     if (!live) return
     let active = true
+    loading.value = true
     onCleanup(() => { active = false })
-    void api<Fortune>('/fortune/' + current.id + '?day=' + encodeURIComponent(day))
+    const params = 'period=' + cycle + '&timezone=' + encodeURIComponent(zone) + (day ? '&day=' + encodeURIComponent(day) : '')
+    void api<Fortune>('/fortune/' + current.id + '?' + params)
       .then((data) => { if (active) result.value = data })
-      .catch(() => undefined)
+      .catch(() => { if (active) failed.value = true })
+      .finally(() => { if (active) loading.value = false })
   }, { immediate: true })
-  return result
+  return { result, loading, failed, timezone, retry: () => { refresh.value++ } }
 }
 
 export function useCalendar(date: Readonly<Ref<string>>) {
+  return useCalendarStatus(date).result
+}
+
+export function useCalendarStatus(date: Readonly<Ref<string>>) {
   const result = shallowRef<CalendarInfo>()
-  watch(date, (day, _old, onCleanup) => {
+  const failed = shallowRef(false)
+  const loading = shallowRef(false)
+  const refresh = shallowRef(0)
+  watch([date, () => todayClock.value.timezone, refresh], ([day, timezone], _old, onCleanup) => {
     result.value = undefined
+    failed.value = false
     if (!live) return
     let active = true
+    loading.value = true
     onCleanup(() => { active = false })
-    const query = 'day=' + encodeURIComponent(day) + '&timezone=' + encodeURIComponent(deviceTimezone())
+    const query = 'day=' + encodeURIComponent(day) + '&timezone=' + encodeURIComponent(timezone)
     void api<CalendarInfo>('/calendar/day?' + query)
       .then((data) => { if (active) result.value = data })
-      .catch(() => undefined)
+      .catch(() => { if (active) failed.value = true })
+      .finally(() => { if (active) loading.value = false })
   }, { immediate: true })
-  return result
+  return { result, failed, loading, retry: () => { refresh.value++ } }
 }
