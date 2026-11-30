@@ -1,11 +1,10 @@
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import DateTime, ForeignKey, Index, String, Text, UniqueConstraint
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import JSON, ForeignKey, Index, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.core.db import Base, utc_now
+from app.core.db import Base, UTCDateTime, utc_now
 
 
 class Reading(Base):
@@ -19,12 +18,12 @@ class Reading(Base):
     account_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"))
     kind: Mapped[str] = mapped_column(String(16))
     idempotency_key: Mapped[str] = mapped_column(String(80))
-    request_data: Mapped[dict] = mapped_column(JSONB)
-    result: Mapped[dict] = mapped_column(JSONB)
+    request_data: Mapped[dict] = mapped_column(JSON)
+    result: Mapped[dict] = mapped_column(JSON)
     rules_version: Mapped[str] = mapped_column(String(32))
     saved: Mapped[bool] = mapped_column(default=False)
-    note: Mapped[str] = mapped_column(Text, default="", server_default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    note: Mapped[str] = mapped_column(Text, default="", server_default=text("('')"))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
 
 
 class ReadingShare(Base):
@@ -39,8 +38,8 @@ class ReadingShare(Base):
     )
     title: Mapped[str] = mapped_column(String(48))
     summary: Mapped[str] = mapped_column(Text)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime())
 
 
 class ReadingReport(Base):
@@ -57,6 +56,6 @@ class ReadingReport(Base):
     template: Mapped[str] = mapped_column(String(16))
     title: Mapped[str] = mapped_column(String(48))
     category: Mapped[str] = mapped_column(String(16))
-    source: Mapped[dict] = mapped_column(JSONB)
-    sections: Mapped[list[dict]] = mapped_column(JSONB)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    source: Mapped[dict] = mapped_column(JSON)
+    sections: Mapped[list[dict]] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)

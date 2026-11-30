@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 from anyio import CancelScope
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.sse import EventSourceResponse, ServerSentEvent
-from sqlalchemy import select, update
+from sqlalchemy import select
 
 from app.accounts.auth import Member
 from app.agent.models import Conversation, Turn
@@ -217,10 +217,36 @@ async def prepare_turn(
                 "result": {
                     key: value
                     for key, value in reading.result.items()
-                    if key not in {"utc", "solar_date", "birth_snapshot"}
+                    if key
+                    not in {
+                        "utc",
+                        "solar_date",
+                        "birth_snapshot",
+                        "birth_city",
+                        "birth_utc",
+                        "effective_time",
+                        "longitude",
+                        "major_cycles",
+                    }
                 },
                 "rules_version": reading.rules_version,
             }
+            if reading.kind == "bazi-study":
+                data = reading.result
+                snapshot["result"] = {key: data[key] for key in
+                                      ("chapter", "year", "scene", "cards", "segments", "groups")}
+                snapshot["result"]["charts"] = [
+                    {"id": m["id"], "pillars": m["chart"]["pillars"]} for m in data["members"]
+                ]
+            if reading.kind == "match-bazi":
+                snapshot["result"] = {
+                    side: {
+                        key: reading.result[side]["chart"][key]
+                        for key in ("pillars", "day_master", "elements")
+                    }
+                    for side in ("first", "second")
+                }
+                snapshot["result"]["relations"] = reading.result["relations"]
             if reading.kind == "dream":
                 snapshot["result"]["text"] = reading.request_data["text"]
 
@@ -281,24 +307,16 @@ async def finish_turn(
 ) -> TurnOut:
     now = utc_now()
     async with request.app.state.sessions() as db:
-        row = await db.scalar(
-            update(Turn)
-            .where(
-                Turn.id == prepared.output.id,
-                Turn.attempt_id == prepared.attempt_id,
-                Turn.status == "running",
-            )
-            .values(
-                status=status,
-                updated_at=now,
-                usage=usage,
-                error_code=error_code,
-                reply=reply.model_dump(mode="json") if reply else None,
-            )
-            .returning(Turn)
-        )
+        row = await db.get(Turn, prepared.output.id, with_for_update=True)
+        if row is None or row.attempt_id != prepared.attempt_id or row.status != "running":
+            return prepared.output
+        row.status = status
+        row.updated_at = now
+        row.usage = usage
+        row.error_code = error_code
+        row.reply = reply.model_dump(mode="json") if reply else None
         await db.commit()
-    return turn_out(row) if row is not None else prepared.output
+        return turn_out(row)
 
 
 @router.post("/conversations/{conversation_id}/turns", response_class=EventSourceResponse)

@@ -2,7 +2,7 @@ import json
 import secrets
 from datetime import date
 from pathlib import Path
-from random import SystemRandom
+from random import Random, SystemRandom
 
 from lunar_python import Solar
 
@@ -13,8 +13,10 @@ with Path(__file__).with_name("catalog.json").open(encoding="utf-8") as file:
 
 CATALOG_VERSION = catalog["version"]
 signs = {sign["id"]: sign for sign in catalog["signs"]}
-spreads = {spread["id"]: spread for spread in catalog["spreads"]}
-cards = catalog["cards"]
+with Path(__file__).with_name("tarot_catalog.json").open(encoding="utf-8") as file:
+    tarot_catalog = json.load(file)
+spreads = {spread["id"]: spread for spread in tarot_catalog["spreads"]}
+cards = tarot_catalog["cards"]
 DICE_PLANETS = (
     "太阳",
     "月亮",
@@ -60,15 +62,20 @@ def zodiac(sign_id: str) -> dict:
     return sign
 
 
-def draw_tarot(spread_id: str, positions: list[int] | None = None) -> dict:
+def draw_tarot(
+    spread_id: str, positions: list[int] | None = None, *, seed: bytes | None = None, daily: bool = False
+) -> dict:
     spread = spreads[spread_id]
-    deck = SystemRandom().sample(range(len(cards)), 6)
-    indexes = [deck[index] for index in positions] if positions is not None else deck
-    indexes = indexes[: len(spread["positions"])]
+    rng = SystemRandom() if seed is None else Random(seed)
+    deck = rng.sample(range(len(cards)), len(cards))
+    orientations = [bool(rng.getrandbits(1)) for _ in deck]
+    slots = list(range(len(spread["positions"]))) if positions is None else positions
     result = []
-    for index, position in zip(indexes, spread["positions"], strict=True):
+    for slot, position in zip(slots, spread["positions"]):
+        index = deck[slot]
         name, upright, reversed_text = cards[index]
-        reversed_ = bool(secrets.randbelow(2))
+        reversed_ = orientations[slot]
+        position = "今日" if daily else position
         result.append(
             {
                 "index": index,
@@ -76,6 +83,7 @@ def draw_tarot(spread_id: str, positions: list[int] | None = None) -> dict:
                 "position": position,
                 "reversed": reversed_,
                 "meaning": reversed_text if reversed_ else upright,
+                "position_note": tarot_catalog["position_notes"][position],
             }
         )
     return {"spread": spread, "cards": result}

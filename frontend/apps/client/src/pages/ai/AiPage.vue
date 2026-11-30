@@ -1,13 +1,15 @@
 <script setup lang="ts">
-import { computed, onBeforeMount, onUnmounted, ref, toRef } from 'vue'
+import { useListViewport } from '../../shared/listViewport'
+import { computed, nextTick, onBeforeMount, onMounted, onUnmounted, ref, toRef, watch } from 'vue'
 import AppShell from '../../components/AppShell.vue'
 import NavLink from '../../components/NavLink.vue'
 import SelectField from '../../components/SelectField.vue'
 import SectionHeading from '../../components/SectionHeading.vue'
-import { account, availableProfiles } from '../../features/account/state'
+import { account, savedProfiles } from '../../features/account/state'
+import BirthProfilePicker from '../../features/account/BirthProfilePicker.vue'
 import { apiMessage, live, requestId, restoreIdentity, type StreamHandle } from '../../shared/api'
 import { cloudRole, hydrateConversation, newRemoteSession, refreshConversations, removeRemoteSession, roleKinds, sendRemoteTurn, updateRemoteSession } from '../../features/ai/remote'
-import { deleteRemoteReport, generateRemoteReport, hydrateReport, onlineTemplates, refreshReports } from '../../features/ai/reports'
+import { baziReportSections, deleteRemoteReport, generateRemoteReport, hydrateReport, onlineTemplates, refreshReports } from '../../features/ai/reports'
 import { readings, refreshReadings } from '../../features/divination/records'
 import {
   credits,
@@ -53,6 +55,7 @@ const roleId = ref('astrologer')
 const sourceId = ref('')
 const profileId = ref('')
 const reportId = ref('')
+const { listViewport, rememberViewport } = useListViewport()
 const search = ref('')
 const category = ref('全部')
 const input = ref('')
@@ -68,6 +71,24 @@ const status = ref('')
 const localCredit = computed(() => remaining.value.ai)
 const role = computed(() => roles.value.find((item) => item.id === (query.value.id || roleId.value)))
 const session = computed(() => sessions.state.value.find((item) => item.id === query.value.id))
+const chatOptionsOpen = ref(false)
+const followLatest = ref(true)
+const scrollTarget = ref('')
+let previousScroll = 0
+function jumpToLatest() {
+  followLatest.value = true
+  scrollTarget.value = scrollTarget.value === 'chat-end-a' ? 'chat-end-b' : 'chat-end-a'
+}
+function onMessagesScroll(event: { detail: { scrollTop: number } }) {
+  const top = event.detail.scrollTop
+  if (top < previousScroll - 2) followLatest.value = false
+  previousScroll = top
+}
+watch(() => session.value?.messages.at(-1), async () => {
+  await nextTick()
+  if (followLatest.value) jumpToLatest()
+}, { flush: 'post' })
+onMounted(() => { if (view.value === 'chat') jumpToLatest() })
 const sessionRole = computed(() => roles.value.find((item) => item.id === session.value?.roleId))
 const history = computed(() =>
   [...sessions.state.value]
@@ -82,19 +103,16 @@ const selectedContext = computed(
   () => readingContext(sourceId.value) || reportContext(reportId.value) || profileContext(profileId.value),
 )
 const cloudReport = computed(() => live && view.value === 'preview' && onlineTemplates.includes(template.value.id))
+const baziReport = computed(() => view.value === 'preview' && ['bazi', 'match-bazi'].includes(template.value.id))
 const cloudContext = computed(() => view.value === 'chat' ? Boolean(session.value?.online) : cloudRole(roleId.value))
 const columnSource = computed(() => [
   { value: '', label: '不关联体验' },
-  ...readings.state.value.filter((item) => cloudReport.value ? item.online && (template.value.id === 'review' || item.kind === template.value.id)
-    : !cloudContext.value
+  ...readings.state.value.filter((item) => cloudReport.value ? item.online && (template.value.id === 'review' || (item.studyChapter ? (item.studyChapter==='relations' ? 'match-bazi' : 'bazi') : item.kind) === template.value.id)
+    : baziReport.value ? item.kind === template.value.id : !cloudContext.value
     || item.online && roleKinds[session.value?.roleId || roleId.value]?.includes(item.kind)).map((item) => ({
     value: item.id,
     label: item.title + ' · ' + displayDate(item.date),
   })),
-])
-const columnProfile = computed(() => [
-  { value: '', label: '不关联档案' },
-  ...availableProfiles.value.map((item) => ({ value: item.id, label: item.name })),
 ])
 const columnReport = computed(() => [
   { value: '', label: '不关联报告' },
@@ -265,6 +283,7 @@ function begin(question: string, retryId?: string) {
   const current = session.value
   const text = question.trim()
   if (!current || !text || pending.value) return
+  followLatest.value = true
   if (current.online) {
     void beginRemote(current, text, retryId)
     return
@@ -414,6 +433,12 @@ async function generateReport() {
   }
   const selected = template.value
   const source = selectedContext.value
+  const original = readings.state.value.find((item) => item.id === sourceId.value)
+  const realSections = original && baziReportSections(original, selected.id)
+  if (baziReport.value && !realSections) {
+    error.value = '请先选一份对应的八字命盘或合盘结果。'
+    return
+  }
   reportPending.value = true
   reportTimer = setTimeout(() => {
     reportPending.value = false
@@ -424,7 +449,7 @@ async function generateReport() {
       category: selected.category,
       source,
       createdAt: dateKey(),
-      sections: selected.sections.map((title, index) => ({
+      sections: realSections || selected.sections.map((title, index) => ({
         title,
         content: [
           source.title + ' · ' + source.summary,
@@ -473,14 +498,15 @@ async function saveTitle(id: string) {
   <AppShell
     :entering="entering"
     section="ai"
-    :title="view === 'chat' ? session?.title || titles.chat : titles[view]"
+    :back-to="destination('ai', view === 'chat' ? 'history' : view === 'report' ? 'my-reports' : undefined)"
+    :title="view === 'chat' ? undefined : titles[view]"
     :detail="view !== 'index'"
   >
     <view class="content-width stack">
       <template v-if="view === 'index'">
         <view class="section-heading"
           ><text class="section-title">选择专业角色</text
-          ><NavLink class="link" :to="destination('ai', 'history')">历史对话 ›</NavLink></view
+          ><NavLink class="link" :to="destination('ai', 'history')">历史对话</NavLink></view
         >
         <view class="cols-3">
           <NavLink
@@ -492,7 +518,7 @@ async function saveTitle(id: string) {
             <text class="avatar">{{ item.glyph }}</text
             ><text class="panel-head">{{ item.name }}</text
             ><text class="muted">{{ item.specialty }}</text
-            ><text class="gold small">查看角色 ›</text>
+            ><text class="gold small">查看角色</text>
           </NavLink>
         </view>
         <view class="actions"
@@ -519,7 +545,7 @@ async function saveTitle(id: string) {
           ><NavLink class="btn primary" :to="destination('ai', 'new')">新建对话</NavLink></view
         >
         <input v-model="search" class="field" placeholder="搜索标题或角色" />
-        <view class="panel stack">
+        <view class="panel stack desktop-list-scroll" ref="listViewport" @click.capture="rememberViewport" tabindex="0" aria-label="历史对话列表">
           <text v-if="!history.length" class="muted">没有符合条件的对话。</text>
           <view v-for="item in history" :key="item.id" class="row">
             <NavLink :to="destination('ai', 'chat', { id: item.id })"
@@ -543,12 +569,14 @@ async function saveTitle(id: string) {
               :options="columnSource"
               @update:model-value="chooseContext('reading', $event)"
             />
-            <SelectField
+            <BirthProfilePicker
               :model-value="profileId"
-              v-if="!cloudContext && !cloudReport" label="关联档案"
-              :options="columnProfile"
+              v-if="!cloudContext && !cloudReport && !baziReport && savedProfiles.length" label="关联档案"
+              :items="savedProfiles" clearable
               @update:model-value="chooseContext('profile', $event)"
             />
+            <NavLink v-else-if="!cloudContext && !cloudReport && !baziReport" class="link"
+              :to="destination('account', 'profile-edit')">添加出生档案后可选择关联</NavLink>
             <SelectField
               v-if="showSources && !cloudContext"
               :model-value="reportId"
@@ -571,13 +599,13 @@ async function saveTitle(id: string) {
               selectedContext
                 ? selectedContext.title + ' · ' + selectedContext.summary
                 : view === 'preview'
-                  ? '先选择一条体验或一份档案，再生成报告。'
+                  ? baziReport ? '选择一份已完成的排盘结果，再生成报告。' : '先选择一条体验或一份档案，再生成报告。'
                   : '可从空白对话开始，也可以带上一份资料。'
             }}</text>
-            <NavLink v-if="selectedContext" class="link" :to="selectedContext.to">打开所选资料 ›</NavLink>
+            <NavLink v-if="selectedContext" class="link" :to="selectedContext.to">打开所选资料</NavLink>
             <view v-if="view === 'preview'" class="stack"
               ><text v-for="section in template.sections" :key="section" class="row">{{ section }}</text
-              ><text class="gold small">{{ cloudReport ? '基于原始记录生成' : '示例报告剩余 ' + remaining.reports + ' 次' }}</text></view
+              ><text class="gold small">{{ cloudReport || baziReport ? '基于原始记录生成' : '示例报告剩余 ' + remaining.reports + ' 次' }}</text></view
             >
           </view>
         </view>
@@ -585,16 +613,20 @@ async function saveTitle(id: string) {
       <template v-else-if="view === 'chat'">
         <view v-if="!session" class="panel muted"
           >{{ loadingHistory ? '正在读取会话…' : error || '找不到这份会话。' }}<NavLink class="link" :to="destination('ai', 'history')"
-            >回到历史对话 ›</NavLink
+            >回到历史对话</NavLink
           ></view
         >
         <view v-else class="workspace chat">
-          <view class="panel stack">
+          <view class="chat-heading">
+            <text class="panel-head">{{ session.title }}</text>
+            <button class="btn chat-settings-toggle" :aria-expanded="chatOptionsOpen" @tap="chatOptionsOpen = !chatOptionsOpen">{{ chatOptionsOpen ? '收起设置' : '会话设置' }}</button>
+          </view>
+          <view class="panel stack chat-options" :class="{ open: chatOptionsOpen }">
             <text class="panel-head">{{ session.roleName }}</text
             ><text class="muted">{{ session.online ? '云端对话' : '今日体验剩余 ' + localCredit + ' 次' }}</text>
             <NavLink v-if="session.context" class="row-link" :to="session.context.to"
               ><text>{{ session.context.title }}</text
-              ><text class="gold">来源 ›</text></NavLink
+              ><text class="gold">来源</text></NavLink
             >
             <button class="btn" :disabled="pending" @tap="changeContext = !changeContext">关联资料</button>
             <view v-if="changeContext" class="stack"
@@ -604,10 +636,10 @@ async function saveTitle(id: string) {
                 :options="columnSource"
                 @update:model-value="chooseContext('reading', $event)"
               />
-              <SelectField
+              <BirthProfilePicker
                 :model-value="profileId"
-                v-if="!cloudContext" label="选择档案"
-                :options="columnProfile"
+                v-if="!cloudContext && savedProfiles.length" label="选择档案"
+                :items="savedProfiles" clearable
                 @update:model-value="chooseContext('profile', $event)"
               />
               <SelectField
@@ -640,10 +672,12 @@ async function saveTitle(id: string) {
                 保存标题
               </button></view
             >
-            <NavLink class="link" :to="destination('ai', 'history')">历史对话 ›</NavLink>
+            <NavLink class="link" :to="destination('ai', 'history')">历史对话</NavLink>
             <button class="link" @tap="removeSession(session.id)">删除会话</button>
           </view>
-          <view class="panel stack chat-main">
+          <view class="panel chat-main">
+            <scroll-view scroll-y class="chat-transcript" :scroll-into-view="scrollTarget" :lower-threshold="28" @scroll="onMessagesScroll" @scrolltolower="followLatest = true">
+              <view class="stack">
             <text v-if="!session.online" class="notice">本机示例对话</text>
             <text v-if="!session.messages.length" class="muted">{{ sessionRole?.opening }}</text>
             <view v-for="message in session.messages" :key="message.id" class="stack message-pair">
@@ -652,7 +686,7 @@ async function saveTitle(id: string) {
                 ><text>{{ message.answer }}</text>
                 <text v-for="cite in message.citations || []" :key="cite.id" class="muted small block">{{ cite.title }} · {{ cite.source }}</text>
                 <NavLink v-if="message.context" class="link block" :to="message.context.to"
-                  >依据 · {{ message.context.evidence?.title || message.context.title }} ›</NavLink
+                  >依据 · {{ message.context.evidence?.title || message.context.title }}</NavLink
                 ></view
               >
               <button v-else-if="!pending" class="link" @tap="begin(message.question, message.id)">
@@ -669,6 +703,11 @@ async function saveTitle(id: string) {
                 {{ question }}
               </button></view
             >
+                <view><view id="chat-end-a" /><view id="chat-end-b" /></view>
+              </view>
+            </scroll-view>
+            <view class="chat-compose">
+            <button v-if="!followLatest" class="link" @tap="jumpToLatest">回到最新消息</button>
             <text v-if="status" class="muted small">{{ status }}</text
             ><text v-if="error" class="error">{{ error }}</text>
             <textarea v-model="input" class="field area" maxlength="600" placeholder="写下想追问的内容" />
@@ -677,6 +716,7 @@ async function saveTitle(id: string) {
                 发送</button
               ><button v-if="pending" class="btn" @tap="stopRun">停止生成</button></view
             >
+            </view>
           </view>
         </view>
       </template>
@@ -734,7 +774,7 @@ async function saveTitle(id: string) {
         <view class="section-heading"
           ><text class="section-title">{{ view === 'my-reports' ? '已生成报告' : '选择报告类型' }}</text>
           <NavLink class="link" :to="destination('ai', view === 'my-reports' ? 'reports' : 'my-reports')"
-            >{{ view === 'my-reports' ? '报告目录' : '我的报告' }} ›</NavLink
+            >{{ view === 'my-reports' ? '报告目录' : '我的报告' }}</NavLink
           ></view
         >
         <view class="chips"
@@ -759,7 +799,7 @@ async function saveTitle(id: string) {
           >
             <text class="panel-head">{{ item.name }}</text
             ><text class="muted">{{ item.description }}</text
-            ><text class="gold small">查看报告样例 ›</text>
+            ><text class="gold small">查看报告样例</text>
           </NavLink>
         </view>
         <view v-else class="panel stack"
@@ -775,7 +815,7 @@ async function saveTitle(id: string) {
             :to="destination('ai', 'report', { id: item.id })"
           >
             <text>{{ item.title }}</text
-            ><text class="muted">{{ item.createdAt }} ›</text></NavLink
+            ><text class="muted">{{ item.createdAt }}</text></NavLink
           >
           <text v-if="!reports.state.value.length" class="muted">你还没有生成报告。</text>
         </view>
@@ -790,9 +830,9 @@ async function saveTitle(id: string) {
               class="link"
               @tap="goReportPart(index)"
             >
-              {{ part.title }} ›
+              {{ part.title }}
             </button>
-            <NavLink v-if="report.source" class="link" :to="report.source.to">原始资料 ›</NavLink></view
+            <NavLink v-if="report.source" class="link" :to="report.source.to">原始资料</NavLink></view
           >
           <view class="stack"
             ><view class="panel stack"
@@ -801,11 +841,12 @@ async function saveTitle(id: string) {
             >
             <view
               v-for="(part, index) in report.sections"
-              :id="'part-' + index"
               :key="part.title"
-              class="panel stack"
-              ><text class="panel-head">{{ part.title }}</text
-              ><text>{{ part.content }}</text></view
+              class="panel stack report-part"
+              ><view :id="'part-' + index" class="page-scroll-anchor" aria-hidden="true" />
+              <text class="panel-head">{{ part.title }}</text
+              ><text>{{ part.content }}</text>
+              <NavLink v-if="part.insight_id && report.source" class="link" :to="destination('charts','bazi',{snapshot:report.source.id,insight:part.insight_id})">查看这条解读的依据</NavLink></view
             >
             <view class="actions"
               ><NavLink
@@ -842,14 +883,27 @@ function goReportPart(index: number) {
 }
 </script>
 <style scoped>
+.report-part { position: relative; }
 .role-card {
   min-height: 186px;
   background:
     radial-gradient(ellipse at 24% 18%, #63457957, #21152f00 72%), linear-gradient(140deg, #2b1c38, #1d1429);
 }
-.chat-main {
-  min-height: 415px;
-  align-content: start;
+.chat { height: calc(100vh - var(--shell-header-height) - var(--shell-bottom-inset) - 14px); height: calc(100dvh - var(--shell-header-height) - var(--shell-bottom-inset) - 14px); min-height: 300px; grid-template-rows: auto minmax(0,1fr); align-items: stretch; }
+.chat-heading { grid-column: 1/-1; min-width: 0; display: flex; align-items: center; justify-content: space-between; padding: 10px 0 0; gap: 12px; }
+.chat-heading .panel-head { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.chat-options { min-height: 0; overflow: auto; align-content: start; }
+.chat-settings-toggle { display: none; }
+.chat-main { display: flex; flex-direction: column; min-height: 0; gap: 12px; }
+.chat-transcript { flex: 1; min-height: 0; height: 0; overscroll-behavior: contain; }
+.chat-compose { display: grid; gap: 6px; border-top: 1px solid #725672; padding-top: 8px; }
+.chat-compose .area { min-height: 0; height: 60px; }
+@media (max-width: 767px) {
+  .chat { grid-template-rows: auto auto minmax(0,1fr); gap: 4px; }
+  .chat-settings-toggle { display: block; flex-shrink: 0; }
+  .chat-options { display: none; max-height: 28vh; }
+  .chat-options.open { display: grid; }
+  .chat-main { grid-row: 3; padding: 12px; }
 }
 .message-pair {
   margin: 4px 0;

@@ -1,0 +1,170 @@
+import hashlib
+import json
+from datetime import datetime
+from functools import lru_cache
+from typing import Annotated, Literal
+from uuid import UUID
+
+from fastapi import APIRouter
+from pydantic import BaseModel, Field, model_validator
+from sqlalchemy import select
+
+from app.accounts.auth import Member
+from app.accounts.models import BirthProfile
+from app.core.db import DbSession
+from app.core.errors import ApiError
+from app.readings.bazi import TERM_ZONE, BirthInput, build_bazi
+from app.readings.bazi_study import SCENES, VERSION, build_study, term_year
+from app.readings.router import ReadingOut, owned_reading, save_reading
+
+router = APIRouter(tags=["八字运势"])
+EXAMPLES = {
+    "sample-a": ("小岑", "1990-06-15", "10:30", "male"),
+    "sample-b": ("阿禾", "1992-03-08", "14:20", "female"),
+    "sample-c": ("小川", "1994-09-23", "08:10", "female"),
+}
+
+
+class StudyInput(BaseModel):
+    members: Annotated[list[str], Field(min_length=1)]
+    chapter: Literal["natal", "decade", "annual", "relations"] = "natal"
+    year: Annotated[int, Field(ge=1900, le=2199)] | None = None
+    cycle: str | None = None
+    scene: str = "日常相处"
+    boundary: Literal["midnight", "late", "split"] = "midnight"
+    longitudes: dict[str, Annotated[float, Field(ge=-180, le=180, allow_inf_nan=False)]] = Field(
+        default_factory=dict
+    )
+    source_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def validate_selection(self):
+        if len(set(self.members)) != len(self.members) or (len(self.members) > 1) != (
+            self.chapter == "relations"
+        ):
+            raise ValueError("关系解读请选择至少两份不同档案，个人解读请选择一人。")
+        if self.scene not in SCENES or (
+            self.longitudes and set(self.longitudes) != set(self.members)
+        ):
+            raise ValueError("请核对关系场景与各成员真太阳时经度。")
+        return self
+
+
+@lru_cache(maxsize=128)
+def chart_for(birth_json, gender, precision, boundary, longitude):
+    birth = BirthInput.model_validate_json(birth_json)
+    return {
+        **build_bazi(
+            birth,
+            gender=gender,
+            minute_precision=precision == "minute",
+            late_zi=boundary == "late",
+            split_zi=boundary == "split",
+            longitude=longitude,
+        ),
+        "birth_snapshot": birth.model_dump(mode="json"),
+    }
+
+
+def member_chart(identifier, name, birth, gender, precision, opts):
+    birth = BirthInput.model_validate(birth)
+    if precision is None:
+        precision = "minute" if birth.birth_time and birth.birth_time.second == 0 else "second"
+    chart = chart_for(
+        birth.model_dump_json(), gender, precision, opts.boundary, opts.longitudes.get(identifier)
+    )
+    return {"id": identifier, "name": name, "chart": chart}
+
+
+@router.post("/bazi/example")
+def example(opts: StudyInput):
+    members = []
+    for key in opts.members:
+        if key not in EXAMPLES:
+            raise ApiError(422, "invalid_example", "请选择示例中的成员。")
+        name, day, clock, gender = EXAMPLES[key]
+        y, m, d = map(int, day.split("-"))
+        members.append(
+            member_chart(
+                key, name, dict(year=y, month=m, day=d, birth_time=clock), gender, "minute", opts
+            )
+        )
+    return build_study(
+        members,
+        opts.chapter,
+        opts.year,
+        opts.cycle,
+        opts.scene,
+        datetime.now(TERM_ZONE).replace(tzinfo=None),
+    )
+
+
+@router.post("/readings/bazi-study")
+async def study(opts: StudyInput, db: DbSession, account: Member) -> ReadingOut:
+    if opts.source_id:
+        original = await owned_reading(db, account, opts.source_id)
+        if original.kind != "bazi-study":
+            raise ApiError(422, "wrong_snapshot", "请选择八字解读记录。")
+        lookup = {m["id"]: m for m in original.result["members"]}
+        if not set(opts.members) <= lookup.keys():
+            raise ApiError(404, "profile_not_found", "成员不在这份历史快照中。")
+        members = [lookup[k] for k in opts.members]
+    else:
+        try:
+            ids = [UUID(k) for k in opts.members]
+        except ValueError as exc:
+            raise ApiError(422, "invalid_member", "档案编号无效。") from exc
+        rows = await db.scalars(
+            select(BirthProfile).where(
+                BirthProfile.account_id == account.id, BirthProfile.id.in_(ids)
+            )
+        )
+        lookup = {str(row.id): row for row in rows}
+        if not set(opts.members) <= lookup.keys():
+            raise ApiError(404, "profile_not_found", "一份或多份档案不可用。")
+        members = []
+        for k in opts.members:
+            row = lookup[k]
+            gender = {"男": "male", "女": "female"}.get(row.details.get("gender"))
+            members.append(
+                member_chart(
+                    k, row.name, row.birth, gender, row.details.get("time_precision"), opts
+                )
+            )
+    now = datetime.now(TERM_ZONE).replace(tzinfo=None)
+    year = opts.year if opts.chapter == "annual" else None
+    cycle = opts.cycle if opts.chapter == "decade" else None
+    scene = opts.scene if len(members) > 1 else "日常相处"
+    source = {
+        "members": opts.members,
+        "chapter": opts.chapter,
+        "scene": scene,
+        "year": year,
+        "cycle": cycle,
+    }
+    # Include the active interval, rather than the request timestamp, in reusable snapshot keys.
+    active = next(
+        (
+            p["start"]
+            for p in members[0]["chart"]["major_cycles"].get("periods", [])
+            if p["start"] <= str(now) < p["end"]
+        ),
+        None,
+    )
+    data = [
+        VERSION,
+        members,
+        source,
+        term_year(now) if year is None and opts.chapter == "annual" else None,
+        active if opts.chapter == "decade" else None,
+    ]
+    key = hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    return await save_reading(
+        db,
+        account,
+        "bazi-study",
+        key,
+        source,
+        VERSION,
+        lambda: build_study(members, opts.chapter, year, cycle, scene, now),
+    )

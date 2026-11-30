@@ -21,7 +21,7 @@ interface ApiTurn {
 
 export const roleKinds: Record<string, string[]> = {
   astrologer: ['astro', 'dice'], tarot: ['tarot', 'daily'], diviner: ['liuyao', 'oracle', 'book'],
-  dream: ['dream'], report: ['astro', 'bazi'],
+  dream: ['dream'], report: ['astro', 'bazi', 'match-bazi', 'bazi-study'],
 }
 
 export function cloudRole(role: string) {

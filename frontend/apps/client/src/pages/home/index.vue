@@ -7,8 +7,9 @@ import NavLink from '../../components/NavLink.vue'
 import ToolCard from '../../components/ToolCard.vue'
 import SectionHeading from '../../components/SectionHeading.vue'
 import SelectField from '../../components/SelectField.vue'
-import { preferences, availableProfiles } from '../../features/account/state'
-import { tools } from '../../features/catalog/tools'
+import { defaultProfile, preferences } from '../../features/account/state'
+import { collectionDestination, toolCollections } from '../../features/catalog/tools'
+import ConcernGrid from '../../features/catalog/ConcernGrid.vue'
 import { useFortune } from '../../features/catalog/remote'
 import { birthdaySign, signById, signs } from '../../features/catalog/zodiac'
 import { readings } from '../../features/divination/records'
@@ -22,9 +23,8 @@ const date = dateKey()
 const term = currentTerm()
 const signOptions = signs.map(({ id, name }) => ({ value: id, label: name }))
 const sign = computed(() => signById(preferences.state.value.sign))
-const personal = computed(() => preferences.state.value.fortuneMode === 'personal')
-const profile = computed(() => availableProfiles.value[0]!)
-const todaySign = computed(() => (personal.value ? birthdaySign(profile.value.date) : sign.value))
+const personal = computed(() => preferences.state.value.fortuneMode === 'personal' && Boolean(defaultProfile.value))
+const todaySign = computed(() => personal.value && defaultProfile.value ? birthdaySign(defaultProfile.value.date) : sign.value)
 const fortune = useFortune(todaySign, computed(() => date))
 const recent = computed(() => readings.state.value[0])
 
@@ -58,11 +58,13 @@ const activity = computed(() => {
   return list.slice(0, 3)
 })
 
-const quickTools = tools.slice(0, 6)
-const discoveries = tools.filter((tool) => ['astro', 'match', 'dream'].includes(tool.to.view || ''))
+const themeLinks = toolCollections.map(({ id, ...tool }) => ({ ...tool, to: collectionDestination(id) }))
+const quickTools = themeLinks.slice(0, 6)
+const discoveries = themeLinks.slice(6)
 const homeRoles = officialRoles.slice(0, 3)
 
 function togglePersonal() {
+  if (!defaultProfile.value) return go(destination('today', 'personal'))
   preferences.write({ ...preferences.state.value, fortuneMode: personal.value ? 'sign' : 'personal' })
 }
 function chooseSign(value: string) {
@@ -80,20 +82,29 @@ const entering = usePageMotion()
 
 <template>
   <AppShell section="home" :entering="entering">
-    <view class="home-backdrop" aria-hidden="true">
-      <view class="nebula-band">
-        <image class="nebula-art" src="/static/hero-desktop.webp" mode="scaleToFill" />
+    <template #backdrop>
+      <view class="home-backdrop">
+        <!-- #ifdef H5 -->
+        <view class="nebula-band">
+          <image class="nebula-art" src="/static/h5/home/hero-desktop.webp" mode="scaleToFill" />
+        </view>
+        <view class="nebula-band nebula-lower">
+          <image class="nebula-art" src="/static/h5/home/hero-desktop.webp" mode="scaleToFill" />
+        </view>
+        <view class="home-sky">
+          <image class="hero-art desktop-art" src="/static/h5/home/hero-desktop.webp" mode="aspectFill" />
+          <image class="hero-art mobile-art" src="/static/h5/home/hero-mobile-v02.webp" mode="aspectFill" />
+        </view>
+        <!-- #endif -->
+        <!-- #ifdef MP-WEIXIN -->
+        <view class="home-sky">
+          <image class="hero-art mobile-art" src="/static/mp-weixin/home.jpg" mode="aspectFill" />
+        </view>
+        <!-- #endif -->
       </view>
-      <view class="nebula-band nebula-lower">
-        <image class="nebula-art" src="/static/hero-desktop.webp" mode="scaleToFill" />
-      </view>
-      <view class="home-sky">
-        <image class="hero-art desktop-art" src="/static/hero-desktop.webp" mode="aspectFill" />
-        <image class="hero-art mobile-art" src="/static/hero-mobile-v02.webp" mode="aspectFill" />
-      </view>
-    </view>
+    </template>
 
-    <view :class="{ 'page-arrival': entering }">
+    <view>
       <view class="content-width hero-layout">
         <view class="hero-copy">
           <text class="hero-title">
@@ -105,7 +116,7 @@ const entering = usePageMotion()
           </text>
           <view class="actions hero-actions">
             <button class="btn primary realm-button" @tap="seeTools">
-              开启玄境 <text aria-hidden="true">→</text>
+              开启玄境
             </button>
             <NavLink class="btn secondary-button" :to="destination('divination', 'tarot')"
               >抽一张塔罗</NavLink
@@ -124,7 +135,7 @@ const entering = usePageMotion()
             <AppIcon name="zodiac" class="today-glyph" />
             <view>
               <text class="block today-label">
-                {{ personal ? profile.name + ' · 个人运势' : todaySign.name + ' · 今日运势' }}
+                {{ personal ? defaultProfile?.name + ' · 个人运势' : todaySign.name + ' · 今日运势' }}
               </text>
               <text class="block muted">{{ fortune?.summary || todaySign.prompt }}</text>
             </view>
@@ -143,10 +154,10 @@ const entering = usePageMotion()
               <NavLink
                 class="link"
                 :to="
-                  destination('today', personal ? 'personal' : 'fortune', { sign: sign.id, id: profile.id })
+                  destination('today', personal ? 'personal' : 'fortune', personal ? undefined : { sign: sign.id })
                 "
               >
-                查看今日详情 ›
+                查看今日详情
               </NavLink>
             </view>
           </view>
@@ -156,7 +167,11 @@ const entering = usePageMotion()
 
     <view class="content-width home-content">
       <view class="section-block tool-section">
-        <view id="home-tools" class="tool-scroll-target" aria-hidden="true"></view>
+        <view id="home-tools" class="page-scroll-anchor" aria-hidden="true"></view>
+        <SectionHeading title="你想了解什么？" :to="destination('explore')" action="探索全部" />
+        <ConcernGrid />
+      </view>
+      <view class="section-block tool-section">
         <SectionHeading title="常用工具" :to="destination('explore')" />
         <view class="quick-grid">
           <ToolCard v-for="tool in quickTools" :key="tool.title" v-bind="tool" feature plain />
@@ -172,13 +187,12 @@ const entering = usePageMotion()
                 <text>{{ item.title }}</text>
                 <text class="muted block small">{{ displayDate(item.time) }} · {{ item.status }}</text>
               </view>
-              <text class="gold">›</text>
             </NavLink>
           </view>
           <view v-else class="stack">
             <text class="muted">抽完牌或排完盘，最近的体验会出现在这里。</text>
             <NavLink class="link" :to="destination('explore', 'topic', { id: 'tarot' })"
-              >看三张牌示例 ›</NavLink
+              >看三张牌示例</NavLink
             >
           </view>
         </view>
@@ -186,13 +200,13 @@ const entering = usePageMotion()
           <SectionHeading title="每日小体验" :to="destination('today')" action="打开今日" />
           <view class="daily-links">
             <NavLink class="row-link" :to="destination('divination', 'daily')">
-              <text>每日塔罗</text><text class="gold">翻开日签 ›</text>
+              <text>每日塔罗</text><text class="gold">翻开日签</text>
             </NavLink>
             <NavLink class="row-link" :to="destination('today', 'calendar', { date })">
-              <text>星象日历</text><text class="gold">{{ term.title }} ›</text>
+              <text>星象日历</text><text class="gold">{{ term.title }}</text>
             </NavLink>
             <NavLink class="row-link" :to="destination('account', 'journal-edit', { date })">
-              <text>私人日记</text><text class="gold">记录今天 ›</text>
+              <text>私人日记</text><text class="gold">记录今天</text>
             </NavLink>
           </view>
         </view>
@@ -237,7 +251,7 @@ const entering = usePageMotion()
 <style scoped>
 .home-backdrop {
   position: absolute;
-  inset: calc(var(--header-row-height) + var(--status-padding, 0px) + 1px) 0 0;
+  inset: 0;
   overflow: hidden;
   pointer-events: none;
   background:
@@ -270,10 +284,7 @@ const entering = usePageMotion()
 }
 .home-sky {
   position: absolute;
-  inset: 0 0 auto;
-  height: clamp(600px, 66.6667vw, 1024px);
-  -webkit-mask-image: linear-gradient(#000 53%, transparent 98%);
-  mask-image: linear-gradient(#000 53%, transparent 98%);
+  inset: 0;
 }
 .hero-art {
   position: absolute;
@@ -360,14 +371,16 @@ const entering = usePageMotion()
 .home-panel {
   position: relative;
   min-width: 0;
-  border-top: 1px solid #b58b626b;
-  box-shadow: inset 0 1px #0e071980;
-  padding: 16px 0 0;
+  border: 1px solid #b58b626b;
+  border-radius: 12px;
+  background: var(--translucent-card);
+  box-shadow: inset 0 1px #ffda9c24, inset 0 -1px #10081b8f, 0 7px 21px #0a040e57;
+  padding: 16px;
 }
 .home-panel::before {
   position: absolute;
   top: -1px;
-  left: 0;
+  left: 13px;
   width: 107px;
   height: 1px;
   background: linear-gradient(90deg, #f0cca5cb, transparent);
@@ -384,7 +397,9 @@ const entering = usePageMotion()
   border-radius: 12px;
   box-shadow: inset 0 1px #ffda9c28, inset 0 -1px #10081b8f, 0 7px 21px #0a040e57;
 }
-.today-card::before { left: 13px; }
+.today-card :deep(.select-field) {
+  background-color: #181124ad;
+}
 .today-heading {
   display: grid;
   gap: 6px;
@@ -423,14 +438,6 @@ const entering = usePageMotion()
 .tool-section {
   position: relative;
 }
-.tool-scroll-target {
-  position: absolute;
-  top: calc(0px - var(--header-row-height) - var(--status-padding, 0px) - 13px);
-  left: 0;
-  width: 1px;
-  height: 1px;
-  pointer-events: none;
-}
 .quick-grid {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
@@ -463,18 +470,16 @@ const entering = usePageMotion()
   }
 }
 @media (max-width: 767px) {
-  .desktop-art {
+  .desktop-art,
+  .nebula-band {
     display: none;
-  }
-  .home-sky {
-    height: max(150vw, min(163vw, 946px));
   }
   .mobile-art {
     display: block;
     top: -5vw;
     left: 50%;
     width: max(100%, min(112vw, 650px));
-    height: max(150vw, min(168vw, 975px));
+    height: max(calc(100% + 5vw), min(168vw, 975px));
   }
   .hero-layout {
     display: block;

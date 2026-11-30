@@ -1,3 +1,4 @@
+import hmac
 from collections.abc import Callable
 from datetime import date, datetime
 from typing import Annotated, Literal
@@ -6,7 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, Header, Query
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from sqlalchemy import select
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.dialects.mysql import insert
 
 from app.accounts.auth import Actor, Member
 from app.accounts.models import Account, BirthProfile
@@ -15,7 +16,7 @@ from app.core.errors import ApiError
 from app.readings import rules
 from app.readings.astro import VERSION as ASTRO_VERSION
 from app.readings.astro import AstroInput, build_astro, moon_phase
-from app.readings.bazi import BAZI_VERSION, BirthInput, build_bazi, validate_zone
+from app.readings.bazi import BAZI_VERSION, BirthInput, build_bazi, compare_pillars, validate_zone
 from app.readings.models import Reading
 
 router = APIRouter(prefix="/readings", tags=["体验记录"])
@@ -38,8 +39,11 @@ type Sign = Literal[
     "pisces",
 ]
 type ReadingKind = Literal[
-    "bazi", "astro", "tarot", "daily", "oracle", "liuyao", "dice", "book", "dream"
+    "bazi", "match-bazi", "bazi-study", "astro", "tarot", "daily", "oracle", "liuyao", "dice", "book", "dream"
 ]
+type TarotSpread = Literal["single", "timeline", "relationship", "choices", "review"]
+type TarotSlot = Annotated[int, Field(ge=0, le=len(rules.cards) - 1)]
+type TarotPositions = Annotated[list[TarotSlot], Field(min_length=1, max_length=3)]
 
 
 class ReadingOut(BaseModel):
@@ -56,17 +60,34 @@ class ReadingOut(BaseModel):
 
 
 class TarotInput(BaseModel):
-    spread_id: Literal["single", "timeline", "relationship", "choices", "review"] = "single"
+    spread_id: TarotSpread = "single"
     question: Question = ""
-    positions: Annotated[list[Annotated[int, Field(ge=0, le=5)]], Field(max_length=3)] | None = None
+    positions: TarotPositions | None = None
+    draw_id: UUID | None = None
 
     @model_validator(mode="after")
     def validate_positions(self) -> "TarotInput":
+        if self.draw_id is not None and self.positions is None:
+            raise ValueError("请选择牌组中的牌。")
         if self.positions is not None and (
             len(set(self.positions)) != len(rules.spreads[self.spread_id]["positions"])
             or len(self.positions) != len(set(self.positions))
         ):
             raise ValueError("请选择对应数量的不同牌背。")
+        return self
+
+
+class TarotRevealInput(BaseModel):
+    spread_id: TarotSpread
+    draw_id: UUID
+    positions: TarotPositions
+
+    @model_validator(mode="after")
+    def validate_positions(self) -> "TarotRevealInput":
+        if len(self.positions) > len(rules.spreads[self.spread_id]["positions"]) or len(
+            set(self.positions)
+        ) != len(self.positions):
+            raise ValueError("请选择牌阵中尚未翻开的牌。")
         return self
 
 
@@ -97,17 +118,40 @@ class BaziInput(BaseModel):
     birth: BirthInput | None = None
     profile_id: UUID | None = None
     late_zi: bool = False
+    split_zi: bool = False
+    minute_precision: bool = False
+    longitude: Annotated[float, Field(ge=-180, le=180, allow_inf_nan=False)] | None = None
+    city: Annotated[str, StringConstraints(strip_whitespace=True, max_length=36)] | None = None
+    gender: Literal["male", "female"] | None = None
 
     @model_validator(mode="after")
     def exact_source(self) -> "BaziInput":
         if (self.birth is None) == (self.profile_id is None):
             raise ValueError("请选择出生档案或直接录入一份生辰。")
+        if self.late_zi and self.split_zi:
+            raise ValueError("请在子初换日与早晚子时中选择一种口径。")
         return self
 
 
 class SaveInput(BaseModel):
     saved: bool | None = None
     note: Annotated[str, StringConstraints(max_length=4000)] | None = None
+
+
+class BaziPairInput(BaseModel):
+    first_id: UUID
+    second_id: UUID
+    boundary: Literal["midnight", "late", "split"] = "midnight"
+    first_longitude: Annotated[float, Field(ge=-180, le=180, allow_inf_nan=False)] | None = None
+    second_longitude: Annotated[float, Field(ge=-180, le=180, allow_inf_nan=False)] | None = None
+
+    @model_validator(mode="after")
+    def check_pair(self) -> "BaziPairInput":
+        if self.first_id == self.second_id:
+            raise ValueError("请为八字合盘选择两份不同档案。")
+        if (self.first_longitude is None) != (self.second_longitude is None):
+            raise ValueError("使用真太阳时时，请填写双方的出生地经度。")
+        return self
 
 
 def local_date(timezone: str) -> date:
@@ -148,7 +192,7 @@ async def save_reading(
     if existing is not None:
         return check_replay(existing, request_data)
 
-    inserted = await db.scalar(
+    await db.execute(
         insert(Reading)
         .values(
             account_id=account.id,
@@ -158,13 +202,11 @@ async def save_reading(
             result=calculate(),
             rules_version=version,
         )
-        .on_conflict_do_nothing(constraint="uq_reading_request")
-        .returning(Reading)
+        .on_duplicate_key_update(id=Reading.id)
     )
-    if inserted is not None:
-        await db.commit()
-        return ReadingOut.model_validate(inserted)
-    return check_replay((await db.scalars(query)).one(), request_data)
+    result = check_replay((await db.scalars(query)).one(), request_data)
+    await db.commit()
+    return result
 
 
 @catalog_router.get("/zodiac")
@@ -220,17 +262,43 @@ async def tarot_cards() -> list[dict]:
     ]
 
 
+def tarot_seed(account: Account, spread: TarotSpread, draw_id: UUID) -> bytes:
+    # Keep the same shuffle for the account across requests and renewed login sessions.
+    material = f"tarot-v1:{account.created_at.timestamp()}:{spread}:{draw_id}"
+    return hmac.digest(account.id.bytes, material.encode(), "sha256")
+
+
+@router.post("/tarot/reveal")
+async def reveal_tarot(payload: TarotRevealInput, account: Actor) -> dict:
+    seed = tarot_seed(account, payload.spread_id, payload.draw_id)
+    return rules.draw_tarot(payload.spread_id, payload.positions, seed=seed)["cards"][-1]
+
+
 @router.post("/tarot")
 async def tarot(payload: TarotInput, key: RequestKey, db: DbSession, account: Actor) -> ReadingOut:
+    seed = tarot_seed(account, payload.spread_id, payload.draw_id) if payload.draw_id else None
     return await save_reading(
         db,
         account,
         "tarot",
         key,
-        payload.model_dump(exclude_none=True),
-        rules.CATALOG_VERSION,
-        lambda: rules.draw_tarot(payload.spread_id, payload.positions),
+        payload.model_dump(mode="json", exclude_none=True),
+        rules.tarot_catalog["version"],
+        lambda: rules.draw_tarot(payload.spread_id, payload.positions, seed=seed),
     )
+
+
+@router.get("/daily-tarot")
+async def current_daily_tarot(
+    db: DbSession, account: Actor, timezone: Annotated[str, Query(max_length=64)] = "Asia/Shanghai"
+) -> ReadingOut | None:
+    day = local_date(timezone).isoformat()
+    reading = await db.scalar(
+        select(Reading).where(
+            Reading.account_id == account.id, Reading.kind == "daily", Reading.idempotency_key == day
+        )
+    )
+    return ReadingOut.model_validate(reading) if reading else None
 
 
 @router.post("/daily-tarot")
@@ -244,8 +312,8 @@ async def daily_tarot(
         "daily",
         day,
         {"date": day},
-        rules.CATALOG_VERSION,
-        lambda: rules.draw_tarot("single"),
+        rules.tarot_catalog["version"],
+        lambda: rules.draw_tarot("single", daily=True),
     )
 
 
@@ -276,8 +344,15 @@ async def liuyao(
 @router.post("/bazi")
 async def bazi(payload: BaziInput, key: RequestKey, db: DbSession, account: Actor) -> ReadingOut:
     source = payload.model_dump(mode="json")
-    if not payload.late_zi:
-        source.pop("late_zi")
+    for option in ("late_zi", "split_zi", "minute_precision"):
+        if not source[option]:
+            source.pop(option)
+    for option in ("longitude", "city", "gender"):
+        if source[option] is None:
+            source.pop(option)
+    city = payload.city
+    gender = payload.gender
+    minute_precision = payload.minute_precision
     if payload.profile_id is not None:
         query = select(Reading).where(
             Reading.account_id == account.id, Reading.kind == "bazi", Reading.idempotency_key == key
@@ -294,6 +369,9 @@ async def bazi(payload: BaziInput, key: RequestKey, db: DbSession, account: Acto
         if profile is None:
             raise ApiError(404, "profile_not_found", "出生档案不存在。")
         birth = BirthInput.model_validate(profile.birth)
+        city = city or profile.details.get("city")
+        gender = gender or {"男": "male", "女": "female"}.get(profile.details.get("gender"))
+        minute_precision = minute_precision or profile.details.get("time_precision") == "minute"
     else:
         assert payload.birth is not None
         birth = payload.birth
@@ -306,10 +384,76 @@ async def bazi(payload: BaziInput, key: RequestKey, db: DbSession, account: Acto
         source,
         BAZI_VERSION,
         lambda: {
-            **build_bazi(birth, late_zi=payload.late_zi),
+            **build_bazi(
+                birth,
+                late_zi=payload.late_zi,
+                longitude=payload.longitude,
+                split_zi=payload.split_zi,
+                minute_precision=minute_precision,
+                gender=gender,
+            ),
             "birth_snapshot": birth.model_dump(mode="json"),
+            "birth_city": city,
         },
     )
+
+
+@router.post("/match-bazi")
+async def bazi_pair(
+    payload: BaziPairInput, key: RequestKey, db: DbSession, account: Member
+) -> ReadingOut:
+    source = payload.model_dump(mode="json")
+    existing = await db.scalar(
+        select(Reading).where(
+            Reading.account_id == account.id,
+            Reading.kind == "match-bazi",
+            Reading.idempotency_key == key,
+        )
+    )
+    if existing is not None:
+        return check_replay(existing, source)
+    rows = await db.scalars(
+        select(BirthProfile).where(
+            BirthProfile.account_id == account.id,
+            BirthProfile.id.in_([payload.first_id, payload.second_id]),
+        )
+    )
+    profiles = {profile.id: profile for profile in rows}
+    if len(profiles) != 2:
+        raise ApiError(404, "profile_not_found", "一份或多份出生档案不存在。")
+
+    def snapshot(profile_id: UUID, longitude: float | None) -> dict:
+        profile = profiles[profile_id]
+        birth = BirthInput.model_validate(profile.birth)
+        precision = profile.details.get("time_precision")
+        if precision is None:
+            # Older profiles stored a clock value without recording its precision.
+            precision = "minute" if birth.birth_time and birth.birth_time.second == 0 else "second"
+        return {
+            "name": profile.name,
+            "chart": {
+                **build_bazi(
+                    birth,
+                    late_zi=payload.boundary == "late",
+                    split_zi=payload.boundary == "split",
+                    longitude=longitude,
+                    minute_precision=precision == "minute",
+                ),
+                "birth_snapshot": birth.model_dump(mode="json"),
+                "birth_city": profile.details.get("city"),
+            },
+        }
+
+    def calculate() -> dict:
+        first = snapshot(payload.first_id, payload.first_longitude)
+        second = snapshot(payload.second_id, payload.second_longitude)
+        return {
+            "first": first,
+            "second": second,
+            "relations": compare_pillars(first["chart"], second["chart"]),
+        }
+
+    return await save_reading(db, account, "match-bazi", key, source, "bazi-pair-1", calculate)
 
 
 @router.post("/astro")

@@ -1,8 +1,12 @@
 import asyncio
+import mimetypes
+import os
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
 from app.accounts.auth import provision_development_admin
@@ -13,6 +17,7 @@ from app.agent.workflow import build_agent, make_client
 from app.core.config import Settings, get_settings
 from app.core.db import DbSession, create_database
 from app.core.errors import install_error_handling
+from app.readings.bazi_routes import router as bazi_study_router
 from app.readings.reports import router as report_router
 from app.readings.router import catalog_router
 from app.readings.router import router as reading_router
@@ -77,11 +82,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         private,
         catalog_router,
         reading_router,
+        bazi_study_router,
         share_router,
         report_router,
         agent_router,
     ):
         api.include_router(router, prefix="/api/v1")
+    default_art = Path(__file__).resolve().parents[2] / "frontend/assets/tarot"
+    tarot_art = Path(os.environ.get("TAROT_ART_DIR", default_art))
+    if tarot_art.is_dir():
+        mimetypes.add_type("image/webp", ".webp")
+        api.mount("/api/tarot-art/v1", StaticFiles(directory=tarot_art), name="tarot-art")
     return api
 
 

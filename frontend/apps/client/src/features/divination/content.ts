@@ -1,31 +1,3 @@
-export const spreads = [
-  { id: 'single', name: '当下一张', positions: ['此刻'], guide: '把一个宽泛的顾虑具体化。' },
-  {
-    id: 'timeline',
-    name: '过去 · 现在 · 未来',
-    positions: ['过去', '现在', '未来'],
-    guide: '把既有条件、当下状态与下一步分开观察。',
-  },
-  {
-    id: 'relationship',
-    name: '关系探索',
-    positions: ['我在意的', '对方可能在意的', '适合的沟通'],
-    guide: '准备一项能和对方核对的沟通问题。',
-  },
-  {
-    id: 'choices',
-    name: '两难选择',
-    positions: ['选项 A', '选项 B', '决策依据'],
-    guide: '列出两个选项，再补一个可比较的条件。',
-  },
-  {
-    id: 'review',
-    name: '阶段回顾',
-    positions: ['已有进展', '暂时阻力', '接下来'],
-    guide: '回看这一阶段的实际进展，选一个小目标。',
-  },
-]
-
 export const verses = [
   {
     title: '云开见月',

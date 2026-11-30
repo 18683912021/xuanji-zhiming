@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import { useListViewport } from '../../shared/listViewport'
 import { computed, onMounted, ref, watch } from 'vue'
-import AppIcon from '../../components/AppIcon.vue'
 import AppSwitch from '../../components/AppSwitch.vue'
 import NavLink from '../../components/NavLink.vue'
-import DataTable from '../../components/DataTable.vue'
+import BaziBoard from '../charts/BaziBoard.vue'
+import BaziPairBoard from '../charts/BaziPairBoard.vue'
 import DateField from '../../components/DateField.vue'
+import BirthProfilePicker from './BirthProfilePicker.vue'
 import SelectField from '../../components/SelectField.vue'
 import SectionHeading from '../../components/SectionHeading.vue'
 import {
@@ -17,7 +19,8 @@ import {
   journal,
   shares,
   toggleFavorite,
-  availableProfiles,
+  defaultProfile,
+  savedProfiles,
   type JournalEntry,
   type SharedItem,
 } from './state'
@@ -25,14 +28,16 @@ import { sessions, reports, roleForReading } from '../ai/state'
 import { api, apiMessage, live, restoreIdentity } from '../../shared/api'
 import { fetchReading, readings, refreshReadings, removeReading, updateReading } from '../divination/records'
 import { cards } from '../divination/tarot'
+import TarotReading from '../divination/TarotReading.vue'
 import { isYin, isMoving, yaoLabels } from '../divination/liuyao'
 import { events } from '../calendar/events'
 import { confirmAction, destination, go, toast, urlFor, type Query } from '../../shared/navigation'
 import { dateKey, displayDate, makeId, parseDate } from '../../shared/storage'
 
 const props = defineProps<{ view: string; query: Query }>()
+const { listViewport, rememberViewport } = useListViewport()
 const search = ref('')
-const selectedKind = ref('全部')
+const selectedKind = ref(props.query.kind === 'match-bazi' || props.query.kind === 'bazi' ? props.query.kind : '全部')
 const savedOnly = ref(false)
 const record = computed(() => readings.state.value.find((item) => item.id === props.query.id))
 const report = computed(() => reports.state.value.find((item) => item.id === props.query.report))
@@ -42,11 +47,13 @@ const actionPending = ref(false)
 watch(() => record.value?.id, () => { note.value = record.value?.note || '' })
 const favoriteId = computed(() => 'reading-' + (record.value?.id || ''))
 const isFavorite = computed(() => favorites.state.value.some((item) => item.id === favoriteId.value))
-const recordOptions = computed(() => ['全部', ...new Set(readings.state.value.map((item) => item.kind))])
+const recordOptions = computed(() => [...new Set(['全部', selectedKind.value, ...readings.state.value.map((item) => item.kind)])])
 const labels: Record<string, string> = {
   tarot: '塔罗',
   daily: '日签',
   bazi: '八字',
+  'match-bazi': '八字合盘',
+  'bazi-study': '八字解读',
   liuyao: '六爻',
   oracle: '问签',
   dream: '梦境',
@@ -61,7 +68,7 @@ const matching = computed(() =>
     (item) =>
       (!savedOnly.value || item.saved) &&
       (selectedKind.value === '全部' || selectedKind.value === item.kind) &&
-      (item.title + item.topic + item.date).includes(search.value.trim()),
+      (item.title + item.topic + item.summary + item.date).includes(search.value.trim()),
   ),
 )
 const associated = computed(() =>
@@ -91,7 +98,8 @@ const eventDate = ref(currentEvent?.date || props.query.date || dateKey())
 const repeat = ref(currentEvent?.repeat || '单次')
 const reminder = ref(currentEvent?.reminder || false)
 const birthday = ref(currentEvent?.birthday || false)
-const profileId = ref('')
+const profileOverride = ref('')
+const birthdayProfile = computed(() => savedProfiles.value.find((item) => item.id === profileOverride.value) || defaultProfile.value)
 const isEvent = computed(() => props.query.kind === 'event')
 const ownedShare = computed(() => shares.state.value.find((item) => item.id === props.query.id))
 const fetchedShare = ref<SharedItem>()
@@ -229,7 +237,7 @@ function removeJournal() {
   })
 }
 function fromBirth(id: string) {
-  const selected = availableProfiles.value.find((item) => item.id === id)
+  const selected = savedProfiles.value.find((item) => item.id === id)
   if (!selected) return
   birthday.value = true
   repeat.value = '每年'
@@ -327,7 +335,7 @@ function copyShare() {
           </button></view
         >
       </view>
-      <view class="panel"
+      <view class="panel desktop-list-scroll" ref="listViewport" @click.capture="rememberViewport" tabindex="0" aria-label="体验记录列表"
         ><NavLink
           v-for="item in matching"
           :key="item.id"
@@ -339,53 +347,28 @@ function copyShare() {
             ><text class="muted small"
               >{{ displayDate(item.date) }} · {{ item.saved ? '已保存' : '最近体验' }}</text
             ></view
-          ><text class="gold">›</text> </NavLink
+          > </NavLink
         ><text v-if="!matching.length" class="muted">暂无符合条件的记录。</text></view
       >
     </template>
     <template v-else-if="view === 'result'">
-      <view v-if="record" class="split">
+      <view v-if="record" class="split" :class="{ 'tarot-result': record.cards }">
         <view class="panel stack">
           <text class="panel-head">{{ record.title }}</text
-          ><text class="muted small">{{ displayDate(record.date) }} · {{ record.version }}</text>
-          <text class="gold">{{ record.summary }}</text
+          ><text class="muted small">{{ displayDate(record.date) }}{{ record.online ? '' : ' · 本机记录' }}</text>
+          <text v-if="!record.cards" class="gold">{{ record.summary }}</text
           ><text v-if="record.topic" class="notice">{{ record.topic }}</text>
-          <view v-if="record.cards" class="cols-3">
-            <NavLink
-              v-for="card in record.cards"
-              :key="card.position"
-              class="result-card"
-              :to="destination('divination', 'card', { id: String(card.index) })"
-            >
-              <AppIcon name="tarot" class="reading-card-art" /><text class="block">{{
-                cards[card.index]?.[0]
-              }}</text
-              ><text class="muted small">{{ card.position }} · {{ card.reversed ? '逆位' : '正位' }}</text>
-            </NavLink>
-          </view>
+          <TarotReading v-if="record.cards" :drawn="record.cards" :spread="record.source?.query?.spread" :version="record.version" :meanings="record.sections.map(s=>s.content)" />
           <view v-if="record.lines" class="hexagram"
             ><view v-for="(line, index) in [...record.lines].reverse()" :key="index" class="line-wrap">
               <view class="yao-line" :class="{ yin: isYin(line) }"></view
               ><text class="muted small">{{ yaoLabels[line] }}{{ isMoving(line) ? ' · 动' : '' }}</text>
             </view></view
           >
-          <DataTable
-            v-if="record.bazi"
-            :headings="['四柱', '干支', '五行', '藏干', '十神', '纳音', '空亡', '地势']"
-            :rows="
-              record.bazi.pillars.map((item) => [
-                item.label,
-                item.text,
-                item.elements,
-                item.hidden,
-                item.deity || '—',
-                item.sound || '—',
-                item.void || '—',
-                item.stage || '—',
-              ])
-            "
-          />
-          <view v-for="part in record.sections" :key="part.title" class="stack"
+          <NavLink v-if="record.kind==='bazi-study' && record.source" class="btn primary" :to="record.source">打开这份八字解读与依据</NavLink>
+          <BaziBoard v-if="record.bazi" :key="record.id" :reading="record.bazi" />
+          <BaziPairBoard v-if="record.baziPair" :key="record.id" :pair="record.baziPair" />
+          <view v-for="part in record.cards ? [] : record.sections" :key="part.title" class="stack"
             ><text class="panel-head">{{ part.title }}</text
             ><text>{{ part.content }}</text></view
           >
@@ -399,7 +382,11 @@ function copyShare() {
               :to="destination('ai', 'new', { source: record.id, role: roleForReading(record.kind) })"
               >向 AI 追问</NavLink
             >
-            <NavLink class="btn" :to="destination('ai', 'reports', { source: record.id })">生成报告</NavLink>
+            <NavLink class="btn" :to="record.bazi || record.baziPair
+              ? destination('ai', 'preview', { id: record.kind, source: record.id })
+              : destination('ai', 'reports', { source: record.id })"
+            >生成报告</NavLink>
+            <NavLink v-if="record.bazi" class="btn" :to="destination('charts', 'cycles', { source: record.id })">查看流盘</NavLink>
             <NavLink v-if="record.source" class="btn" :to="record.source">返回工具</NavLink>
             <NavLink class="btn" :to="destination('account', 'share-preview', { id: record.id })"
               >分享预览</NavLink
@@ -423,7 +410,7 @@ function copyShare() {
             class="row-link"
             :to="destination('ai', 'chat', { id: item.id })"
             ><text>{{ item.title }}</text
-            ><text class="gold">对话 ›</text></NavLink
+            ><text class="gold">对话</text></NavLink
           >
           <NavLink
             v-for="item in recordReports"
@@ -431,7 +418,7 @@ function copyShare() {
             class="row-link"
             :to="destination('ai', 'report', { id: item.id })"
             ><text>{{ item.title }}</text
-            ><text class="gold">报告 ›</text></NavLink
+            ><text class="gold">报告</text></NavLink
           >
           <text v-if="!associated.length && !recordReports.length" class="muted small"
             >本次体验还没有报告或会话。</text
@@ -445,7 +432,7 @@ function copyShare() {
       <view class="panel stack"
         ><text v-if="!favorites.state.value.length" class="muted">你还没有收藏。</text>
         <view v-for="item in favorites.state.value" :key="item.id" class="row"
-          ><NavLink :to="item.to">{{ item.title }} ›</NavLink
+          ><NavLink :to="item.to">{{ item.title }}</NavLink
           ><button class="link" @tap="toggleFavorite(item)">取消收藏</button></view
         >
       </view>
@@ -467,7 +454,7 @@ function copyShare() {
           :to="destination('account', 'journal-entry', { id: item.id })"
         >
           <text>{{ item.title }}</text
-          ><text class="muted">{{ item.date }} ›</text></NavLink
+          ><text class="muted">{{ item.date }}</text></NavLink
         >
         <text v-if="!journal.state.value.length" class="muted">还没有写下任何日记。日记默认私有。</text>
       </view>
@@ -481,7 +468,7 @@ function copyShare() {
           v-if="linkedRecord"
           class="link"
           :to="destination('account', 'result', { id: linkedRecord.id })"
-          >关联体验 · {{ linkedRecord.title }} ›</NavLink
+          >关联体验 · {{ linkedRecord.title }}</NavLink
         >
         <view class="actions"
           ><NavLink class="btn primary" :to="destination('account', 'journal-edit', { id: currentEntry.id })"
@@ -540,12 +527,15 @@ function copyShare() {
     </template>
     <template v-else-if="view === 'event-edit'">
       <view class="panel stack">
-        <SelectField
-          v-model="profileId"
-          label="从档案添加生日"
-          :options="availableProfiles.map((item) => ({ value: item.id, label: item.name }))"
-          @update:model-value="fromBirth"
-        />
+        <view v-if="!currentEvent" class="stack">
+          <template v-if="birthdayProfile">
+            <BirthProfilePicker :model-value="birthdayProfile.id" :items="savedProfiles" @update:model-value="profileOverride = $event" />
+            <button class="btn" @tap="fromBirth(birthdayProfile.id)">导入 {{ birthdayProfile.name }} 的生日</button>
+          </template>
+          <view v-else class="stack"><text class="muted small">也可添加档案后导入生日。</text>
+            <NavLink class="link" :to="destination('account', 'profile-edit')">添加出生档案</NavLink>
+          </view>
+        </view>
         <view
           ><text class="field-label">事件名称</text
           ><input v-model="eventTitle" class="field" maxlength="44" placeholder="例如第一次观星"
@@ -580,7 +570,7 @@ function copyShare() {
         ><text>{{ shareSummary }}</text>
         <text class="notice">仅分享上面的摘要。出生资料、原问题、照片和会话都不会进入分享。</text>
         <button class="btn primary" @tap="publishShare">{{ record?.online ? '确认并生成分享链接' : '生成本机预览' }}</button>
-        <NavLink class="link" :to="destination('account', 'shares')">管理已有分享 ›</NavLink> </view
+        <NavLink class="link" :to="destination('account', 'shares')">管理已有分享</NavLink> </view
       ><text v-else class="panel muted">找不到用于分享的资料。</text>
     </template>
     <template v-else-if="view === 'shares'">
@@ -591,7 +581,7 @@ function copyShare() {
           :key="item.id"
           class="row-link"
           :to="destination('account', 'share', { id: item.id })"
-          >{{ item.title }} · {{ item.createdAt }} ›</NavLink
+          >{{ item.title }} · {{ item.createdAt }}</NavLink
         >
       </view>
     </template>
@@ -613,17 +603,17 @@ function copyShare() {
   </view>
 </template>
 <style scoped>
+.tarot-results { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.tarot-results.is-single { grid-template-columns: minmax(0, 170px); }
 .result-card {
+  display: grid;
+  align-content: start;
+  gap: 7px;
   border: 1px solid #8d7154;
   border-radius: 8px;
   text-align: center;
   background: linear-gradient(160deg, #392747, #1c1429);
-  padding: 8px 5px;
-}
-.card-glyph {
-  display: block;
-  color: var(--gold);
-  font-size: 26px;
+  padding: 8px;
 }
 .hexagram {
   display: grid;
@@ -650,4 +640,8 @@ function copyShare() {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+</style>
+
+<style scoped>
+.tarot-result .panel { background: linear-gradient(135deg, #301d387a, #170f24a8); border-color: #c99b606a; box-shadow: inset 0 1px #fbe4a945, 0 12px 26px #0c071c65; }
 </style>

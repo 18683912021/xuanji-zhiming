@@ -1,12 +1,41 @@
 name: xuanji-backend
 
 services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: xuanji
+      MYSQL_USER: xuanji
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in backend/.env}
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_bin
+      - --innodb-buffer-pool-size=96M
+      - --innodb-redo-log-capacity=64M
+      - --performance-schema=OFF
+      - --max-connections=24
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_PASSWORD\" mysql --protocol=TCP -h 127.0.0.1 -u\"$$MYSQL_USER\" \"$$MYSQL_DATABASE\" -e 'SELECT 1' >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 448m
+    restart: unless-stopped
+    volumes:
+      - mysql_data:/var/lib/mysql
+    logging: &logging
+      options:
+        max-size: "10m"
+        max-file: "2"
+
   db:
+    profiles: ["legacy-postgres"]
     image: pgvector/pgvector:pg17-trixie
     environment:
       POSTGRES_DB: xuanji
       POSTGRES_USER: xuanji
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in backend/.env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dev-only}
     command:
       - postgres
       - -c
@@ -26,19 +55,19 @@ services:
     restart: unless-stopped
     volumes:
       - postgres_data:/var/lib/postgresql/data
-    logging: &logging
-      options:
-        max-size: "10m"
-        max-file: "2"
+    logging: *logging
 
   api:
     build:
       context: .
     env_file: .env
     environment:
-      DATABASE_URL: postgresql+psycopg://xuanji:${POSTGRES_PASSWORD}@db:5432/xuanji
+      DATABASE_URL: mysql+asyncmy://xuanji:${MYSQL_PASSWORD}@mysql:3306/xuanji?charset=utf8mb4
+      TAROT_ART_DIR: /app/tarot-art
+    volumes:
+      - ../frontend/assets/tarot:/app/tarot-art:ro
     depends_on:
-      db:
+      mysql:
         condition: service_healthy
     ports:
       - "127.0.0.1:${BACKEND_PORT:-8000}:8000"
@@ -53,4 +82,5 @@ services:
     logging: *logging
 
 volumes:
+  mysql_data:
   postgres_data:

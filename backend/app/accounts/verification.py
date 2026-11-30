@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 
 from anyio import CapacityLimiter, to_thread
 from sqlalchemy import delete
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.dialects.mysql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.accounts.models import EmailChallenge, PasswordAttempt
@@ -86,18 +86,18 @@ async def issue_code(
         "expires_at": now + TTL if entitled else now,
         "resend_at": now + timedelta(seconds=COOLDOWN),
     }
-    challenge = await db.scalar(
+    await db.execute(
         insert(EmailChallenge)
         .values(email=email, purpose=purpose, **data)
-        .on_conflict_do_update(
-            index_elements=[EmailChallenge.email, EmailChallenge.purpose],
-            set_=data,
-            where=EmailChallenge.resend_at <= now,
-        )
-        .returning(EmailChallenge.nonce)
+        .on_duplicate_key_update(email=EmailChallenge.email)
     )
-    if challenge is None:
-        raise ApiError(429, "code_cooldown", "验证码发送过于频繁，请稍后再试。")
+    challenge = await db.get(EmailChallenge, (email, purpose), with_for_update=True)
+    assert challenge is not None
+    if challenge.nonce != nonce:
+        if challenge.resend_at > now:
+            raise ApiError(429, "code_cooldown", "验证码发送过于频繁，请稍后再试。")
+        for key, value in data.items():
+            setattr(challenge, key, value)
     await db.commit()
 
     if not entitled:
@@ -148,7 +148,7 @@ async def password_window(
     await db.execute(
         insert(PasswordAttempt)
         .values(identifier=identifier, attempts=0, expires_at=now + TTL)
-        .on_conflict_do_nothing(index_elements=[PasswordAttempt.identifier])
+        .on_duplicate_key_update(identifier=PasswordAttempt.identifier)
     )
     row = await db.get(PasswordAttempt, identifier, with_for_update=True)
     assert row is not None

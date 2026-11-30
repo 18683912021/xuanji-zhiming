@@ -8,6 +8,9 @@ from sqlalchemy.exc import OperationalError, TimeoutError
 
 logger = logging.getLogger(__name__)
 SAFE_INPUT_MESSAGES = {
+    "invalid_solar_birth": "所选公历日期无效，请重新选择。",
+    "invalid_birth_timezone": "请输入有效的 IANA 时区，例如 Asia/Shanghai。",
+    "skipped_birth_date": "出生地时区跳过了这个日期。",
     "invalid_lunar_birth": "所选农历日期或闰月无效。",
     "skipped_birth_time": "所选出生时间落在夏令时跳过的区间。",
     "repeated_birth_time": "所选出生时间出现两次，请选择第一次或第二次。",

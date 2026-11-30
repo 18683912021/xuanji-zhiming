@@ -10,7 +10,7 @@ defineOptions({ options: { virtualHost: true } })
   <view class="section-heading">
     <text class="section-title">{{ title }}</text>
     <NavLink v-if="to" class="link" :to="to"
-      >{{ action || '查看全部' }} <text aria-hidden="true">›</text></NavLink
+      >{{ action || '查看全部' }}</NavLink
     >
     <slot />
   </view>

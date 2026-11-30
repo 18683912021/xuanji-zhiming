@@ -182,7 +182,6 @@ async function submit() {
         <text v-if="error" class="auth-error" role="alert">{{ error }}</text>
         <button class="auth-submit" form-type="submit" :disabled="pending || sending">
           {{ pending ? '正在处理…' : binding ? '确认绑定' : withWechat ? '验证微信并保存' : '保存' }}
-          <text v-if="!pending" aria-hidden="true">→</text>
         </button>
         <view class="auth-options auth-footer">
           <button v-if="onboarding" class="auth-text-link" :disabled="pending"

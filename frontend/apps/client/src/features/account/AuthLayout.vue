@@ -22,11 +22,18 @@ if (capsule.top > 0) {
 <template>
   <view class="auth-shell" :style="{ '--auth-header-top': headerTop, '--auth-header-reserve': headerReserve }">
     <view class="auth-scene" aria-hidden="true">
-      <image class="auth-sky auth-sky-desktop" src="/static/auth/desktop.webp" mode="aspectFill" />
+      <!-- #ifdef H5 -->
+      <image class="auth-sky auth-sky-desktop" src="/static/h5/auth/desktop.webp" mode="aspectFill" />
       <view class="auth-tail">
-        <image src="/static/auth/mobile.webp" mode="scaleToFill" />
+        <image src="/static/h5/auth/mobile.webp" mode="scaleToFill" />
       </view>
-      <image class="auth-sky auth-sky-mobile" src="/static/auth/mobile.webp" mode="widthFix" />
+      <image class="auth-sky auth-sky-mobile" src="/static/h5/auth/mobile.webp" mode="widthFix" />
+      <!-- #endif -->
+      <!-- #ifdef MP-WEIXIN -->
+      <image class="auth-sky auth-sky-desktop" src="/static/mp-weixin/auth.jpg" mode="aspectFill" />
+      <view class="auth-tail"><image src="/static/mp-weixin/auth.jpg" mode="scaleToFill" /></view>
+      <image class="auth-sky auth-sky-mobile" src="/static/mp-weixin/auth.jpg" mode="widthFix" />
+      <!-- #endif -->
     </view>
     <view class="auth-header brand-bar">
       <view class="auth-header-inner">
@@ -34,11 +41,11 @@ if (capsule.top > 0) {
           <AppIcon name="seal" class="auth-brand-seal brand-seal" />
           <text class="brand-lettering">玄机知命</text>
         </NavLink>
-        <NavLink class="auth-home bar-control" :to="destination('home')" mode="reLaunch">首页 <text aria-hidden="true">↗</text></NavLink>
+        <NavLink class="auth-home bar-control" :to="destination('home')" mode="reLaunch">首页</NavLink>
       </view>
     </view>
     <view class="auth-stage">
-      <view class="auth-card page-arrival">
+      <view class="auth-card">
         <view class="auth-card-heading">
           <view class="auth-card-ornament" aria-hidden="true"><text>✦</text></view>
           <text class="auth-title" role="heading" aria-level="1">{{ title }}</text>
@@ -55,7 +62,6 @@ if (capsule.top > 0) {
   --auth-header-height: 74px;
   position: relative;
   min-height: 100vh;
-  overflow: hidden;
   color: #f0eaf6;
   background: #100b1c;
 }
@@ -78,8 +84,6 @@ if (capsule.top > 0) {
 .auth-sky-mobile, .auth-tail { display: none; }
 .auth-header {
   --bar-base: linear-gradient(180deg, #2b2034eb, #171020d9 55%, #100b16e3);
-  position: relative;
-  z-index: 1;
   padding-top: var(--auth-header-top);
 }
 .auth-header-inner {
@@ -112,7 +116,6 @@ if (capsule.top > 0) {
   padding: 6px 15px;
   font: 500 15px / 1.35 var(--serif);
 }
-.auth-home text { color: #ebc579; }
 .auth-stage {
   position: relative;
   display: grid;

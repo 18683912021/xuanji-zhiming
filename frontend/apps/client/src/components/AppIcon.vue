@@ -32,7 +32,11 @@ const glyphs: Record<string, string> = {
   '⚙': 'settings',
   '☆': 'home',
 }
-const path = computed(() => '/static/icons/' + (props.name || glyphs[props.glyph || ''] || 'home') + '.png')
+let directory = '/static/h5/icons/'
+// #ifdef MP-WEIXIN
+directory = '/static/mp-weixin/icons/'
+// #endif
+const path = computed(() => directory + (props.name || glyphs[props.glyph || ''] || 'home') + '.png')
 </script>
 
 <template>

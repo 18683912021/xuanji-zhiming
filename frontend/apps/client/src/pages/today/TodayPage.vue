@@ -6,7 +6,9 @@ import NavLink from '../../components/NavLink.vue'
 import SelectField from '../../components/SelectField.vue'
 import DateField from '../../components/DateField.vue'
 import SectionHeading from '../../components/SectionHeading.vue'
-import { availableProfiles, favorites, preferences, toggleFavorite } from '../../features/account/state'
+import { favorites, preferences, savedProfiles, toggleFavorite } from '../../features/account/state'
+import BirthProfilePicker from '../../features/account/BirthProfilePicker.vue'
+import ProfileRequired from '../../features/account/ProfileRequired.vue'
 import { calendarDay, monthDays, monthOffset } from '../../features/calendar/calendar'
 import { events, happensOn } from '../../features/calendar/events'
 import { groups } from '../../features/calendar/terms'
@@ -32,7 +34,12 @@ const view = computed(() => (query.value.view && Object.prototype.hasOwnProperty
 const date = ref(dateKey())
 const month = ref(dateKey())
 const sign = ref(preferences.state.value.sign)
-const selected = ref(availableProfiles.value[0]!.id)
+const selectedOverride = ref('')
+const profile = computed(() => savedProfiles.value.find((item) => item.id === selectedOverride.value) || savedProfiles.value[0])
+const selected = computed({
+  get: () => profile.value?.id || '',
+  set: (id: string) => { selectedOverride.value = id },
+})
 const cycle = ref('今日')
 const personalModes = ['日', '周', '月', '年']
 const signModes = ['今日', '明日', '本周', '本月', '今年']
@@ -47,12 +54,6 @@ const searched = ref(false)
 const searchError = ref('')
 const dayOptions = ref<string[]>([])
 const signOptions = signs.map(({ id, name }) => ({ value: id, label: name }))
-const profileOptions = computed(() =>
-  availableProfiles.value.map((item) => ({ value: item.id, label: item.name })),
-)
-const profile = computed(
-  () => availableProfiles.value.find((item) => item.id === selected.value) || availableProfiles.value[0]!,
-)
 const remoteDay = useCalendar(date)
 const day = computed(() => {
   const local = calendarDay(date.value)
@@ -68,7 +69,7 @@ const day = computed(() => {
 })
 const effectiveDate = computed(() => (cycle.value === '明日' ? offsetDate(date.value, 1) : date.value))
 const activeSign = computed(() =>
-  view.value === 'personal' ? birthdaySign(profile.value.date) : signById(sign.value),
+  view.value === 'personal' && profile.value ? birthdaySign(profile.value.date) : signById(sign.value),
 )
 const remoteFortune = useFortune(activeSign, effectiveDate)
 const grid = computed(() => monthDays(month.value))
@@ -76,7 +77,8 @@ const daily = computed(() =>
   readings.state.value.find((item) => item.kind === 'daily' && item.date === date.value),
 )
 const dayEvents = computed(() => events.state.value.filter((event) => happensOn(event, date.value)))
-const favoriteId = computed(() => view.value + date.value + activeSign.value.id)
+const favoriteId = computed(() => view.value === 'personal' && profile.value
+  ? [view.value, date.value, profile.value.id].join('-') : view.value + date.value + activeSign.value.id)
 const isFavorite = computed(() => favorites.state.value.some((item) => item.id === favoriteId.value))
 const degree = computed(
   () =>
@@ -116,6 +118,7 @@ onBeforeMount(() => {
   }
   if (query.value.sign) sign.value = signById(query.value.sign).id
   if (query.value.id) selected.value = query.value.id
+  if (query.value.basis === 'bazi') basis.value = '八字流年'
   if (view.value === 'personal') cycle.value = '日'
 })
 
@@ -184,13 +187,13 @@ function searchDays() {
             <text class="notice">{{ remoteDay?.moon_phase ? '月相按当地中午的日月黄经差计算。' : '月相为按农历日期估计的参考。' }}</text>
             <NavLink class="row-link" :to="destination('divination', 'daily')"
               ><text>{{ daily ? daily.summary : '翻开每日塔罗' }}</text
-              ><text class="gold">›</text></NavLink
+              ></NavLink
             >
             <NavLink class="row-link" :to="destination('today', 'calendar')"
-              ><text>浏览星象日历</text><text class="gold">›</text></NavLink
+              ><text>浏览星象日历</text></NavLink
             >
             <NavLink class="row-link" :to="destination('account', 'journal-edit', { date })"
-              ><text>记录今天</text><text class="gold">›</text></NavLink
+              ><text>记录今天</text></NavLink
             >
             <NavLink
               v-for="event in dayEvents"
@@ -203,11 +206,12 @@ function searchDays() {
           </view>
         </view>
         <view class="cols-3">
-          <NavLink class="panel" :to="destination('today', 'almanac')">万年历与老黄历 ›</NavLink>
-          <NavLink class="panel" :to="destination('today', 'auspicious')">传统择吉 ›</NavLink>
-          <NavLink class="panel" :to="destination('account', 'events')">特别日期与生日 ›</NavLink>
+          <NavLink class="panel" :to="destination('today', 'almanac')">万年历与老黄历</NavLink>
+          <NavLink class="panel" :to="destination('today', 'auspicious')">传统择吉</NavLink>
+          <NavLink class="panel" :to="destination('account', 'events')">特别日期与生日</NavLink>
         </view>
       </template>
+      <view v-else-if="view === 'personal' && !profile" class="panel"><ProfileRequired /></view>
       <template v-else-if="view === 'fortune' || view === 'personal'">
         <view class="workspace">
           <view class="panel stack">
@@ -218,15 +222,15 @@ function searchDays() {
               :options="signOptions"
               @update:model-value="chooseSign"
             />
-            <SelectField v-else v-model="selected" label="出生档案" :options="profileOptions" />
+            <BirthProfilePicker v-else v-model="selected" :items="savedProfiles" />
             <SelectField
               v-if="view === 'personal'"
               v-model="basis"
               label="资料依据"
-              :options="['星盘行运', '八字流盘'].map((value) => ({ value, label: value }))"
+              :options="['星盘行运', '八字流年'].map((value) => ({ value, label: value }))"
             />
-            <DateField v-model="date" label="查看日期" />
-            <view class="chips"
+            <DateField v-if="view!=='personal' || basis!=='八字流年'" v-model="date" label="查看日期" />
+            <view v-if="view!=='personal' || basis!=='八字流年'" class="chips"
               ><button
                 v-for="mode in view === 'personal' ? personalModes : signModes"
                 :key="mode"
@@ -240,8 +244,15 @@ function searchDays() {
           </view>
           <view class="panel stack">
             <text class="panel-head">{{
-              view === 'personal' ? profile.name + ' · ' + basis : activeSign.name + ' · ' + cycle
+              view === 'personal' ? profile?.name + ' · ' + basis : activeSign.name + ' · ' + cycle
             }}</text>
+            <template v-if="view === 'personal' && basis === '八字流年'">
+              <text class="muted">以立春为年界，结合原局和当年所处大运。</text>
+              <NavLink class="btn primary"
+                :to="destination('charts','bazi',{id:selected,chapter:'annual'})"
+              >打开八字流年</NavLink>
+            </template>
+            <template v-else>
             <text class="gold">{{ displayDate(effectiveDate) }} · 示例综合 {{ degree }}</text>
             <view v-for="item in fortune" :key="item[0]" class="row"
               ><text class="gold">{{ item[0] }}</text
@@ -255,7 +266,7 @@ function searchDays() {
               <NavLink
                 v-if="view === 'personal'"
                 class="btn"
-                :to="destination('charts', basis === '八字流盘' ? 'cycles' : 'astro', { id: selected })"
+                :to="destination('charts', 'astro', { id: selected })"
                 >查看源盘</NavLink
               >
               <NavLink
@@ -268,6 +279,7 @@ function searchDays() {
                 >星座详情</NavLink
               ></view
             >
+            </template>
           </view>
         </view>
       </template>
@@ -275,9 +287,9 @@ function searchDays() {
         <view class="split">
           <view v-if="view !== 'star'" class="panel stack">
             <view class="section-heading"
-              ><button class="btn" @tap="month = monthOffset(month, -1)">‹</button
+              ><button class="btn" @tap="month = monthOffset(month, -1)">上月</button
               ><text class="panel-head">{{ month.slice(0, 7) }}</text
-              ><button class="btn" @tap="month = monthOffset(month, 1)">›</button></view
+              ><button class="btn" @tap="month = monthOffset(month, 1)">下月</button></view
             >
             <view class="calendar-grid">
               <text
@@ -370,7 +382,7 @@ function searchDays() {
               class="row-link"
               :to="destination('today', 'almanac', { date: value })"
               ><text>{{ displayDate(value) }}</text
-              ><text class="gold">查看黄历 ›</text></NavLink
+              ><text class="gold">查看黄历</text></NavLink
             >
           </view>
         </view>

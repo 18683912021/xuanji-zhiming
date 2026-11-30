@@ -2,6 +2,7 @@ import { computed } from 'vue'
 import { accountStore, api, apiMessage, identity, live, signOut, type Identity } from '../../shared/api'
 import { toast } from '../../shared/navigation'
 import { birthInput } from './birth'
+import { lunarDateToSolar } from '../charts/bazi'
 import { dateKey, localStore, makeId, readStorage } from '../../shared/storage'
 import type { Destination } from '../../shared/navigation'
 
@@ -26,6 +27,9 @@ export interface BirthProfile {
   city: string
   timezone: string
   occurrence?: string
+  lunarBirth?: { date: string; leap: boolean }
+  isDefault?: boolean
+  longitude?: number
   currentCity: string
 }
 export interface JournalEntry {
@@ -129,7 +133,11 @@ export const preferences = localStore('preferences', {
   messages: true,
   reducedMotion: false,
 })
-export const availableProfiles = computed(() => [...profiles.state.value, ...profileExamples])
+export const defaultProfile = computed(() => profiles.state.value.find((item) => item.isDefault) || profiles.state.value[0])
+export const savedProfiles = computed(() => {
+  const preferred = defaultProfile.value
+  return preferred ? [preferred, ...profiles.state.value.filter((item) => item !== preferred)] : []
+})
 
 export function login(identity: string) {
   const nickname = identity.trim().split('@')[0]!.slice(0, 16)
@@ -186,19 +194,33 @@ export function clearDemoAccount() {
 interface ApiProfile {
   id: string
   name: string
-  birth: { year: number; month: number; day: number; birth_time: string | null; timezone: string; fold?: 0 | 1 | null }
-  details: { relation?: string; gender?: string; city?: string; current_city?: string }
+  is_default: boolean
+  birth: {
+    year: number; month: number; day: number; birth_time: string | null; timezone: string; fold?: 0 | 1 | null
+    calendar?: 'solar' | 'lunar'; leap_month?: boolean
+  }
+  details: {
+    relation?: string; gender?: string; city?: string; current_city?: string; longitude?: number | null
+    time_precision?: 'minute' | 'second' | null
+  }
 }
 
 function profileFromApi(value: ApiProfile): BirthProfile {
   const { birth, details } = value
+  const date = [birth.year, birth.month, birth.day].map((part) => String(part).padStart(2, '0')).join('-')
+  const lunarBirth = birth.calendar === 'lunar' ? { date, leap: Boolean(birth.leap_month) } : undefined
+  const clock = birth.birth_time || ''
+  const minuteOnly = details.time_precision === 'minute' || (!details.time_precision && clock.endsWith(':00'))
   return {
     id: value.id, name: value.name, relation: details.relation || '本人',
     gender: details.gender || '暂不填写', city: details.city || '',
     currentCity: details.current_city || '', timezone: birth.timezone,
     occurrence: birth.fold == null ? '' : String(birth.fold),
-    time: birth.birth_time?.slice(0, 5) || '',
-    date: [birth.year, birth.month, birth.day].map((part) => String(part).padStart(2, '0')).join('-'),
+    time: clock.slice(0, minuteOnly ? 5 : 8),
+    date: lunarBirth ? lunarDateToSolar(lunarBirth.date, lunarBirth.leap) : date,
+    lunarBirth,
+    isDefault: value.is_default,
+    longitude: details.longitude ?? undefined,
   }
 }
 
@@ -220,35 +242,79 @@ function journalFromApi(value: ApiJournal): JournalEntry {
 export async function refreshPersonal() {
   const user = identity.value
   if (!live || !user || user.is_guest) return
-  const [profileResult, journalResult] = await Promise.allSettled([
-    api<ApiProfile[]>('/me/profiles?limit=100'),
+  const [, journalResult] = await Promise.allSettled([
+    refreshBirthProfiles(),
     api<ApiJournal[]>('/me/journal?limit=100'),
   ])
   if (identity.value?.id !== user.id) return
-  if (profileResult.status === 'fulfilled') profiles.write(profileResult.value.map(profileFromApi))
   if (journalResult.status === 'fulfilled') journal.write(journalResult.value.map(journalFromApi))
 }
 
+let profileRequest: { owner: string; pending: Promise<void> } | undefined
+
+export async function refreshBirthProfiles() {
+  const user = identity.value
+  if (!live || !user || user.is_guest) return
+  if (profileRequest?.owner === user.id) return profileRequest.pending
+  const pending = api<ApiProfile[]>('/me/profiles?limit=100').then((values) => {
+    if (identity.value?.id === user.id && profileRequest?.pending === pending) profiles.write(values.map(profileFromApi))
+  }).finally(() => {
+    if (profileRequest?.pending === pending) profileRequest = undefined
+  })
+  profileRequest = { owner: user.id, pending }
+  return pending
+}
+
 export async function saveBirthProfile(profile: BirthProfile) {
-  let item = { ...profile, id: profile.id || makeId() }
+  const owner = identity.value?.id
+  let item = { ...profile, id: profile.id || makeId(), isDefault: Boolean(profile.isDefault || !profiles.state.value.length) }
   if (live) {
+    const lunar = profile.lunarBirth
+    const preserveLunar = lunar && lunarDateToSolar(lunar.date, lunar.leap) === profile.date
     const result = await api<ApiProfile>(profile.id ? '/me/profiles/' + profile.id : '/me/profiles', {
       method: profile.id ? 'PUT' : 'POST',
       body: {
         name: profile.name,
-        birth: birthInput(profile.date, profile.time, profile.timezone, 'solar', false, profile.occurrence),
-        details: { relation: profile.relation, gender: profile.gender, city: profile.city, current_city: profile.currentCity },
+        birth: birthInput(
+          preserveLunar ? lunar.date : profile.date, profile.time, profile.timezone,
+          preserveLunar ? 'lunar' : 'solar', preserveLunar ? lunar.leap : false, profile.occurrence,
+        ),
+        details: { relation: profile.relation, gender: profile.gender, city: profile.city,
+          current_city: profile.currentCity, longitude: profile.longitude,
+          time_precision: profile.time ? (profile.time.length > 5 ? 'second' : 'minute') : undefined },
       },
     })
-    item = profileFromApi(result)
+    item = { ...profileFromApi(result), isDefault: result.is_default }
   }
-  profiles.write([item, ...profiles.state.value.filter((existing) => existing.id !== item.id)])
+  if (!live || identity.value?.id === owner) {
+    profileRequest = undefined
+    profiles.write([item, ...profiles.state.value.filter((existing) => existing.id !== item.id)])
+  }
   return item
 }
 
+export async function makeDefaultBirthProfile(id: string) {
+  const owner = identity.value?.id
+  if (live) await api<ApiProfile>('/me/profiles/' + id + '/default', { method: 'PUT' })
+  if (!live || identity.value?.id === owner) {
+    profileRequest = undefined
+    profiles.write(profiles.state.value.map((item) => ({ ...item, isDefault: item.id === id })))
+  }
+}
+
 export async function deleteBirthProfile(id: string) {
-  if (live) await api('/me/profiles/' + id, { method: 'DELETE' })
-  profiles.write(profiles.state.value.filter((item) => item.id !== id))
+  if (live) {
+    const owner = identity.value?.id
+    await api('/me/profiles/' + id, { method: 'DELETE' })
+    if (identity.value?.id !== owner) return
+    profileRequest = undefined
+    profiles.write(profiles.state.value.filter((item) => item.id !== id))
+    await refreshBirthProfiles()
+    return
+  }
+  const remaining = profiles.state.value.filter((item) => item.id !== id)
+  if (remaining.length && !remaining.some((item) => item.isDefault)) remaining[0] = { ...remaining[0]!, isDefault: true }
+  profiles.write(remaining)
 }
 
 export async function storeJournal(entry: JournalEntry, onlineReading: boolean) {

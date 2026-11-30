@@ -7,12 +7,19 @@ from alembic import context
 from app.accounts import models as account_models  # noqa: F401
 from app.agent import models as agent_models  # noqa: F401
 from app.core.config import get_settings
-from app.core.db import Base
+from app.core.db import Base, UTCDateTime
 from app.readings import models as reading_models  # noqa: F401
 
 
+def render_item(kind, item, autogen_context):
+    if kind == "type" and isinstance(item, UTCDateTime):
+        autogen_context.imports.add("from sqlalchemy.dialects import mysql")
+        return "mysql.DATETIME(fsp=6)"
+    return False
+
+
 def run_migrations(connection=None):
-    options = {"target_metadata": Base.metadata}
+    options = {"target_metadata": Base.metadata, "render_item": render_item}
     if connection is None:
         options.update(url=get_settings().database_url, literal_binds=True)
     else:

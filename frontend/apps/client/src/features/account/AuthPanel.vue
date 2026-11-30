@@ -106,7 +106,6 @@ async function submit(withWechat = false) {
         <text v-if="error" role="alert" class="auth-error">{{ error }}</text>
         <button class="auth-submit" form-type="submit" :disabled="pending">
           {{ pending ? '正在处理…' : !live ? '进入体验' : registering ? '注册并登录' : '登录' }}
-          <text v-if="!pending" aria-hidden="true">→</text>
         </button>
         <!-- #ifdef MP-WEIXIN -->
         <button v-if="live && !registering && status?.wechat_login" class="auth-secondary" :disabled="pending"

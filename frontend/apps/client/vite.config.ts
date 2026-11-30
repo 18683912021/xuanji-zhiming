@@ -1,7 +1,28 @@
-import { defineConfig, type Plugin } from 'vite'
+import { createReadStream, existsSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { searchForWorkspaceRoot, defineConfig, type Plugin, type UserConfig } from 'vite'
 import uni from '@dcloudio/vite-plugin-uni'
 
 const proxy = { '/api': 'http://127.0.0.1:8000' }
+const sharedAssets = fileURLToPath(new URL('../../assets', import.meta.url))
+const sharedTarot = resolve(sharedAssets, 'tarot')
+
+const webTarotAssets: Plugin = {
+  name: 'xuanji:web-tarot-assets',
+  configureServer(server) {
+    // Serve the deck before uni-app's HTML fallback handles the path in development.
+    server.middlewares.use('/tarot', (request, response, next) => {
+      const filename = request.url?.split('?')[0]?.match(/^\/(back|faces\/[0-7]\d)\.webp$/)?.[0]
+      if (!filename || !['GET', 'HEAD'].includes(request.method || '')) return next()
+      const image = resolve(sharedTarot, '.' + filename)
+      if (!existsSync(image)) return next()
+      response.setHeader('Content-Type', 'image/webp')
+      if (request.method === 'HEAD') response.end()
+      else createReadStream(image).on('error', next).pipe(response)
+    })
+  },
+}
 
 const preloadRouteComponents: Plugin = {
   name: 'xuanji:preload-route-components',
@@ -15,4 +36,12 @@ const preloadRouteComponents: Plugin = {
   },
 }
 
-export default defineConfig({ plugins: [uni(), preloadRouteComponents], server: { proxy }, preview: { proxy } })
+export default defineConfig((): UserConfig => {
+  const miniProgram = process.env.UNI_PLATFORM === 'mp-weixin'
+  return {
+    plugins: [uni(), preloadRouteComponents, ...(miniProgram ? [] : [webTarotAssets])],
+    publicDir: miniProgram ? false : sharedAssets,
+    server: { proxy, fs: { allow: [searchForWorkspaceRoot(process.cwd()), fileURLToPath(new URL('../../../backend/app/readings/tarot_catalog.json', import.meta.url))] } },
+    preview: { proxy },
+  }
+})

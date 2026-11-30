@@ -6,7 +6,9 @@ import NavLink from '../../components/NavLink.vue'
 import SelectField from '../../components/SelectField.vue'
 import DateField from '../../components/DateField.vue'
 import SectionHeading from '../../components/SectionHeading.vue'
-import { account, availableProfiles, feedback } from '../../features/account/state'
+import { account, defaultProfile, feedback, savedProfiles } from '../../features/account/state'
+import BirthProfilePicker from '../../features/account/BirthProfilePicker.vue'
+import ProfileRequired from '../../features/account/ProfileRequired.vue'
 import { birthdaySign, signById, signs } from '../../features/catalog/zodiac'
 import { readings } from '../../features/divination/records'
 import {
@@ -41,13 +43,26 @@ const view = computed(() => (query.value.view && Object.prototype.hasOwnProperty
 const tab = ref('私聊')
 const relationTab = ref('我的关注')
 const matchesFilter = ref('')
-const birth = ref(account.state.value?.birth || '1996-10-12')
+const birthOverride = ref<string>()
+const birth = computed({
+  get: () => birthOverride.value ?? defaultProfile.value?.date ?? '',
+  set: (value: string) => { birthOverride.value = value },
+})
 const body = ref('')
 const image = ref('')
 const sourceId = ref('')
 const reason = ref('')
-const ownProfile = ref(availableProfiles.value[0]!.id)
-const secondProfile = ref(availableProfiles.value[1]!.id)
+const ownOverride = ref('')
+const secondOverride = ref('')
+const ownProfile = computed({
+  get: () => (savedProfiles.value.find((item) => item.id === ownOverride.value) || savedProfiles.value[0])?.id || '',
+  set: (value: string) => { ownOverride.value = value },
+})
+const others = computed(() => savedProfiles.value.filter((item) => item.id !== ownProfile.value))
+const secondProfile = computed({
+  get: () => (others.value.find((item) => item.id === secondOverride.value) || others.value[0])?.id || '',
+  set: (value: string) => { secondOverride.value = value },
+})
 const input = ref('')
 const own = computed(() => query.value.id === 'self')
 const editPost = computed(() =>
@@ -59,9 +74,6 @@ const personAllowed = computed(() =>
 )
 const room = computed(() => rooms.state.value.find((item) => item.user === query.value.id))
 const outgoing = computed(() => invites.state.value.find((item) => item.id === query.value.invite))
-const profileChoices = computed(() =>
-  availableProfiles.value.map((item) => ({ value: item.id, label: item.name })),
-)
 const visiblePeople = computed(() =>
   people.filter((item) => !connections.state.value.blocked.includes(item.id)),
 )
@@ -207,7 +219,7 @@ function deletePost(id: string) {
 }
 function invite() {
   if (!personAllowed.value || !reason.value.trim()) return
-  if (ownProfile.value === secondProfile.value) return toast('请选两份不同的档案。')
+  if (!ownProfile.value || !secondProfile.value) return toast('请选两份不同的档案。')
   const item = {
     id: makeId(),
     user: personAllowed.value.id,
@@ -223,7 +235,7 @@ function invite() {
 function updateInvite(status: 'accepted' | 'declined' | 'revoked') {
   const item = outgoing.value
   if (!item || connections.state.value.blocked.includes(item.user)) return
-  if (status === 'accepted' && ownProfile.value === secondProfile.value) return toast('请选两份不同的档案。')
+  if (status === 'accepted' && (!ownProfile.value || !secondProfile.value)) return toast('请选两份不同的档案。')
   invites.write(
     invites.state.value.map((entry) =>
       entry.id === item.id
@@ -251,12 +263,12 @@ function shareCard() {
     <view class="content-width stack">
       <template v-if="view === 'index'">
         <view class="cols-3">
-          <NavLink class="panel" :to="destination('social', 'matching')">心动匹配 ›</NavLink
-          ><NavLink class="panel" :to="destination('social', 'birthday')">同生日匹配 ›</NavLink>
-          <NavLink class="panel" :to="destination('social', 'feed')">关注动态 ›</NavLink
-          ><NavLink class="panel" :to="destination('social', 'messages')">消息中心 ›</NavLink>
+          <NavLink class="panel" :to="destination('social', 'matching')">心动匹配</NavLink
+          ><NavLink class="panel" :to="destination('social', 'birthday')">同生日匹配</NavLink>
+          <NavLink class="panel" :to="destination('social', 'feed')">关注动态</NavLink
+          ><NavLink class="panel" :to="destination('social', 'messages')">消息中心</NavLink>
           <NavLink class="panel" :to="destination('social', 'person', { id: 'self' })"
-            >我的公开主页 ›</NavLink
+            >我的公开主页</NavLink
           >
         </view>
       </template>
@@ -270,7 +282,10 @@ function shareCard() {
               label="偏好星座"
               :options="peopleOptions"
             />
-            <DateField v-else v-model="birth" label="生日" />
+            <template v-else>
+              <DateField v-model="birth" label="生日" />
+              <NavLink v-if="!defaultProfile" class="link" :to="destination('account', 'profile-edit')">添加档案后可自动带入生日</NavLink>
+            </template>
             <text class="notice">这里展示 Mock 星友。在匹配列表中只使用公开资料。</text>
             <button
               class="btn primary"
@@ -357,7 +372,7 @@ function shareCard() {
           <view class="section-heading"
             ><text class="section-title">动态</text
             ><NavLink v-if="own || view === 'feed'" class="link" :to="destination('social', 'publish')"
-              >发布动态 ›</NavLink
+              >发布动态</NavLink
             ></view
           >
           <view v-if="view === 'feed'" class="chips"
@@ -433,7 +448,7 @@ function shareCard() {
           >
             <text v-if="view === 'blocks'">{{ item.name }}</text
             ><NavLink v-else :to="destination('social', 'person', { id: item.id })"
-              >{{ item.name }} ›</NavLink
+              >{{ item.name }}</NavLink
             >
             <button v-if="view === 'blocks'" class="link" @tap="toggle('blocked', item.id, false)">
               取消拉黑
@@ -477,7 +492,7 @@ function shareCard() {
                 ><text class="muted small">{{
                   item.messages.at(-1)?.type === 'text' ? item.messages.at(-1)?.body : '会话记录'
                 }}</text></view
-              ><text class="gold">{{ item.unread ? '未读' : '›' }}</text></NavLink
+              ><text v-if="item.unread" class="gold">未读</text></NavLink
             >
           </template>
           <template v-else-if="tab === '合盘邀请'">
@@ -491,7 +506,7 @@ function shareCard() {
               ><text
                 >{{ personName(item.user) }} ·
                 {{ item.direction === 'inbound' ? '发来' : '收到' }}合盘邀请</text
-              ><text class="gold">{{ item.status === 'pending' ? '待确认' : '查看状态' }} ›</text></NavLink
+              ><text class="gold">{{ item.status === 'pending' ? '待确认' : '查看状态' }}</text></NavLink
             >
           </template>
           <template v-else>
@@ -520,7 +535,7 @@ function shareCard() {
         <view v-else class="workspace">
           <view class="panel stack"
             ><text class="panel-head">{{ personName(room.user) }}</text>
-            <NavLink class="link" :to="destination('social', 'person', { id: room.user })">查看主页 ›</NavLink
+            <NavLink class="link" :to="destination('social', 'person', { id: room.user })">查看主页</NavLink
             ><button class="link" @tap="flag(room.user)">举报</button
             ><button class="link" @tap="block(room.user)">拉黑</button>
           </view>
@@ -569,10 +584,11 @@ function shareCard() {
               : '邀请 ' + personName(query.id || '') + ' 合盘'
           }}</text>
           <text class="notice">只共享确认过的关系摘要。完整出生资料留在私人档案中。</text>
-          <template v-if="!outgoing">
+          <ProfileRequired v-if="!outgoing && !secondProfile" pair />
+          <template v-else-if="!outgoing">
             <textarea v-model="reason" class="field area" maxlength="220" placeholder="说明本次合盘用途" />
-            <SelectField v-model="ownProfile" label="你的档案" :options="profileChoices" />
-            <SelectField v-model="secondProfile" label="另一份示例档案" :options="profileChoices" />
+            <BirthProfilePicker v-model="ownProfile" label="你的档案" :items="savedProfiles" />
+            <BirthProfilePicker v-model="secondProfile" label="另一份出生档案" :items="others" />
             <button class="btn primary" @tap="invite">发送 Mock 邀请</button>
           </template>
           <template v-else>
@@ -583,9 +599,10 @@ function shareCard() {
               ]
             }}</text>
             <template v-if="outgoing.status === 'pending'">
-              <SelectField v-model="secondProfile" label="确认共享档案" :options="profileChoices" />
+              <BirthProfilePicker v-if="secondProfile" v-model="secondProfile" label="共享档案" :items="others" />
+              <ProfileRequired v-else pair />
               <view class="actions"
-                ><button class="btn primary" @tap="updateInvite('accepted')">
+                ><button v-if="secondProfile" class="btn primary" @tap="updateInvite('accepted')">
                   {{ outgoing.direction === 'outbound' ? '模拟对方同意' : '同意并共享摘要' }}
                 </button>
                 <button

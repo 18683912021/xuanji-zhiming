@@ -1,6 +1,6 @@
 # 玄机知命后端
 
-Python 3.12、FastAPI、SQLAlchemy 异步会话、psycopg 3、PostgreSQL 17、Alembic 和 Docker Compose。目录和前端独立。PC 和 H5 使用同源代理接入，API 放在 `/api/v1`。
+Python 3.12、FastAPI、SQLAlchemy 异步会话、asyncmy、MySQL 8.4 LTS、Alembic 和 Docker Compose。PC 和 H5 使用同源代理接入，API 放在 `/api/v1`。
 
 ## 1. 启动数据库和 API
 
@@ -12,14 +12,31 @@ cp .env.example .env
 docker compose up -d --build --wait
 ```
 
-Compose 启动 PostgreSQL，随后运行数据库迁移、导入基础知识，再启动一个 Uvicorn 进程。默认 API 绑定 `127.0.0.1:8000`，数据库留在 Compose 网络，数据保存在 PostgreSQL 命名卷。
+Compose 启动 MySQL，随后运行数据库迁移、导入基础知识，再启动一个 Uvicorn 进程。默认 API 绑定 `127.0.0.1:8000`，数据库留在 Compose 网络，数据保存在 `mysql_data` 命名卷。
 
 - [接口文档](http://127.0.0.1:8000/api/docs)
 - [OpenAPI JSON](http://127.0.0.1:8000/api/openapi.json)
 - [API 存活检查](http://127.0.0.1:8000/api/health/live)
 - [数据库就绪检查](http://127.0.0.1:8000/api/health/ready)
 
-部署时在创建数据库前把 `POSTGRES_PASSWORD` 换成随机十六进制密码，设置 `COOKIE_SECURE=true` 和 `ENVIRONMENT=production`，把实际 HTTPS 源写入 `WEB_ORIGINS`。将 [API 反代配置](deploy/nginx-api.conf) 引入现有 Nginx 的 HTTPS 站点。小服务器上的 Compose 配置给数据库和 API 分别设置了 384 MiB 与 320 MiB 的内存上限。
+部署时在创建数据库前把 `MYSQL_PASSWORD` 换成随机十六进制密码，设置 `COOKIE_SECURE=true` 和 `ENVIRONMENT=production`，把实际 HTTPS 源写入 `WEB_ORIGINS`。小服务器上的 Compose 配置给数据库和 API 分别设置了 448 MiB 与 320 MiB 的内存上限。[API 反代配置](deploy/nginx-api.conf)
+
+### 从已有 PostgreSQL 数据库迁移
+
+在原有 `.env` 中增加 `MYSQL_PASSWORD`，并保留现有 `POSTGRES_PASSWORD`。下面的命令使用 Compose 中的 PostgreSQL `0008` 数据库和空的 MySQL 实例。先备份 PostgreSQL，在导入期间停止旧 API 以及其他写入程序。新项目直接执行上面的启动命令即可。
+
+```sh
+docker compose --profile legacy-postgres up -d --wait db mysql
+docker compose build api
+docker compose run --rm --no-deps api alembic upgrade head
+docker compose stop api
+docker compose run --rm --no-deps --user root api \
+  uv run --frozen --no-dev --extra postgres-import python -m scripts.import_postgres
+docker compose up -d --wait api
+docker compose --profile legacy-postgres stop db
+```
+
+迁移保持账号、会话、阅读记录、出生档案、对话和知识库的原有 ID。导入在同一事务中校验每张表的行数，目标已有业务数据时会停止。外部 PostgreSQL 可通过 `LEGACY_DATABASE_URL` 指定 `postgresql+psycopg` 连接。旧 `postgres_data` 卷保留为切换前快照。
 
 ## 2. 联调核心业务
 
@@ -43,6 +60,8 @@ Compose 启动 PostgreSQL，随后运行数据库迁移、导入基础知识，�
 
 新密码至少 8 个字符。本地开发可在 `.env` 设置 `DEVELOPMENT_ADMIN_PASSWORD` 来预置 `admin`。数据库保存初始密码的哈希，重启会保留已设置的密码。该账号仅在开发模式且密码配置有效时启用。
 
+开发管理员首次启用档案初始化时会获得两份可编辑的示例档案。已有默认档案会保留，空账号默认使用林晚。删除示例档案后重启服务也会保留删除结果。
+
 ## 3. 接入 AI 模型与知识库
 
 在 `.env` 设置 `AI_PROVIDER`、`AI_API_KEY`、`AI_MODEL`，重新创建 API 容器。使用官方 DeepSeek 时设 `AI_PROVIDER=deepseek`、`AI_MODEL=deepseek-flash`，省略 `AI_BASE_URL` 即使用官方端点。DeepSeek 对话以非思考模式执行工具调用。`AI_BASE_URL` 可配置自定义服务端点。
@@ -54,7 +73,7 @@ docker compose up -d --wait
 docker compose exec api python -m scripts.seed_knowledge --embed
 ```
 
-当前包含 AI 塔罗师、占卜师、占星师、解梦助手和报告助手。每轮校验角色和已绑定的体验，裁剪最近六轮历史，按角色检索知识，再由 Pydantic AI 调用只读工具、生成结构化结果并核对引用。内置知识先按术语别名匹配，配置向量后补充 pgvector 相似度查询。塔罗、六爻和个人星盘可带当次结果解读。 [Pydantic AI](https://ai.pydantic.dev/agents/) · [pgvector](https://github.com/pgvector/pgvector)
+当前包含 AI 塔罗师、占卜师、占星师、解梦助手和报告助手。每轮校验角色和已绑定的体验，裁剪最近六轮历史，按角色检索知识，再由 Pydantic AI 调用只读工具、生成结构化结果并核对引用。知识片段和向量保存在 MySQL，按术语别名匹配，配置向量后由 Python 对同角色、同模型的片段补做余弦相似度排序。[Pydantic AI](https://ai.pydantic.dev/agents/)
 
 发送传入 `client_message_id`、`text` 和 `task`。同一会话同时生成一轮；中断或失败后可用相同消息 ID 和 `retry: true` 重试。Agent 在发消息的请求内运行，支持超时与断开取消。SSE 先发 `status`，再发带引用的 `result`。 [FastAPI SSE](https://fastapi.tiangolo.com/tutorial/server-sent-events/)
 
@@ -66,6 +85,6 @@ uv run ruff check .
 uv run python -m pytest -q
 ```
 
-将 `TEST_DATABASE_URL` 指向独立测试数据库可以运行 PostgreSQL 集成测试。先以该地址作为 `DATABASE_URL` 运行 `uv run alembic upgrade head` 和 `uv run python -m scripts.seed_knowledge`。集成测试使用模型替身验证对话、工具和引用，真实模型联调取决于模型配置。
+将 `TEST_DATABASE_URL` 指向独立的 MySQL 测试数据库。先以该地址作为 `DATABASE_URL` 运行 `uv run alembic upgrade head` 和 `uv run python -m scripts.seed_knowledge`。集成测试使用模型替身验证对话、工具和引用，真实模型联调取决于模型配置。
 
 前端联调与现有示例范围见[前端 README](../frontend/README.md)。进阶盘型、云端深度报告、真人社交和权益服务仍属后续范围。支付保持关闭。

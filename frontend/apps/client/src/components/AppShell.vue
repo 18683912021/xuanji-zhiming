@@ -8,7 +8,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import AppIcon from './AppIcon.vue'
 import NavLink from './NavLink.vue'
 import { account } from '../features/account/state'
-import { back, destination, type Section } from '../shared/navigation'
+import { back, destination, type Destination, type Section } from '../shared/navigation'
 
 const props = withDefaults(defineProps<{
   section: Section
@@ -16,6 +16,7 @@ const props = withDefaults(defineProps<{
   subtitle?: string
   detail?: boolean
   entering?: boolean
+  backTo?: Destination
 }>(), { entering: true })
 const menuOpen = ref(false)
 watch(() => props.entering, (entering) => {
@@ -66,12 +67,15 @@ const sectionArtwork: Record<Section, string> = {
 </script>
 
 <template>
-  <view class="app-shell" :class="{ 'home-shell': section === 'home' }" :style="{ '--status-padding': statusPadding }">
+  <view class="app-shell" :class="{ 'home-shell': section === 'home', 'has-page-backdrop': !!$slots.backdrop }" :style="{ '--status-padding': statusPadding }">
     <view class="site-header brand-bar">
       <view class="header-inner" :style="{ paddingRight: capsulePadding }">
-        <NavLink class="brand" :to="destination('home')" mode="reLaunch">
+        <view class="brand-group" :class="{ 'with-return': detail }">
+          <button v-if="detail" class="header-return bar-control" role="button" tabindex="0" @keydown.enter.prevent="back(backTo || destination(fallback[section] || section))" @keydown.space.prevent="back(backTo || destination(fallback[section] || section))" aria-label="返回上一页" @tap="back(backTo || destination(fallback[section] || section))">‹ 返回</button>
+          <NavLink class="brand" aria-label="玄机知命首页" :to="destination('home')" mode="reLaunch">
           <AppIcon name="seal" class="brand-seal" /><text class="brand-lettering">玄机知命</text>
         </NavLink>
+        </view>
         <view class="desktop-tabs" aria-label="主导航">
           <view class="desktop-tab-track">
             <view
@@ -132,12 +136,12 @@ const sectionArtwork: Record<Section, string> = {
         >
       </view>
     </view>
-    <view :class="{ 'page-arrival': entering && section !== 'home' }">
+    <view v-if="$slots.backdrop" class="pinned-page-backdrop" aria-hidden="true">
+      <slot name="backdrop" />
+    </view>
+    <view class="shell-content">
       <view v-if="title" class="page-heading content-width">
         <view class="heading-text">
-          <button v-if="detail" class="back-link" @tap="back(destination(fallback[section] || section))">
-            ‹ 返回
-          </button>
           <text class="page-title">{{ title }}</text>
           <text v-if="subtitle" class="muted heading-copy">{{ subtitle }}</text>
         </view>
@@ -157,6 +161,7 @@ const sectionArtwork: Record<Section, string> = {
         :class="{ active: item.section === section || item.section === fallback[section] }"
         :to="destination(item.section)"
         mode="reLaunch"
+        no-hover
       >
         <AppIcon :name="item.icon" class="tab-icon" /><text>{{ item.title }}</text>
       </NavLink>

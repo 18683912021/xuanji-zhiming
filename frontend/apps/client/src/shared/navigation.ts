@@ -71,12 +71,16 @@ function preloadPage(path: string) {
   return loading
 }
 
-function preloadBackground(section: Page) {
+function preloadBackground({ section, view, query }: Destination) {
   let url: string
   if (section === 'home') {
-    url = matchMedia('(max-width: 767px)').matches ? '/static/hero-mobile-v02.webp' : '/static/hero-desktop.webp'
+    url = matchMedia('(max-width: 767px)').matches ? '/static/h5/home/hero-mobile-v02.webp' : '/static/h5/home/hero-desktop.webp'
+  } else if (section === 'explore' && (!view || ['index', 'relationships', 'divination', 'collection', 'concern'].includes(view))) {
+    url = matchMedia('(max-width: 767px)').matches ? '/static/h5/explore/mobile.webp' : '/static/h5/explore/desktop.webp'
+  } else if (section === 'charts' && (!view || ['bazi', 'cycles', 'match-bazi'].includes(view) || (view === 'settings' && query?.scope === 'bazi'))) {
+    url = matchMedia('(max-width: 767px)').matches ? '/static/h5/bazi/mobile.webp' : '/static/h5/bazi/desktop.webp'
   } else if (section === 'login' || section === 'register' || section === 'security') {
-    url = matchMedia('(max-width: 900px)').matches ? '/static/auth/mobile.webp' : '/static/auth/desktop.webp'
+    url = matchMedia('(max-width: 900px)').matches ? '/static/h5/auth/mobile.webp' : '/static/h5/auth/desktop.webp'
   } else {
     return
   }
@@ -111,7 +115,7 @@ async function goWeb(target: Destination, url: string, mode: NavigationMode) {
   const from = location.hash
   // Uni registers the entry page as / and accepts /pages/home/index as a navigation alias.
   const preloadPath = target.section === 'home' ? '/' : url.split('?', 1)[0]!
-  await Promise.all([preloadPage(preloadPath), preloadBackground(target.section)])
+  await Promise.all([preloadPage(preloadPath), preloadBackground(target)])
   // Keep the current page mounted during cold loads. A newer navigation owns the next screen.
   if (sequence === navigationSequence && location.hash === from) return openPage(url, mode)
 }

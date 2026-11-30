@@ -1,12 +1,10 @@
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from pgvector.sqlalchemy import VECTOR
-from sqlalchemy import DateTime, ForeignKey, Index, String, Text, UniqueConstraint
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import JSON, ForeignKey, Index, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.core.db import Base, utc_now
+from app.core.db import Base, UTCDateTime, utc_now
 
 EMBEDDING_DIMENSIONS = 1536
 
@@ -22,8 +20,8 @@ class Conversation(Base):
     reading_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("readings.id", ondelete="SET NULL"), index=True
     )
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
 
 
 class Turn(Base):
@@ -42,14 +40,14 @@ class Turn(Base):
     question: Mapped[str] = mapped_column(Text)
     task: Mapped[str] = mapped_column(String(16))
     status: Mapped[str] = mapped_column(String(16))
-    reply: Mapped[dict | None] = mapped_column(JSONB)
+    reply: Mapped[dict | None] = mapped_column(JSON)
     error_code: Mapped[str | None] = mapped_column(String(32))
     model: Mapped[str | None] = mapped_column(String(120))
     prompt_version: Mapped[str | None] = mapped_column(String(32))
-    usage: Mapped[dict | None] = mapped_column(JSONB)
-    lease_until: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    usage: Mapped[dict | None] = mapped_column(JSON)
+    lease_until: Mapped[datetime] = mapped_column(UTCDateTime())
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
 
 
 class KnowledgeChunk(Base):
@@ -59,8 +57,8 @@ class KnowledgeChunk(Base):
     role: Mapped[str] = mapped_column(String(16), index=True)
     title: Mapped[str] = mapped_column(String(120))
     text: Mapped[str] = mapped_column(Text)
-    tags: Mapped[list[str]] = mapped_column(JSONB)
+    tags: Mapped[list[str]] = mapped_column(JSON)
     source: Mapped[str] = mapped_column(String(160))
     version: Mapped[str] = mapped_column(String(32))
-    embedding: Mapped[list[float] | None] = mapped_column(VECTOR(EMBEDDING_DIMENSIONS))
+    embedding: Mapped[list[float] | None] = mapped_column(JSON(none_as_null=True))
     embedding_model: Mapped[str | None] = mapped_column(String(240))

@@ -11,9 +11,11 @@ from openai import AsyncOpenAI
 from pydantic import SecretStr
 from pydantic_ai.messages import ModelResponse, ToolCallPart, ToolReturnPart
 from pydantic_ai.models.function import FunctionModel
-from sqlalchemy import create_engine, update
+from sqlalchemy import update
 
 from app.accounts.models import EmailChallenge
+from app.agent import knowledge
+from app.agent.models import EMBEDDING_DIMENSIONS, KnowledgeChunk
 from app.agent.workflow import build_agent
 from app.core.config import Settings
 from app.core.db import utc_now
@@ -29,7 +31,7 @@ BIRTH = {"year": 2022, "month": 8, "day": 28, "birth_time": "01:50"}
 def client(monkeypatch):
     url = os.environ.get("TEST_DATABASE_URL")
     if url is None:
-        pytest.skip("TEST_DATABASE_URL is required for PostgreSQL integration tests")
+        pytest.skip("TEST_DATABASE_URL is required for MySQL integration tests")
     app = create_app(
         Settings(
             database_url=url,
@@ -63,6 +65,55 @@ def request_code(client, email, purpose, headers=None):
 
 def session_headers(response):
     return {"Authorization": "Bearer " + response.json()["access_token"]}
+
+
+def execute_in_test_db(client, statement):
+    async def execute():
+        async with client.app.state.sessions.begin() as db:
+            await db.execute(statement)
+
+    client.portal.call(execute)
+
+
+def test_knowledge_retrieval_keeps_alias_and_vector_matches(client, monkeypatch):
+    vector = [1.0] + [0.0] * (EMBEDDING_DIMENSIONS - 1)
+    role = uuid4().hex[:12]
+    model = "test-embedding"
+    common = {"title": "测试片段", "text": "片段内容", "source": "测试资料", "version": "1"}
+    chunks = [
+        ("alias", role, ["术语"], None, None),
+        ("nearest", role, [], vector, model),
+        ("different-model", role, [], vector, "other-model"),
+        ("different-role", "other-role", [], vector, model),
+        ("opposite", role, [], [-value for value in vector], model),
+    ]
+    execute_in_test_db(
+        client,
+        KnowledgeChunk.__table__.insert().values(
+            [
+                {
+                    **common,
+                    "id": role + "-" + key,
+                    "role": scope,
+                    "tags": tags,
+                    "embedding": embedding,
+                    "embedding_model": embedding_model,
+                }
+                for key, scope, tags, embedding, embedding_model in chunks
+            ]
+        ),
+    )
+
+    async def fake_embed(*args):
+        return [vector]
+
+    monkeypatch.setattr(knowledge, "embed", fake_embed)
+    state = client.app.state
+    settings = state.settings.model_copy(update={"ai_embedding_model": model})
+    retrieved = client.portal.call(
+        knowledge.retrieve, state.sessions, settings, object(), role, "术语怎么用？"
+    )
+    assert list(retrieved) == [role + "-alias", role + "-nearest"]
 
 
 def register_user(client, username=None):
@@ -124,13 +175,37 @@ def test_development_admin_is_seeded_once_and_disabled_in_production(client):
         assert entered.status_code == 200, entered.text
         account = entered.json()["account"]
         assert account["is_admin"] is True and account["is_guest"] is False
-        assert local.get(f"{route}/session", headers=session_headers(entered)).json() == account
+        headers = session_headers(entered)
+        assert local.get(f"{route}/session", headers=headers).json() == account
+        profiles = f"{API}/me/profiles"
+        saved = local.get(profiles, headers=headers).json()
+        assert [(item["name"], item["is_default"]) for item in saved] == [
+            ("林晚", True),
+            ("顾宁", False),
+        ]
+        left, right = saved
+        assert create_reading(local, "bazi", {"profile_id": left["id"]}, headers).status_code == 200
+        pair = {"first_id": left["id"], "second_id": right["id"]}
+        assert create_reading(local, "match-bazi", pair, headers).status_code == 200
+        member = session_headers(register_user(local))
+        assert local.get(profiles, headers=member).json() == []
+        assert local.get(f"{profiles}/{right['id']}", headers=member).status_code == 404
+        assert local.put(f"{profiles}/{right['id']}/default", headers=headers).status_code == 200
+        revised = {"name": "编辑后的顾宁", "birth": right["birth"], "details": right["details"]}
+        assert (
+            local.put(f"{profiles}/{right['id']}", headers=headers, json=revised).status_code == 200
+        )
+        assert local.delete(f"{profiles}/{left['id']}", headers=headers).status_code == 204
 
     restarted = first.model_copy(
         update={"development_admin_password": SecretStr("different-password")}
     )
     with TestClient(create_app(restarted)) as local:
         assert local.post(f"{route}/login", json=login).json()["account"]["id"] == account["id"]
+        saved = local.get(profiles, headers=headers).json()
+        assert [(item["id"], item["name"], item["is_default"]) for item in saved] == [
+            (right["id"], revised["name"], True),
+        ]
 
     production = first.model_copy(update={"environment": "production", "cookie_secure": True})
     with TestClient(create_app(production)) as deployed:
@@ -308,16 +383,12 @@ def test_binding_code_scope_attempt_limit_and_expiration(client):
             == 401
         )
     assert client.post(f"{route}/email/bind", json=payload, headers=owner).status_code == 429
-    engine = create_engine(os.environ["TEST_DATABASE_URL"])
-    try:
-        with engine.begin() as connection:
-            connection.execute(
-                update(EmailChallenge)
-                .where(EmailChallenge.email == email)
-                .values(expires_at=utc_now() - timedelta(seconds=1))
-            )
-    finally:
-        engine.dispose()
+    execute_in_test_db(
+        client,
+        update(EmailChallenge)
+        .where(EmailChallenge.email == email)
+        .values(expires_at=utc_now() - timedelta(seconds=1)),
+    )
     expired = client.post(f"{route}/email/bind", json=payload, headers=owner)
     assert expired.status_code == 401 and expired.json()["error"]["code"] == "code_expired"
 
@@ -329,19 +400,15 @@ def test_existing_email_account_can_add_username_without_replacing_password(clie
 
     user_id = uuid4()
     email = f"{uuid4().hex}@example.com"
-    engine = create_engine(os.environ["TEST_DATABASE_URL"])
-    try:
-        with engine.begin() as connection:
-            connection.execute(
-                Account.__table__.insert().values(
-                    id=user_id,
-                    email=email,
-                    password_hash=PasswordHasher().hash(PASSWORD),
-                    display_name="原邮箱账号",
-                )
-            )
-    finally:
-        engine.dispose()
+    execute_in_test_db(
+        client,
+        Account.__table__.insert().values(
+            id=user_id,
+            email=email,
+            password_hash=PasswordHasher().hash(PASSWORD),
+            display_name="原邮箱账号",
+        ),
+    )
 
     route = f"{API}/auth"
     result = client.post(
@@ -509,8 +576,49 @@ def test_core_endpoints_and_concurrent_idempotency(client):
         create_reading(client, "bazi", {"birth": BIRTH}, owner).json()["result"]["day_master"]
         == "癸"
     )
+    assert client.get(f"{API}/readings/daily-tarot", headers=owner).json() is None
     first_daily = client.post(f"{API}/readings/daily-tarot", headers=owner)
+    assert first_daily.json() == client.get(f"{API}/readings/daily-tarot", headers=owner).json()
+    assert first_daily.json()["result"]["cards"][0]["position"] == "今日"
     assert first_daily.json() == client.post(f"{API}/readings/daily-tarot", headers=owner).json()
+
+
+def test_tarot_reveals_match_the_saved_spread(client):
+    owner = headers_for(client)
+    draw_id = str(uuid4())
+    reveal_endpoint = f"{API}/readings/tarot/reveal"
+    hand = {"draw_id": draw_id, "spread_id": "timeline"}
+
+    first = client.post(reveal_endpoint, headers=owner, json={**hand, "positions": [77]})
+    assert first.status_code == 200
+    assert first.json()["position"] == "过去"
+    assert (
+        client.post(reveal_endpoint, headers=owner, json={**hand, "positions": [77]}).json()
+        == first.json()
+    )
+    second = client.post(reveal_endpoint, headers=owner, json={**hand, "positions": [77, 18]})
+    assert second.status_code == 200
+    assert second.json()["position"] == "现在"
+    assert (
+        client.post(
+            reveal_endpoint, headers=owner, json={**hand, "positions": [77, 77]}
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(reveal_endpoint, headers=owner, json={**hand, "positions": [78]}).status_code
+        == 422
+    )
+    assert client.get(f"{API}/readings", headers=owner).json() == []
+
+    complete = {**hand, "positions": [77, 18, 61], "question": "最近的变化"}
+    response = create_reading(client, "tarot", complete, owner, draw_id)
+    assert response.status_code == 200
+    picked = response.json()["result"]["cards"]
+    assert picked[:2] == [first.json(), second.json()]
+    assert picked[2]["position"] == "未来"
+    assert len({item["index"] for item in picked}) == 3
+    assert create_reading(client, "tarot", complete, owner, draw_id).json() == response.json()
 
 
 def test_private_profile_snapshot_and_journal(client):
@@ -531,6 +639,148 @@ def test_private_profile_snapshot_and_journal(client):
     assert client.put(target, headers=other, json=payload).status_code == 404
     assert client.put(target, headers=owner, json=payload).status_code == 200
     assert client.get(f"{API}/me/journal", headers=other).json() == []
+
+
+def test_birth_profiles_keep_one_default_and_protect_other_accounts(client):
+    owner = session_headers(register_user(client))
+    other = session_headers(register_user(client))
+    route = f"{API}/me/profiles"
+
+    def add(name):
+        result = client.post(route, headers=owner, json={"name": name, "birth": BIRTH})
+        assert result.status_code == 201, result.text
+        return result.json()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = list(pool.map(add, ("档案甲", "档案乙")))
+    assert sum(item["is_default"] for item in (first, second)) == 1
+    previous, selected = sorted((first, second), key=lambda item: not item["is_default"])
+    change = f"{route}/{selected['id']}/default"
+    assert client.put(change, headers=other).status_code == 404
+    assert client.put(change, headers=owner).json()["is_default"]
+    listing = client.get(route, headers=owner).json()
+    assert [(item["id"], item["is_default"]) for item in listing] == [
+        (selected["id"], True),
+        (previous["id"], False),
+    ]
+    assert client.delete(f"{route}/{selected['id']}", headers=owner).status_code == 204
+    assert client.get(route, headers=owner).json()[0]["is_default"]
+
+
+def test_bazi_pair_reads_two_owned_profiles_and_reports_saved_snapshot(client):
+    owner = session_headers(register_user(client))
+    other = session_headers(register_user(client))
+    route = f"{API}/me/profiles"
+
+    def add(name, headers, birth):
+        return client.post(route, headers=headers, json={"name": name, "birth": birth}).json()["id"]
+
+    first = add("私人甲", owner, BIRTH)
+    second = add("私人乙", owner, {"year": 2024, "month": 2, "day": 4})
+    foreign = add("外部档案", other, BIRTH)
+    payload = {"first_id": first, "second_id": second}
+    assert (
+        create_reading(client, "match-bazi", {**payload, "second_id": first}, owner).status_code
+        == 422
+    )
+    assert (
+        create_reading(client, "match-bazi", {**payload, "second_id": foreign}, owner).status_code
+        == 404
+    )
+    key = uuid4().hex
+    response = create_reading(client, "match-bazi", payload, owner, key)
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["result"]["first"]["chart"]["pillars"]["day"]["ganzhi"] == "癸丑"
+    assert result["result"]["second"]["chart"]["pillars"]["hour"] is None
+    assert client.delete(f"{route}/{second}", headers=owner).status_code == 204
+    assert create_reading(client, "match-bazi", payload, owner, key).json() == result
+    reading_id = result["id"]
+    report = client.post(
+        f"{API}/reports",
+        headers={**owner, "Idempotency-Key": uuid4().hex},
+        json={"template": "match-bazi", "reading_id": reading_id},
+    )
+    assert report.status_code == 200, report.text
+    assert report.json()["sections"][1]["title"] == "乙方命盘"
+    share = client.post(f"{API}/shares", headers=owner, json={"reading_id": reading_id})
+    assert share.status_code == 201
+    assert "私人" not in client.get(f"{API}/shares/{share.json()['id']}").text
+
+
+def test_bazi_solar_clock_replay_saved_result_and_input_validation(client):
+    owner = session_headers(register_user(client))
+    data = {"birth": {**BIRTH, "birth_time": "00:20"}, "longitude": 104.0665, "city": "成都"}
+    key = uuid4().hex
+    response = create_reading(client, "bazi", data, owner, key)
+    assert response.status_code == 200, response.text
+    reading = response.json()
+    assert reading["result"]["clock_basis"] == "apparent_solar"
+    assert reading["result"]["birth_city"] == "成都"
+    assert not reading["saved"]
+    assert create_reading(client, "bazi", data, owner, key).json() == reading
+    assert create_reading(client, "bazi", {**data, "longitude": 120}, owner, key).status_code == 409
+    assert create_reading(client, "bazi", {**data, "longitude": 181}, owner).status_code == 422
+    path = f"{API}/readings/{reading['id']}"
+    assert client.put(path, headers=owner, json={"saved": True}).json()["saved"]
+    saved = client.get(path, headers=owner).json()
+    assert saved["saved"] and saved["result"] == reading["result"]
+
+
+def test_bazi_api_preserves_lunar_snapshot_and_accepts_minute_precision(client):
+    owner = session_headers(register_user(client))
+    lunar = {"calendar": "lunar", "year": 2020, "month": 4, "day": 1, "leap_month": True}
+    profile = client.post(
+        f"{API}/me/profiles", headers=owner, json={"name": "农历档案", "birth": lunar}
+    )
+    assert profile.status_code == 201
+    result = create_reading(client, "bazi", {"profile_id": profile.json()["id"]}, owner).json()
+    assert result["result"]["solar_date"] == "2020-05-23"
+    assert result["result"]["birth_snapshot"]["leap_month"]
+    birth = {"year": 2024, "month": 2, "day": 4, "birth_time": "16:27"}
+    response = create_reading(client, "bazi", {"birth": birth, "minute_precision": True}, owner)
+    assert response.status_code == 200, response.text
+    assert response.json()["result"]["candidates"]["year"] == ["癸卯", "甲辰"]
+    conflicting = create_reading(
+        client, "bazi", {"birth": birth, "late_zi": True, "split_zi": True}, owner
+    )
+    assert conflicting.status_code == 422
+
+
+def test_profiles_keep_beijing_default_and_birth_precision_across_charts(client):
+    owner = session_headers(register_user(client))
+    route = f"{API}/me/profiles"
+    birth = {"year": 2024, "month": 2, "day": 4, "birth_time": "16:27:00"}
+    ids = {}
+    for precision in ("minute", "second"):
+        profile = client.post(
+            route,
+            headers=owner,
+            json={
+                "name": precision,
+                "birth": birth,
+                "details": {"time_precision": precision},
+            },
+        )
+        assert profile.status_code == 201, profile.text
+        saved = profile.json()
+        assert saved["birth"]["timezone"] == "Asia/Shanghai"
+        assert saved["details"]["time_precision"] == precision
+        ids[precision] = saved["id"]
+        chart = create_reading(client, "bazi", {"profile_id": saved["id"]}, owner).json()["result"]
+        assert chart["time_precision"] == precision
+    pair = create_reading(
+        client,
+        "match-bazi",
+        {
+            "first_id": ids["minute"],
+            "second_id": ids["second"],
+        },
+        owner,
+    ).json()["result"]
+    assert pair["first"]["chart"]["candidates"]["year"] == ["癸卯", "甲辰"]
+    assert pair["second"]["chart"]["candidates"] == {}
+    assert pair["second"]["chart"]["time_precision"] == "second"
 
 
 def test_agent_history_role_scope_and_request_bound_execution(client):
@@ -759,3 +1009,119 @@ def test_report_is_bound_to_actual_bazi_and_keeps_snapshot(client):
     snapshot = client.get(path, headers=owner).json()
     assert snapshot["reading_id"] is None
     assert snapshot["sections"] == report["sections"]
+
+
+def test_bazi_study_documents_handover_perspectives_and_group_evidence(client):
+    def sample(members, **opts):
+        reply = client.post(f"{API}/bazi/example", json={"members": members, **opts})
+        assert reply.status_code == 200, reply.text
+        return reply.json()
+
+    ids = ["sample-a", "sample-b", "sample-c"]
+    natal = sample(ids[:1])
+    chart = natal["members"][0]["chart"]
+    assert [chart["pillars"][k]["ganzhi"] for k in ("year", "month", "day", "hour")] == [
+        "庚午",
+        "壬午",
+        "辛亥",
+        "癸巳",
+    ]
+    annual = sample(ids[:1], chapter="annual", year=2027)
+    early, late = annual["segments"]
+    assert annual["annual"] == "丁未"
+    assert early["stage"] == "乙酉大运" and late["stage"] == "丙戌大运"
+    assert early["end"] == late["start"] == "2027-11-22 21:30:00"
+    assert early["start"].startswith("2027-02-04") and late["end"].startswith("2028-02-04")
+    decade = sample(ids[:1], chapter="decade", cycle=late["start"])
+    assert decade["period"]["ganzhi"] == "丙戌"
+    assert sample(ids[:1], chapter="annual", year=1990)["segments"][0]["stage"] == "未起运"
+    group = sample(ids, chapter="relations", scene="家人")
+    assert [p["ids"] for p in group["pairs"]] == [ids[:2], ids[::2], ids[1:]]
+    for theme in group["groups"]:
+        assert len(theme["pairs"]) == len(theme["insight"]["evidence"]) >= 2
+        assert len({tuple(pair) for pair in theme["pairs"]}) == len(theme["pairs"])
+    pair = sample(ids[:2], chapter="relations")
+    assert "食神" in pair["cards"][1]["text"] and "偏印" in pair["cards"][2]["text"]
+    reverse = sample(ids[1::-1], chapter="relations")
+    assert reverse["cards"][1]["evidence"] == pair["cards"][2]["evidence"]
+    cards = [
+        *natal["cards"],
+        *early["cards"],
+        *late["cards"],
+        *decade["cards"],
+        *pair["cards"],
+        *(t["insight"] for t in group["groups"]),
+    ]
+    for insight in cards:
+        assert insight["text"] and insight["advice"] and insight["evidence"]
+        assert all(e["rule"] and e["value"] and e["source"] for e in insight["evidence"])
+        assert all(
+            ref["member"] in ids and ref["pillar"] in chart["pillars"]
+            for e in insight["evidence"]
+            for ref in e["refs"]
+        )
+
+
+def test_bazi_study_ownership_missing_time_and_historical_member_drilldown(client):
+    owner, outsider = (session_headers(register_user(client)) for _ in range(2))
+    profiles, endpoint = f"{API}/me/profiles", f"{API}/readings/bazi-study"
+    ids = []
+    for name, birth in [
+        ("甲", BIRTH),
+        ("乙", {"year": 1992, "month": 3, "day": 8, "birth_time": "14:20"}),
+        ("丙", {"year": 2024, "month": 2, "day": 4}),
+    ]:
+        reply = client.post(
+            profiles,
+            headers=owner,
+            json={"name": name, "birth": birth, "details": {"gender": "女"}},
+        )
+        assert reply.status_code == 201, reply.text
+        ids.append(reply.json()["id"])
+
+    def read(members, **options):
+        return client.post(endpoint, headers=owner, json={"members": members, **options})
+
+    group = read(ids, chapter="relations").json()
+    assert read(ids, chapter="relations").json()["id"] == group["id"]
+    assert [p["partial"] for p in group["result"]["pairs"]] == [False, True, True]
+
+    report = client.post(
+        f"{API}/reports",
+        headers={**owner, "Idempotency-Key": uuid4().hex},
+        json={"template": "match-bazi", "reading_id": group["id"]},
+    )
+    assert report.status_code == 200, report.text
+    links = [p["insight_id"] for p in report.json()["sections"]]
+    assert all("pair:" + ",".join(p["ids"]) in links for p in group["result"]["pairs"])
+
+    missing = group["result"]["members"][2]["chart"]
+    assert missing["pillars"]["hour"] is None and len(missing["candidate_periods"]) == 2
+    assert missing["candidate_periods"][0]["end"] == missing["candidate_periods"][1]["start"]
+    assert read([ids[2]], chapter="decade").json()["result"]["cards"][0]["id"] == "missing-cycle"
+    assert (
+        read([ids[2]], chapter="annual", year=2025).json()["result"]["segments"][0]["stage"]
+        == "起运资料待补"
+    )
+    assert read([ids[0], ids[0]], chapter="relations").status_code == 422
+    assert (
+        client.post(
+            endpoint, headers=outsider, json={"members": ids, "chapter": "relations"}
+        ).status_code
+        == 404
+    )
+    assert client.delete(f"{profiles}/{ids[1]}", headers=owner).status_code == 204
+    assert read(ids[:2], chapter="relations").status_code == 404
+    pair = read(ids[:2], chapter="relations", source_id=group["id"]).json()
+    assert [m["name"] for m in pair["result"]["members"]] == ["甲", "乙"]
+    assert (
+        read([ids[1]], source_id=pair["id"]).json()["result"]["members"][0]["chart"]
+        == pair["result"]["members"][1]["chart"]
+    )
+    assert read([ids[2]], source_id=pair["id"]).status_code == 404
+    assert (
+        client.post(
+            endpoint, headers=outsider, json={"members": ids[:1], "source_id": group["id"]}
+        ).status_code
+        == 404
+    )

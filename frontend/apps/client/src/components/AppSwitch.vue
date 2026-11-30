@@ -1,6 +1,6 @@
 <script setup lang="ts">
 defineOptions({ options: { virtualHost: true } })
-const props = defineProps<{ checked: boolean; label: string }>()
+const props = defineProps<{ checked: boolean; label: string; disabled?: boolean }>()
 const emit = defineEmits<{ change: [checked: boolean] }>()
 </script>
 
@@ -10,6 +10,7 @@ const emit = defineEmits<{ change: [checked: boolean] }>()
     role="switch"
     :aria-label="label"
     :aria-checked="checked"
+    :disabled="disabled"
     @tap="emit('change', !props.checked)"
   >
     <view class="switch-track" :class="{ 'is-checked': checked }">

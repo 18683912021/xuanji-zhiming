@@ -35,6 +35,10 @@ const titles: Record<string, string> = {
   payment: '支付说明',
 }
 const view = computed(() => (query.value.view && Object.prototype.hasOwnProperty.call(titles, query.value.view) ? query.value.view : 'index'))
+const parentViews: Record<string, string> = { order: 'orders', address: 'addresses', product: 'shop', referral: 'wallet' }
+const returnTo = computed(() => view.value === 'checkout'
+  ? destination('commerce', 'product', { id: query.value.id })
+  : destination('commerce', parentViews[view.value]))
 const product = computed(() => products.find((item) => item.id === query.value.id))
 const spec = ref('')
 const quantity = ref(1)
@@ -131,7 +135,7 @@ function updateOrder(next: Order['status']) {
 </script>
 
 <template>
-  <AppShell section="commerce" :title="titles[view]" :detail="view !== 'index'">
+  <AppShell section="commerce" :back-to="returnTo" :title="titles[view]" :detail="view !== 'index'">
     <view class="content-width stack">
       <text class="notice">免费体验 · 订单与价格为 Mock 示例，真实支付关闭。</text>
       <template v-if="view === 'index'">
@@ -139,16 +143,16 @@ function updateOrder(next: Order['status']) {
           <NavLink class="panel stack" :to="destination('commerce', 'member')"
             ><text class="panel-head">会员权益</text
             ><text class="muted">AI {{ remaining.ai }} 次 · 报告 {{ remaining.reports }} 次</text
-            ><text class="gold">查看说明 ›</text></NavLink
+            ><text class="gold">查看说明</text></NavLink
           >
           <NavLink class="panel stack" :to="destination('commerce', 'wallet')"
             ><text class="panel-head">星币与任务</text
             ><text class="muted">本机体验余额 {{ wallet.state.value.balance }}</text
-            ><text class="gold">签到与流水 ›</text></NavLink
+            ><text class="gold">签到与流水</text></NavLink
           >
           <NavLink class="panel stack" :to="destination('commerce', 'shop')"
             ><text class="panel-head">珍宝阁</text><text class="muted">浏览样品和模拟规格</text
-            ><text class="gold">打开目录 ›</text></NavLink
+            ><text class="gold">打开目录</text></NavLink
           >
         </view>
         <view class="actions"
@@ -267,7 +271,7 @@ function updateOrder(next: Order['status']) {
               <SelectField v-model="addressId" label="模拟收货地址" :options="addressOptions" /><NavLink
                 class="link"
                 :to="destination('commerce', 'addresses')"
-                >管理模拟地址 ›</NavLink
+                >管理模拟地址</NavLink
               >
               <view class="actions"
                 ><text>数量</text><button class="btn" :disabled="quantity <= 1" @tap="quantity--">−</button
@@ -341,7 +345,7 @@ function updateOrder(next: Order['status']) {
             <view
               ><text class="block">{{ item.product }}</text
               ><text class="muted small">{{ item.createdAt }} · {{ item.spec }}</text></view
-            ><text class="gold">{{ item.status }} ›</text>
+            ><text class="gold">{{ item.status }}</text>
           </NavLink>
           <text
             v-if="!orders.state.value.some((item) => orderStatus === '全部' || item.status === orderStatus)"
@@ -362,7 +366,7 @@ function updateOrder(next: Order['status']) {
           <button v-if="order.status === '模拟已确认'" class="btn" @tap="updateOrder('模拟售后')">
             演示售后申请
           </button>
-          <NavLink class="link" :to="destination('commerce', 'orders')">全部模拟订单 ›</NavLink> </view
+          <NavLink class="link" :to="destination('commerce', 'orders')">全部模拟订单</NavLink> </view
         ><text v-else class="panel muted">未找到这笔模拟订单。</text>
       </template>
       <view v-else class="panel stack"

@@ -315,7 +315,7 @@ function saveImageReading() {
           /></view>
           <view class="actions"
             ><button class="btn primary" :disabled="body.trim().length < 4" @tap="saveWish">保存愿望</button
-            ><NavLink class="link" :to="destination('today', 'calendar')">查看星象时段 ›</NavLink></view
+            ><NavLink class="link" :to="destination('today', 'calendar')">查看星象时段</NavLink></view
           >
         </view>
         <view class="panel stack"

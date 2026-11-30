@@ -1,7 +1,7 @@
 import argparse
 import asyncio
 
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.dialects.mysql import insert
 
 from app.agent.knowledge import embed, seed_entries
 from app.agent.models import KnowledgeChunk
@@ -32,12 +32,11 @@ async def seed(with_embeddings: bool) -> None:
             for entry in entries:
                 statement = insert(KnowledgeChunk).values(**entry)
                 if with_embeddings:
-                    statement = statement.on_conflict_do_update(
-                        index_elements=[KnowledgeChunk.id],
-                        set_={key: value for key, value in entry.items() if key != "id"},
+                    statement = statement.on_duplicate_key_update(
+                        **{key: value for key, value in entry.items() if key != "id"},
                     )
                 else:
-                    statement = statement.on_conflict_do_nothing(index_elements=[KnowledgeChunk.id])
+                    statement = statement.on_duplicate_key_update(id=KnowledgeChunk.id)
                 await db.execute(statement)
             await db.commit()
     finally:

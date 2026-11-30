@@ -40,12 +40,20 @@ navigator,
 picker {
   cursor: pointer;
 }
+button,
+navigator,
+.nav-link,
+.mobile-tab {
+  -webkit-tap-highlight-color: transparent;
+}
 input,
 textarea {
   color: var(--text);
 }
 .app-shell {
   --header-row-height: 74px;
+  --shell-header-height: calc(var(--header-row-height) + var(--status-padding, 0px) + 1px);
+  --shell-bottom-inset: 0px;
   min-height: 100vh;
   background:
     radial-gradient(ellipse 920px 470px at 78% 5%, #38254e55, #21152f28 56%, #100b1c00 100%),
@@ -55,17 +63,29 @@ textarea {
   position: relative;
   background: var(--night);
 }
-.page-arrival {
-  animation: page-arrive 200ms cubic-bezier(.22, .75, .28, 1);
+.has-page-backdrop {
+  --translucent-card: linear-gradient(128deg, #31223d71, #1a112682 88%);
+  position: relative;
+  isolation: isolate;
 }
-/* #ifdef H5 */
-@media (min-width: 768px) {
-  .page-arrival { animation: none; }
+.pinned-page-backdrop {
+  position: fixed;
+  z-index: 0;
+  inset: var(--shell-header-height) 0 var(--shell-bottom-inset);
+  overflow: hidden;
+  pointer-events: none;
 }
-/* #endif */
-@keyframes page-arrive {
-  from { opacity: .88; transform: translateY(6px); }
-  to { opacity: 1; transform: translateY(0); }
+.has-page-backdrop .shell-content {
+  position: relative;
+  z-index: 1;
+}
+.page-scroll-anchor {
+  position: absolute;
+  top: calc(0px - var(--shell-header-height) - 12px);
+  left: 0;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
 }
 .content-width,
 .header-inner {
@@ -136,10 +156,10 @@ textarea {
   box-shadow: inset 0 2px 5px #0b0615c4, 0 1px #17101e;
 }
 .site-header {
-  z-index: 5;
   padding-top: var(--status-padding, 0px);
 }
-.home-shell .site-header {
+.site-header,
+.auth-header {
   position: sticky;
   top: 0;
   z-index: 25;
@@ -294,7 +314,6 @@ textarea {
 @media (prefers-reduced-motion: reduce) {
   .desktop-tab-indicator.sliding { animation: none; }
   .header-drawer { transition: none; }
-  .page-arrival { animation: none; }
 }
 .drawer-link {
   display: flex;
@@ -675,7 +694,7 @@ textarea {
   background: radial-gradient(ellipse at 34% 20%, #6b477c60, #21152f00 70%), #26182f;
 }
 .home-shell .plain-card {
-  background: radial-gradient(ellipse at 7% 5%, #b3816422, transparent 65%), linear-gradient(150deg, #65457028, #23172b13 80%);
+  background: radial-gradient(ellipse at 7% 5%, #b3816422, transparent 65%), var(--translucent-card);
   border-color: #b88f7277;
   box-shadow: inset 0 1px #f7ca9c38, inset 0 -1px #09050d86, 0 7px 16px #08040d64;
 }
@@ -701,6 +720,8 @@ textarea {
 @media (max-width: 767px) {
   .app-shell {
     --header-row-height: 56px;
+    --mobile-tab-height: 54px;
+    --shell-bottom-inset: calc(var(--mobile-tab-height) + 1px + env(safe-area-inset-bottom, 0px));
   }
   .content-width {
     width: calc(100% - 32px);
@@ -757,7 +778,7 @@ textarea {
     display: grid;
     justify-items: center;
     align-content: center;
-    min-height: 54px;
+    min-height: var(--mobile-tab-height);
     line-height: 1.2;
     font-size: 11px;
   }
@@ -872,4 +893,15 @@ uni-button.chip.selected {
   width: 34px;
   height: 34px;
   margin: 0 auto 4px;
+}
+
+.brand-group { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.header-return { flex: none; min-height: 42px; margin: 0; padding: 0 12px; color: #fbe4b1; font: 600 16px/40px var(--serif); }
+@media (max-width: 1060px) {
+  .with-return .brand-lettering { display: none; }
+  .brand-group { gap: 8px; }
+}
+
+@media (min-width: 768px) {
+  .desktop-list-scroll { max-height: max(225px, calc(100vh - 450px)); overflow-y: auto; overscroll-behavior-y: contain; scrollbar-gutter: stable; scrollbar-color: #9c7e64 #281b31; }
 }

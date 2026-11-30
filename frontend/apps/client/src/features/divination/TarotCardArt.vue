@@ -1,0 +1,52 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import AppIcon from '../../components/AppIcon.vue'
+import { cards, tarotImage } from './tarot'
+
+defineOptions({ options: { virtualHost: true } })
+
+const props = defineProps<{ index?: number; reversed?: boolean; lazy?: boolean; decorative?: boolean }>()
+const emit = defineEmits<{ ready: [] }>()
+const src = computed(() => tarotImage(props.index))
+const label = computed(() => props.index === undefined ? '塔罗牌背' : cards[props.index]?.[0] || '塔罗牌面')
+const failed = ref(false)
+watch(src, () => { failed.value = false })
+
+function imageFailed() {
+  failed.value = true
+  emit('ready')
+}
+</script>
+
+<template>
+  <view class="tarot-card-art" :aria-hidden="decorative" :aria-label="decorative ? undefined : label">
+    <image
+      v-if="!failed"
+      class="tarot-card-image"
+      :class="{ 'is-reversed': reversed }"
+      :src="src"
+      :alt="decorative ? '' : label"
+      :lazy-load="lazy"
+      mode="aspectFit"
+      @load="emit('ready')"
+      @error="imageFailed"
+    />
+    <AppIcon v-else name="tarot" class="tarot-card-fallback" />
+  </view>
+</template>
+
+<style scoped>
+.tarot-card-art {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  overflow: hidden;
+  border-radius: 5px;
+  background: #100b1c;
+  box-shadow: 0 6px 15px #08050cb3;
+}
+.tarot-card-image { display: block; width: 100%; height: 100%; }
+.tarot-card-image.is-reversed { transform: rotate(180deg); }
+.tarot-card-fallback { position: absolute; top: 32%; left: 26%; width: 48%; height: 36%; }
+</style>

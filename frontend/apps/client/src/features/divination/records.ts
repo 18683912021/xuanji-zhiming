@@ -3,12 +3,16 @@ import { accountStore, api, identity, live, requireVisitor } from '../../shared/
 import { type NatalResult } from '../charts/astro'
 import { cards, type DrawnCard } from './tarot'
 import { hexagram, type Yao } from './liuyao'
-import type { BaziReading } from '../charts/bazi'
+import { baziClockConvention, projectBazi, type BaziReading, type BaziWireResult } from '../charts/bazi'
+import { projectBaziPair, type BaziPair, type BaziWirePair } from '../charts/baziPair'
 import { destination, type Destination } from '../../shared/navigation'
+
+import type { Chapter, Study } from '../charts/study'
 
 export interface ReadingSection {
   title: string
   content: string
+  insight_id?: string | null
 }
 export interface Reading {
   id: string
@@ -25,6 +29,9 @@ export interface Reading {
   cards?: DrawnCard[]
   lines?: Yao[]
   bazi?: BaziReading
+  studyChapter?: Chapter
+  study?: Study
+  baziPair?: BaziPair
   source?: Destination
   online?: boolean
   natal?: NatalResult
@@ -123,11 +130,19 @@ function previousReadings(): Reading[] {
   })
 }
 
-export const readings = accountStore<Reading[]>('readings', live ? [] : previousReadings())
+// The server owns full evidence snapshots. Persist their index so long histories fit mini-program storage.
+export const readings = accountStore<Reading[]>('readings', live ? [] : previousReadings(), items =>
+  items.map(item => {
+    if (!item.study) return item
+    const { study, ...index } = item
+    return { ...index, studyChapter: study.chapter }
+  }),
+)
 
 export function createReading(
   input: Omit<Reading, 'id' | 'createdAt' | 'date' | 'note' | 'saved' | 'version'>,
   saved = false,
+  version = 'mock-v1',
 ) {
   const item = {
     ...input,
@@ -136,7 +151,7 @@ export function createReading(
     createdAt: new Date().toISOString(),
     note: '',
     saved,
-    version: 'mock-v1',
+    version,
   }
   return readings.write([item, ...readings.state.value]) ? item : undefined
 }
@@ -159,11 +174,9 @@ type WireResult =
   | { kind: 'tarot' | 'daily'; result: { spread: { id: string; name: string }; cards: (DrawnCard & { name: string; meaning: string })[] } }
   | { kind: 'oracle'; result: { title: string; verse: string; reading: string; source: string } }
   | { kind: 'liuyao'; result: { hexagram: string; changed_hexagram: string | null; moving_lines: number[]; lines: { name: string; value: Yao }[] } }
-  | { kind: 'bazi'; result: {
-    solar_date: string; timezone: string; day_boundary: string;
-    birth_snapshot: { calendar: string; birth_time: string | null };
-    pillars: Record<string, { ganzhi: string; elements: string; hidden_stems: string[]; stem_ten_god: string | null; nayin: string; void: string; growth_stage?: string | null } | null>;
-  } }
+  | { kind: 'bazi-study'; result: Study }
+  | { kind: 'bazi'; result: BaziWireResult }
+  | { kind: 'match-bazi'; result: BaziWirePair }
   | { kind: 'astro'; result: NatalResult }
   | { kind: 'dice'; result: { planet_index: number; planet: string; sign: string; sign_name: string; house: number } }
   | { kind: 'book'; result: { answer: string } }
@@ -220,28 +233,31 @@ function project(value: ApiReading): Reading {
         source: destination('divination', 'liuyao'),
       }
     }
+    case 'bazi-study': {
+      const study = value.result
+      return {
+        ...common, study, studyChapter: study.chapter, title: study.title, summary: study.members.map(m => m.name).join('、') + (study.year ? ' · ' + study.year : ''),
+        sections: [], source: destination('charts', 'bazi', { snapshot: value.id }),
+      }
+    }
     case 'bazi': {
       const result = value.result
-      const pillars = ['year', 'month', 'day', 'hour'].map((name, index) => {
-        const data = result.pillars[name]
-        return {
-          label: ['年柱', '月柱', '日柱', '时柱'][index]!,
-          text: data?.ganzhi || (name === 'hour' ? '时辰不详' : '待确定'),
-          elements: data?.elements || '—', hidden: data?.hidden_stems.join('、') || '—',
-          deity: data?.stem_ten_god || undefined, sound: data?.nayin, void: data?.void, stage: data?.growth_stage || undefined,
-        }
-      })
+      const bazi = projectBazi(result)
       return {
-        ...common, title: '八字命盘', summary: pillars.map((item) => item.text).join(' · '),
+        ...common, title: '八字命盘', summary: bazi.pillars.map((item) => item.text).join(' · '),
         sections: [
-          { title: '出生资料快照', content: result.solar_date + ' · ' + (result.birth_snapshot.birth_time || '时辰不详') + ' · ' + result.timezone },
-          { title: '排盘口径', content: '当地钟表时刻 · ' + (result.day_boundary === 'local_23' ? '23 时换日' : '午夜换日') },
+          { title: '出生资料快照', content: [bazi.birthDate || result.solar_date, bazi.birthTime || '时辰不详', result.birth_city, result.timezone].filter(Boolean).join(' · ') },
+          { title: '排盘口径', content: (bazi.solarTime ? '真太阳时（近似）' : '当地钟表时间') + ' · ' + baziClockConvention(bazi.lateZi, bazi.splitZi) },
         ],
-        bazi: {
-          pillars, solarDate: result.solar_date, lateZi: result.day_boundary === 'local_23',
-          calendar: result.birth_snapshot.calendar === 'lunar' ? '农历输入' : '公历输入',
-        },
+        bazi,
         source: destination('charts', 'bazi'),
+      }
+    }
+    case 'match-bazi': {
+      const baziPair = projectBaziPair(value.result)
+      return {
+        ...common, title: '八字合盘', summary: baziPair.first.name + ' × ' + baziPair.second.name,
+        sections: [], baziPair, source: destination('charts', 'match-bazi'),
       }
     }
     case 'dice': {
@@ -280,7 +296,15 @@ function project(value: ApiReading): Reading {
 }
 
 function remember(item: Reading) {
-  readings.write([item, ...readings.state.value.filter((value) => value.id !== item.id)])
+  const items = readings.state.value
+  const index = items.findIndex(value => value.id === item.id)
+  if (index >= 0) {
+    const updated = items.slice()
+    updated[index] = item
+    readings.write(updated)
+  } else {
+    readings.write([item, ...items].sort((a, b) => b.createdAt.localeCompare(a.createdAt)))
+  }
   return item
 }
 
@@ -291,6 +315,13 @@ export async function performReading(kind: WireResult['kind'], payload: object, 
   const item = project(result)
   if (identity.value?.id === user.id) remember(item)
   return item
+}
+
+export async function refreshDailyTarot(timezone: string) {
+  const account = identity.value
+  if (!live || !account) return
+  const result = await api<ApiReading | null>('/readings/daily-tarot?timezone=' + encodeURIComponent(timezone))
+  if (result && identity.value?.id === account.id) remember(project(result))
 }
 
 export async function refreshReadings() {

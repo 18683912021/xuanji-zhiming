@@ -11,7 +11,7 @@ MAX_PASSWORD_LENGTH = 128
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    database_url: str = "postgresql+psycopg://xuanji:dev-only@127.0.0.1:5432/xuanji"
+    database_url: str = "mysql+asyncmy://xuanji:dev-only@127.0.0.1:3306/xuanji?charset=utf8mb4"
     environment: str = "development"
     web_origins: tuple[str, ...] = ("http://localhost:5173", "http://127.0.0.1:5173")
     cookie_secure: bool = False

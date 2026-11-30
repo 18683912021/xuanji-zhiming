@@ -1,6 +1,6 @@
 from datetime import date, datetime
 from hashlib import sha256
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Query, Request, Response
@@ -13,8 +13,8 @@ from pydantic import (
     StringConstraints,
     model_validator,
 )
-from sqlalchemy import delete, select
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy import delete, select, update
+from sqlalchemy.dialects.mysql import insert
 from sqlalchemy.exc import IntegrityError
 
 from app.accounts import wechat
@@ -411,7 +411,7 @@ async def carry_reading(db: DbSession, visitor: Account, account: Account, readi
         item.idempotency_key = "import-" + item.id.hex
         return item.id
 
-    copied = await db.scalar(
+    await db.execute(
         insert(Reading)
         .values(
             account_id=account.id,
@@ -422,11 +422,8 @@ async def carry_reading(db: DbSession, visitor: Account, account: Account, readi
             rules_version=item.rules_version,
             created_at=item.created_at,
         )
-        .on_conflict_do_nothing(constraint="uq_reading_request")
-        .returning(Reading.id)
+        .on_duplicate_key_update(id=Reading.id)
     )
-    if copied is not None:
-        return copied
     return await db.scalar(
         select(Reading.id).where(
             Reading.account_id == account.id,
@@ -455,6 +452,8 @@ class ProfileDetails(BaseModel):
     gender: ShortText = "暂不填写"
     city: ShortText = ""
     current_city: ShortText = ""
+    longitude: Annotated[float, Field(ge=-180, le=180, allow_inf_nan=False)] | None = None
+    time_precision: Literal["minute", "second"] | None = None
 
 
 class ProfileInput(BaseModel):
@@ -462,12 +461,23 @@ class ProfileInput(BaseModel):
     birth: BirthInput
     details: ProfileDetails = ProfileDetails()
 
+    @model_validator(mode="after")
+    def validate_time_precision(self) -> "ProfileInput":
+        clock = self.birth.birth_time
+        precision = self.details.time_precision
+        if precision and clock is None:
+            raise ValueError("请先填写出生时刻。")
+        if precision == "minute" and clock and (clock.second or clock.microsecond):
+            raise ValueError("出生时刻精确到分钟时，请留空秒数。")
+        return self
+
 
 class ProfileOut(ProfileInput):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
     created_at: datetime
+    is_default: bool
 
 
 async def owned_profile(db: DbSession, account: Account, profile_id: UUID) -> BirthProfile:
@@ -481,6 +491,10 @@ async def owned_profile(db: DbSession, account: Account, profile_id: UUID) -> Bi
     return profile
 
 
+async def lock_profile_preferences(db: DbSession, account: Account) -> None:
+    await db.scalar(select(Account.id).where(Account.id == account.id).with_for_update())
+
+
 @private.get("/profiles")
 async def list_profiles(
     db: DbSession, account: Member, limit: Annotated[int, Query(ge=1, le=100)] = 30
@@ -488,7 +502,9 @@ async def list_profiles(
     records = await db.scalars(
         select(BirthProfile)
         .where(BirthProfile.account_id == account.id)
-        .order_by(BirthProfile.created_at.desc(), BirthProfile.id.desc())
+        .order_by(
+            BirthProfile.is_default.desc(), BirthProfile.created_at.desc(), BirthProfile.id.desc()
+        )
         .limit(limit)
     )
     return [ProfileOut.model_validate(record) for record in records]
@@ -496,11 +512,18 @@ async def list_profiles(
 
 @private.post("/profiles", status_code=201)
 async def create_profile(payload: ProfileInput, db: DbSession, account: Member) -> ProfileOut:
+    await lock_profile_preferences(db, account)
+    current_default = await db.scalar(
+        select(BirthProfile.id).where(
+            BirthProfile.account_id == account.id, BirthProfile.is_default
+        )
+    )
     profile = BirthProfile(
         account_id=account.id,
         name=payload.name,
         birth=payload.birth.model_dump(mode="json"),
         details=payload.details.model_dump(),
+        is_default=current_default is None,
     )
     db.add(profile)
     await db.commit()
@@ -516,6 +539,7 @@ async def read_profile(profile_id: UUID, db: DbSession, account: Member) -> Prof
 async def update_profile(
     profile_id: UUID, payload: ProfileInput, db: DbSession, account: Member
 ) -> ProfileOut:
+    await lock_profile_preferences(db, account)
     profile = await owned_profile(db, account, profile_id)
     profile.name = payload.name
     profile.birth = payload.birth.model_dump(mode="json")
@@ -524,9 +548,36 @@ async def update_profile(
     return ProfileOut.model_validate(profile)
 
 
+@private.put("/profiles/{profile_id}/default")
+async def set_default_profile(profile_id: UUID, db: DbSession, account: Member) -> ProfileOut:
+    await lock_profile_preferences(db, account)
+    profile = await owned_profile(db, account, profile_id)
+    if not profile.is_default:
+        await db.execute(
+            update(BirthProfile)
+            .where(BirthProfile.account_id == account.id, BirthProfile.is_default)
+            .values(is_default=False)
+        )
+        profile.is_default = True
+    await db.commit()
+    return ProfileOut.model_validate(profile)
+
+
 @private.delete("/profiles/{profile_id}", status_code=204)
 async def delete_profile(profile_id: UUID, db: DbSession, account: Member):
-    await db.delete(await owned_profile(db, account, profile_id))
+    await lock_profile_preferences(db, account)
+    profile = await owned_profile(db, account, profile_id)
+    await db.delete(profile)
+    if profile.is_default:
+        await db.flush()
+        next_profile = await db.scalar(
+            select(BirthProfile)
+            .where(BirthProfile.account_id == account.id)
+            .order_by(BirthProfile.created_at, BirthProfile.id)
+            .limit(1)
+        )
+        if next_profile is not None:
+            next_profile.is_default = True
     await db.commit()
 
 
@@ -589,12 +640,19 @@ async def put_journal(
     ):
         raise ApiError(404, "reading_not_found", "体验记录不存在。")
     values = {**payload.model_dump(), "updated_at": utc_now()}
-    entry = await db.scalar(
+    await db.execute(
         insert(JournalEntry)
         .values(account_id=account.id, entry_date=entry_date, **values)
-        .on_conflict_do_update(constraint="uq_journal_account_date", set_=values)
-        .returning(JournalEntry)
+        .on_duplicate_key_update(**values)
     )
+    entry = (
+        await db.scalars(
+            select(JournalEntry).where(
+                JournalEntry.account_id == account.id,
+                JournalEntry.entry_date == entry_date,
+            )
+        )
+    ).one()
     await db.commit()
     return JournalOut.model_validate(entry)
 

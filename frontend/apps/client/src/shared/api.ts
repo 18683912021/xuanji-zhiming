@@ -3,8 +3,16 @@
 import { shallowRef, watch, type ShallowRef } from 'vue'
 import { localStore, readStorage } from './storage'
 
-export const live = import.meta.env.VITE_XUANJI_MODE !== 'mock'
-const origin = (import.meta.env.VITE_XUANJI_API_ORIGIN || '').replace(/\/$/, '')
+let origin = (import.meta.env.VITE_XUANJI_API_ORIGIN || '').replace(/\/$/, '')
+let useBackend = import.meta.env.VITE_XUANJI_MODE !== 'mock'
+// #ifdef MP-WEIXIN
+const device = uni.getDeviceInfo()
+const release = uni.getAccountInfoSync().miniProgram.envVersion === 'release'
+if (!origin && !release && device.platform === 'devtools') origin = 'http://127.0.0.1:8000'
+const remoteHttps = /^https:\/\//i.test(origin) && !/^https:\/\/(localhost|127\.|\[::1\])/i.test(origin)
+if (!release) useBackend = useBackend && (device.platform === 'devtools' ? Boolean(origin) : remoteHttps)
+// #endif
+export const live = useBackend
 const tokenKey = 'xuanji:client:api-token'
 
 export interface Identity {
@@ -338,14 +346,14 @@ export function clearIdentity() {
   identity.value = null
 }
 
-export function accountStore<T>(name: string, initial: T): { state: ShallowRef<T>; write: (value: T) => boolean } {
+export function accountStore<T>(name: string, initial: T, forStorage?: (value: T) => T): { state: ShallowRef<T>; write: (value: T) => boolean } {
   if (!live) return localStore(name, initial)
   const key = () => 'xuanji:client:live:' + (identity.value?.id || 'device') + ':' + name
   const state = shallowRef(readStorage(key(), initial))
   watch(() => identity.value?.id, () => { state.value = readStorage(key(), initial) }, { flush: 'sync' })
   function write(value: T) {
     try {
-      uni.setStorageSync(key(), value)
+      uni.setStorageSync(key(), forStorage ? forStorage(value) : value)
       state.value = value
       return true
     } catch {

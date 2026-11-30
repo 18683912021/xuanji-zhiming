@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import { localStore, makeId, dateKey, readPreviousWebData } from '../../shared/storage'
 import { destination, type Destination } from '../../shared/navigation'
 import { readings, type ReadingSection } from '../divination/records'
-import { availableProfiles } from '../account/state'
+import { savedProfiles } from '../account/state'
 
 export interface Role {
   id: string
@@ -62,7 +62,7 @@ export function roleForReading(kind?: string) {
   if (kind === 'daily' || kind === 'tarot') return 'tarot'
   if (kind === 'oracle' || kind === 'liuyao' || kind === 'book') return 'diviner'
   if (kind === 'dream') return 'dream'
-  if (kind === 'bazi' || kind === 'ziwei' || kind === 'match-bazi') return 'report'
+  if (kind === 'bazi' || kind === 'ziwei' || (kind === 'match-bazi' || kind === 'bazi-study')) return 'report'
   return 'astrologer'
 }
 
@@ -141,7 +141,14 @@ export const reportTemplates = [
     name: '四柱与五行报告',
     category: '八字',
     description: '从日主、四柱和藏干整理当次命盘。',
-    sections: ['命盘概览', '四柱结构', '行动回顾'],
+    sections: ['命盘概览', '四柱结构', '五行统计', '大运'],
+  },
+  {
+    id: 'match-bazi',
+    name: '八字合盘报告',
+    category: '八字',
+    description: '从两份已排好的命盘读取四柱、日主和双方干支关系。',
+    sections: ['甲方命盘', '乙方命盘', '双方干支对照'],
   },
   {
     id: 'astro',
@@ -197,18 +204,14 @@ export function readingContext(id?: string): Context | undefined {
   }
 }
 export function profileContext(id?: string): Context | undefined {
-  const item = availableProfiles.value.find((profile) => profile.id === id)
+  const item = savedProfiles.value.find((profile) => profile.id === id)
   if (!item) return
   return {
     id: item.id,
     kind: 'profile',
     title: item.name + ' · 出生档案',
     summary: '已选择一份出生档案',
-    to: destination(
-      item.relation === '示例' ? 'charts' : 'account',
-      item.relation === '示例' ? 'astro' : 'profile',
-      { id: item.id },
-    ),
+    to: destination('account', 'profile', { id: item.id }),
   }
 }
 export function reportContext(id?: string): Context | undefined {

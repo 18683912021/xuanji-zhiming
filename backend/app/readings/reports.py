@@ -5,19 +5,21 @@ from uuid import UUID
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.dialects.mysql import insert
 
 from app.accounts.auth import Member
 from app.core.db import DbSession
 from app.core.errors import ApiError
+from app.readings.bazi import PILLAR_LABELS
 from app.readings.models import Reading, ReadingReport
 from app.readings.router import RequestKey, owned_reading
 from app.readings.shares import TITLES, summary
 
 router = APIRouter(prefix="/reports", tags=["基础报告"])
-type Template = Literal["bazi", "astro", "review"]
+type Template = Literal["bazi", "match-bazi", "astro", "review"]
 LABELS = {
     "bazi": ("四柱与五行报告", "八字"),
+    "match-bazi": ("八字合盘报告", "八字"),
     "astro": ("本命星盘报告", "占星"),
     "review": ("近期自我观察报告", "通用"),
 }
@@ -31,6 +33,7 @@ class ReportRequest(BaseModel):
 class Section(BaseModel):
     title: str
     content: str
+    insight_id: str | None = None
 
 
 class ReportOut(BaseModel):
@@ -48,6 +51,29 @@ class ReportOut(BaseModel):
 
 def render_report(template: Template, reading: Reading) -> list[dict]:
     data = reading.result
+    if reading.kind == "bazi-study" and template in ("bazi", "match-bazi"):
+        insights = [("", item) for item in data["cards"]]
+        for segment in data["segments"]:
+            insights += [(segment["stage"] + " · ", item) for item in segment["cards"]]
+        insights += [("", group["insight"]) for group in data["groups"] if group.get("insight")]
+        sections = [
+            {
+                "title": prefix + item["title"],
+                "content": item["text"] + "\n" + item["advice"],
+                "insight_id": item["id"],
+            }
+            for prefix, item in insights
+        ]
+        if len(data["members"]) > 2:
+            sections.extend(
+                {
+                    "title": " × ".join(pair["names"]),
+                    "content": pair["headline"],
+                    "insight_id": "pair:" + ",".join(pair["ids"]),
+                }
+                for pair in data["pairs"]
+            )
+        return sections
     if template == "bazi":
         parts = [
             ("命盘概览", "日主 " + (data["day_master"] or "待确定") + "，以当次四柱快照为准。"),
@@ -75,6 +101,44 @@ def render_report(template: Template, reading: Reading) -> list[dict]:
                 + "。统计只含可确定的四柱。",
             ),
         ]
+        cycles = data.get("major_cycles", {})
+        if cycles.get("status") == "ready":
+            parts.append(
+                (
+                    "大运",
+                    "、".join(
+                        f"{period['ganzhi']} 自 {period['start'][:10]}"
+                        for period in cycles["periods"]
+                    )
+                    + "。交运日按 UTC+08:00 列出。",
+                )
+            )
+    elif template == "match-bazi":
+        parts = []
+        for side in ("first", "second"):
+            person = data[side]
+            chart = person["chart"]
+            pillars = "、".join(
+                label + " " + (value["ganzhi"] if value else "待定")
+                for key, label in PILLAR_LABELS.items()
+                for value in [chart["pillars"][key]]
+            )
+            parts.append(
+                (
+                    "甲方命盘" if side == "first" else "乙方命盘",
+                    person["name"] + " · 日主 " + (chart["day_master"] or "待定") + "\n" + pillars,
+                )
+            )
+        parts.append(
+            (
+                "双方干支对照",
+                "\n".join(
+                    f"{item['type']} · {item['pair']}（甲方{item['left']}与乙方{item['right']}）"
+                    for item in data["relations"]
+                )
+                or "已确定的柱中未找到本报告列示的合、冲、害。",
+            )
+        )
     elif template == "astro":
         names = {body["id"]: body["name"] for body in data["planets"]}
         parts = [
@@ -109,7 +173,10 @@ async def generate(
     payload: ReportRequest, key: RequestKey, db: DbSession, account: Member
 ) -> ReportOut:
     reading = await owned_reading(db, account, payload.reading_id)
-    if payload.template != "review" and payload.template != reading.kind:
+    source_template = reading.kind
+    if reading.kind == "bazi-study":
+        source_template = "match-bazi" if reading.result["chapter"] == "relations" else "bazi"
+    if payload.template != "review" and payload.template != source_template:
         raise ApiError(422, "incompatible_report", "所选资料与报告模板不匹配。")
     title, category = LABELS[payload.template]
     statement = (
@@ -129,13 +196,9 @@ async def generate(
                 "version": reading.rules_version,
             },
         )
-        .on_conflict_do_nothing(constraint="uq_report_request")
-        .returning(ReadingReport)
+        .on_duplicate_key_update(id=ReadingReport.id)
     )
-    item = await db.scalar(statement)
-    if item is not None:
-        await db.commit()
-        return ReportOut.model_validate(item)
+    await db.execute(statement)
     item = (
         await db.scalars(
             select(ReadingReport).where(
@@ -145,6 +208,7 @@ async def generate(
     ).one()
     if item.reading_id != reading.id or item.template != payload.template:
         raise ApiError(409, "idempotency_conflict", "该请求编号已用于不同的报告。")
+    await db.commit()
     return ReportOut.model_validate(item)
 
 

@@ -9,6 +9,7 @@ export const usernamePattern = /^[a-z][a-z0-9_]{2,23}$/i
 export const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 export function guestReading(query: Query) {
+  if (query.baziReturn === '1') return undefined
   return [query.source, query.id].find((id) => id && /^[0-9a-f-]{36}$/i.test(id))
 }
 
@@ -18,6 +19,10 @@ export function refreshAccountData() {
 
 export function finishAuth(query: Query, moved?: string | null) {
   const { next, nextView, id, role, source, profile, report } = query
+  if (query.baziReturn === '1' && nextView === 'profile-edit') {
+    const { chapter, year, topic, scene, members } = query
+    return go(destination('account','profile-edit',{ baziReturn:'1', chapter, year, topic, scene, members, id }), 'replace')
+  }
   const reading = guestReading(query)
   const handoffId = moved && reading === id ? moved : id
   const handoffSource = moved && reading === source ? moved : source

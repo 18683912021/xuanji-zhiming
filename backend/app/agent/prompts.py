@@ -28,7 +28,7 @@ ROLES = {
     "report": {
         "name": "报告助手",
         "scope": "解读已保存的八字和西洋本命盘字段",
-        "reading_kinds": ("bazi", "astro"),
+        "reading_kinds": ("bazi", "match-bazi", "bazi-study", "astro"),
         "instruction": "解释现有字段和计算口径。未知时柱、待定年柱或待定月柱须明确为缺失。",
     },
 }

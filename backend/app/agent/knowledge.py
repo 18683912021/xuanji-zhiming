@@ -1,4 +1,6 @@
+from bisect import insort
 from dataclasses import dataclass
+from math import hypot, sumprod
 
 from openai import AsyncOpenAI, OpenAIError
 from sqlalchemy import select
@@ -94,27 +96,34 @@ async def retrieve(
             pass
 
     async with sessions() as db:
-        scoped = select(KnowledgeChunk).where(KnowledgeChunk.role == role)
-        candidates: dict[str, KnowledgeChunk] = {}
-        if vector is not None:
-            distance = KnowledgeChunk.embedding.cosine_distance(vector)
-            nearest = await db.scalars(
-                scoped.where(
-                    KnowledgeChunk.embedding_model == settings.ai_embedding_model,
-                    KnowledgeChunk.embedding.is_not(None),
-                    distance <= 0.55,
-                )
-                .order_by(distance)
-                .limit(4)
-            )
-            candidates.update((chunk.id, chunk) for chunk in nearest)
-        lexical = await db.scalars(scoped.order_by(KnowledgeChunk.id).limit(100))
-        ranked = sorted(
-            ((sum(len(tag) for tag in chunk.tags if tag in query), chunk) for chunk in lexical),
-            key=lambda match: -match[0],
+        scoped = (
+            select(KnowledgeChunk)
+            .where(KnowledgeChunk.role == role)
+            .execution_options(yield_per=32)
         )
-        matched = {chunk.id: chunk for score, chunk in ranked if score}
-        ordered = {**matched, **candidates}
+        lexical: list[tuple[float, str, KnowledgeChunk]] = []
+        nearest: list[tuple[float, str, KnowledgeChunk]] = []
+        query_norm = hypot(*(vector or []))
+        async for chunk in await db.stream_scalars(scoped):
+            score = sum(len(tag) for tag in chunk.tags if tag in query)
+            if score:
+                insort(lexical, (-score, chunk.id, chunk))
+                del lexical[4:]
+            embedding = chunk.embedding
+            if (
+                vector
+                and query_norm
+                and embedding
+                and len(embedding) == len(vector)
+                and chunk.embedding_model == settings.ai_embedding_model
+            ):
+                denominator = query_norm * hypot(*embedding)
+                if denominator:
+                    distance = 1 - sumprod(vector, embedding) / denominator
+                    if distance <= 0.55:
+                        insort(nearest, (distance, chunk.id, chunk))
+                        del nearest[4:]
+        ordered = {chunk.id: chunk for _, _, chunk in [*lexical, *nearest]}
     return {
         chunk.id: Evidence(
             citation=Citation(

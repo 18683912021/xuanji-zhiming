@@ -1,3 +1,5 @@
+import { birthInput } from '../account/birth'
+import type { BirthProfile } from '../account/state'
 import { signById } from '../catalog/zodiac'
 import { houses } from '../divination/content'
 
@@ -25,6 +27,18 @@ export const birthCities: Record<string, [longitude: number, latitude: number]> 
   西安: [108.9398, 34.3416],
   香港: [114.1694, 22.3193],
   台北: [121.5654, 25.0330],
+}
+
+export function baziProfileLongitude(profile?: BirthProfile) {
+  if (!profile || profile.longitude !== undefined) return profile?.longitude
+  const zone = birthInput(profile.date, profile.time, profile.timezone).timezone
+  return ['Asia/Shanghai', 'Asia/Hong_Kong', 'Asia/Taipei', 'Asia/Macau'].includes(zone)
+    ? birthCities[profile.city.trim().replace(/市$/, '')]?.[0] : undefined
+}
+
+export function parseLongitude(value: string) {
+  const longitude = value.trim() ? Number(value) : NaN
+  return Number.isFinite(longitude) && Math.abs(longitude) <= 180 ? longitude : undefined
 }
 
 export function astroDisplay(result: NatalResult) {

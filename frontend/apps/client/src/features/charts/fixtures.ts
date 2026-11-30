@@ -61,6 +61,7 @@ export const baseSettings = {
   text: true,
   orb: '6',
   lateZi: false,
+  splitZi: false,
   solar: false,
 }
 export const astrologyKnowledge = [

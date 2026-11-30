@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import time, timedelta
 from hashlib import sha256
 from secrets import token_urlsafe
 from typing import Annotated, Literal
@@ -10,13 +10,14 @@ from fastapi import Depends, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.dialects.mysql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.accounts.models import Account, LoginSession
+from app.accounts.models import Account, BirthProfile, LoginSession
 from app.core.config import Settings
 from app.core.db import DbSession, utc_now
 from app.core.errors import ApiError
+from app.readings.bazi import BirthInput
 
 COOKIE_NAME = "xuanji_session"
 DEVELOPMENT_ADMIN_USERNAME = "admin"
@@ -75,19 +76,57 @@ async def provision_development_admin(db: AsyncSession, settings: Settings) -> N
     password = settings.development_admin_password
     if not settings.development_admin_enabled or password is None:
         return
-    if await db.scalar(select(Account.id).where(Account.username == DEVELOPMENT_ADMIN_USERNAME)):
-        return
-    hashed = await password_hash(password.get_secret_value())
-    await db.execute(
-        insert(Account)
-        .values(
-            username=DEVELOPMENT_ADMIN_USERNAME,
-            display_name="管理员",
-            password_hash=hashed,
-            is_development_admin=True,
+    if not await db.scalar(
+        select(Account.id).where(Account.username == DEVELOPMENT_ADMIN_USERNAME)
+    ):
+        hashed = await password_hash(password.get_secret_value())
+        await db.execute(
+            insert(Account)
+            .values(
+                username=DEVELOPMENT_ADMIN_USERNAME,
+                display_name="管理员",
+                password_hash=hashed,
+                is_development_admin=True,
+            )
+            .on_duplicate_key_update(id=Account.id)
         )
-        .on_conflict_do_nothing(index_elements=[Account.username])
+
+    admin = await db.scalar(
+        select(Account)
+        .where(
+            Account.username == DEVELOPMENT_ADMIN_USERNAME,
+            Account.is_development_admin,
+            Account.development_profiles_seeded.is_(False),
+        )
+        .with_for_update()
     )
+    if admin is None:
+        return
+    current_default = await db.scalar(
+        select(BirthProfile.id).where(BirthProfile.account_id == admin.id, BirthProfile.is_default)
+    )
+    db.add_all(
+        [
+            BirthProfile(
+                account_id=admin.id,
+                name="林晚",
+                birth=BirthInput(year=1996, month=10, day=12, birth_time=time(9, 30)).model_dump(
+                    mode="json"
+                ),
+                details={"relation": "本人", "gender": "女", "city": "杭州", "longitude": 120.1551},
+                is_default=current_default is None,
+            ),
+            BirthProfile(
+                account_id=admin.id,
+                name="顾宁",
+                birth=BirthInput(year=1995, month=2, day=4, birth_time=time(14, 15)).model_dump(
+                    mode="json"
+                ),
+                details={"relation": "朋友", "gender": "男", "city": "成都", "longitude": 104.0665},
+            ),
+        ]
+    )
+    admin.development_profiles_seeded = True
     await db.commit()
 
 

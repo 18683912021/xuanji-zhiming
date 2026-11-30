@@ -18,6 +18,8 @@ TITLES = {
     "oracle": "占卜问签",
     "liuyao": "六爻问事",
     "bazi": "八字命盘",
+    "bazi-study": "八字解读",
+    "match-bazi": "八字合盘",
     "astro": "西洋本命盘",
     "dice": "星座骰子",
     "book": "答案之书",
