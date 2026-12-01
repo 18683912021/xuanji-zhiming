@@ -6,7 +6,8 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Header
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic_core import PydanticCustomError
 from sqlalchemy import select
 from starlette.concurrency import run_in_threadpool
 
@@ -21,6 +22,7 @@ from app.readings.bazi_study import (
     SCENES,
     VERSION,
     build_study,
+    first_birth_instant,
     term_year,
 )
 from app.readings.models import Reading
@@ -46,11 +48,18 @@ class StudyInput(BaseModel):
     )
     source_id: UUID | None = None
 
+    @field_validator("members", mode="before")
+    @classmethod
+    def check_maximum_members(cls, members):
+        if isinstance(members, list) and len(members) > MAX_RELATION_MEMBERS:
+            raise PydanticCustomError("bazi_relation_limit", "最多选择 6 名参与者。")
+        return members
+
     @model_validator(mode="after")
     def validate_selection(self):
-        if len(set(self.members)) != len(self.members) or (len(self.members) > 1) != (
-            self.chapter == "relations"
-        ):
+        if len(set(self.members)) != len(self.members):
+            raise PydanticCustomError("bazi_duplicate_members", "请选择不同的参与者档案。")
+        if (len(self.members) > 1) != (self.chapter == "relations"):
             raise ValueError("关系解读请选择至少两份不同档案，个人解读请选择一人。")
         if self.scene not in SCENES or (
             self.longitudes and set(self.longitudes) != set(self.members)
@@ -161,11 +170,16 @@ async def study(
         for k in opts.members:
             row = lookup[k]
             gender = {"男": "male", "女": "female"}.get(row.details.get("gender"))
-            members.append(
-                await run_in_threadpool(
-                    member_chart, k, row.name, row.birth, gender, row.details.get("time_precision"), opts
-                )
+            member = await run_in_threadpool(
+                member_chart, k, row.name, row.birth, gender, row.details.get("time_precision"), opts
             )
+            if k in opts.longitudes and opts.longitudes[k] == row.details.get("longitude"):
+                member["chart"] = {
+                    **member["chart"],
+                    "birth_city": row.details.get("city"),
+                    "place_source": row.details.get("place_source"),
+                }
+            members.append(member)
     now = datetime.now(TERM_ZONE).replace(tzinfo=None)
     # Include the active interval, rather than the request timestamp, in reusable snapshot keys.
     active = next(
@@ -177,19 +191,36 @@ async def study(
         None,
     )
     version = RELATION_VERSION if opts.chapter == "relations" else VERSION
+    current_year = term_year(now)
+    if key is None and opts.chapter != "relations":
+        chart = members[0]["chart"]
+        if opts.chapter == "annual" and year is None:
+            year = max(current_year, term_year(first_birth_instant(chart)))
+        if opts.chapter == "decade" and cycle is None:
+            cycle = active
+        source = {**source, "year": year, "cycle": cycle}
+        if opts.source_id:
+            source["boundary"] = (
+                "late" if chart["day_boundary"] == "local_23"
+                else "split" if chart.get("hour_stem_basis") == "split_zi" else "midnight"
+            )
+            source["longitudes"] = {}
+    reads_current_stage = opts.chapter == "decade" or (opts.chapter == "annual" and year == current_year)
     data = [
         version,
         members,
         source,
-        term_year(now) if opts.chapter == "annual" else None,
-        active if opts.chapter == "decade" or (opts.chapter == "annual" and year in (None, term_year(now))) else None,
+        current_year if opts.chapter == "annual" else None,
+        active if reads_current_stage else None,
     ]
-    legacy_key = hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    if reads_current_stage:
+        data.append(now >= first_birth_instant(members[0]["chart"]))
+    snapshot_key = hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     return await save_reading(
         db,
         account,
         "bazi-study",
-        key or legacy_key,
+        key or snapshot_key,
         source,
         version,
         lambda: build_study(members, opts.chapter, year, cycle, scene, now),

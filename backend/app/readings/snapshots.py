@@ -137,8 +137,19 @@ def make_snapshot(
         if chart := result["chart"]:
             if chart["local_time"]:
                 fact("排盘时刻", "/chart/local_time", chart["local_time"])
-            fact("上升点", "/chart/ascendant", f"{chart['ascendant']:.2f}°")
-        for index, segment in enumerate(result["details"].get("periods", [])):
+            fact("上升点", "/chart/ascendant", f"{chart['ascendant']:.6f}°")
+        details = result["details"]
+        for key, label in (
+            ("return_degree", "返照黄经"),
+            ("residual", "返回残差"),
+            ("ephemeris_utc", "映射星历时刻（UTC）"),
+            ("solar_arc", "正向太阳弧"),
+            ("sect", "昼夜盘"),
+            ("age", "小限周岁"),
+        ):
+            if key in details:
+                fact(label, f"/details/{key}", details[key])
+        for index, segment in enumerate(details.get("periods", [])):
             if segment["active"]:
                 fact("当前运段", f"/details/periods/{index}", f"{segment['ruler']} · {segment['start']} 至 {segment['end']}")
     elif kind == "astro":
@@ -168,6 +179,15 @@ def make_snapshot(
                 if planet["house"] is not None:
                     position += f" · 第 {planet['house']} 宫"
                 fact(planet["name"], f"/planets/{i}", position)
+    elif kind == "astro-daily":
+        input_source = "本人档案的单条行运快照"
+        event = result["event"]
+        source("calculation", "pyephemera 星历库", "按当日所选时区与本命星体计算黄经和相位。", result["ephemeris_version"])
+        config.update(date=result["day"], timezone=result["timezone"], day_start=result["day_start"], day_end=result["day_end"])
+        summary = f"{event['transit_name']}与本命{event['natal_name']} · {event['name']}"
+        fact("星历取样", "/event/observed_local", event["observed_local"])
+        fact("实测角距", "/event/separation", f"{event['separation']}°")
+        fact("容许度", "/orb_limit", f"{result['orb_limit']}°")
     elif kind == "astro-period":
         input_source = "出生档案" if result["subject"]["kind"] == "profile" else "本命盘快照"
         source("calculation", "pyephemera 星历库", result["scope"], result["ephemeris_version"])
@@ -212,12 +232,25 @@ def make_snapshot(
                 fact("小行动", "/daily_text/action", daily_text["action"])
         else:
             config["spread"] = result["spread"]["name"]
+            if request.get("positions"):
+                config["positions"] = request["positions"]
+            if result.get("choices"):
+                config["choices"] = result["choices"]
+                config["choice_criterion"] = result["choice_criterion"]
+                fact("共同标准", "/choice_criterion", result["choice_criterion"])
+            if result.get("action"):
+                fact("可试的小行动", "/action", result["action"])
         cards = [f"{card['name']} · {'逆位' if card['reversed'] else '正位'}" for card in result["cards"]]
         summary = " / ".join(cards)
         for i, (card, label) in enumerate(zip(result["cards"], cards, strict=True)):
-            fact(card["position"], f"/cards/{i}", label)
+            position = card["position"]
+            if result.get("choices") and i < 2:
+                position += " · " + result["choices"][i] if position != result["choices"][i] else ""
+            fact(f"第 {i + 1} 牌位 · {position}", f"/cards/{i}", label)
     elif kind == "liuyao":
-        if request.get("coins") is not None:
+        if request.get("method") == "mixed":
+            input_source = "三钱模拟与手录，各爻保留原输入"
+        elif request.get("coins") is not None:
             input_source = "逐轮三钱模拟与已确认的六爻"
         elif request.get("method") == "manual":
             input_source = "手动录入的六个爻值"
@@ -230,7 +263,8 @@ def make_snapshot(
         for i, line in enumerate(result["lines"]):
             fact(line["name"], f"/lines/{i}", f"{line['value']} · {line['label']}")
         for i, coins in enumerate(result.get("coins") or []):
-            fact(f"{result['lines'][i]['name']}钱面", f"/coins/{i}", " + ".join(map(str, coins)))
+            if coins is not None:
+                fact(f"{result['lines'][i]['name']}钱面", f"/coins/{i}", " + ".join(map(str, coins)))
         if analysis := result.get("analysis"):
             clock = analysis["time"]
             config.update(timezone=clock["timezone"], time_precision="second", date=clock["local"][:10],

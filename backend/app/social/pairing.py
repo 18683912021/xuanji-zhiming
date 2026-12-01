@@ -5,9 +5,9 @@ from json import dumps
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
-from sqlalchemy import or_, select
+from sqlalchemy import case, or_, select
 from sqlalchemy.dialects.mysql import insert
 from sqlalchemy.orm import aliased
 from starlette.concurrency import run_in_threadpool
@@ -17,7 +17,14 @@ from app.accounts.models import Account, BirthProfile
 from app.community.access import pair_block
 from app.core.db import DbSession, utc_now
 from app.core.errors import ApiError
-from app.readings.bazi import BAZI_VERSION, PAIR_RULES, BirthInput, build_bazi, compare_pillars
+from app.readings.bazi import (
+    BAZI_VERSION,
+    PAIR_RULES,
+    PILLAR_LABELS,
+    BirthInput,
+    build_bazi,
+    compare_pillars,
+)
 from app.readings.router import RequestKey
 from app.social.access import lock_participants, require_pair_available
 from app.social.inbox import put_notice
@@ -99,12 +106,42 @@ class PublicSummary(BaseModel):
     counts: list[RelationCount]
 
 
+class PairCoverage(BaseModel):
+    sender: list[str]
+    recipient: list[str]
+
+
+class PairObservation(BaseModel):
+    rule: str | None
+    situation: str
+    question: str
+
+
 class ResultOut(PublicSummary):
     invitation: InvitationOut
     accepted_at: datetime
     scope: Scope
     details: list[RelationDetail] | None
     share_token: UUID | None
+    coverage: PairCoverage | None = None
+    observation: PairObservation
+
+
+OBSERVATIONS = {
+    "地支六冲": ("计划临时变化时，可以先弄清双方各自最难调整的一步。", "这次安排里，有哪一步你希望先确定？"),
+    "地支六害": ("收到一句没说清的提醒时，双方可以先核对各自理解的意思。", "你希望我这次先确认什么？"),
+    "地支六合": ("准备一起做一件事时，可以从双方已经同意的安排开始。", "我们都同意先做哪一步？"),
+    "天干五合": ("一起分工时，可以看看两个人分别愿意接哪些事。", "你想负责哪一步，需要我配合什么？"),
+}
+
+
+def observation(counts: list[dict]) -> PairObservation:
+    present = {row["name"] for row in counts if row["count"]}
+    for rule, (situation, question) in OBSERVATIONS.items():
+        if rule in present:
+            return PairObservation(rule=rule, situation=situation, question=question)
+    return PairObservation(rule=None, situation="已确认的柱位里暂无可引用的合冲组合，可以从一次真实的共同安排聊起。",
+                           question="下一次一起安排时，你希望提前多久商量？")
 
 
 def digest(data: dict) -> str:
@@ -119,7 +156,7 @@ def chart_input(profile: BirthProfile) -> dict:
     return {"birth": birth.model_dump(mode="json"), "minute_precision": precision == "minute"}
 
 
-def calculate(first: dict, second: dict) -> tuple[list[dict], list[dict]]:
+def calculate(first: dict, second: dict) -> tuple[list[dict], list[dict], dict]:
     first_chart = build_bazi(
         BirthInput.model_validate(first["birth"]), minute_precision=first["minute_precision"]
     )
@@ -128,7 +165,9 @@ def calculate(first: dict, second: dict) -> tuple[list[dict], list[dict]]:
     )
     relations = compare_pillars(first_chart, second_chart)
     totals = Counter(item["type"] for item in relations)
-    return relations, [{"name": name, "count": totals[name]} for name, _, _ in PAIR_RULES]
+    coverage = {side: [PILLAR_LABELS[key] for key, pillar in chart["pillars"].items() if pillar]
+                for side, chart in (("sender", first_chart), ("recipient", second_chart))}
+    return relations, [{"name": name, "count": totals[name]} for name, _, _ in PAIR_RULES], coverage
 
 
 def status_of(invitation: PairInvitation) -> Status:
@@ -249,22 +288,33 @@ async def own_profile(db: DbSession, owner: UUID, profile_id: UUID) -> BirthProf
 async def list_invitations(
     db: DbSession,
     account: Member,
+    response: Response,
     direction: Literal["all", "sent", "received"] = "all",
+    status: Status | None = None,
     limit: Annotated[int, Query(ge=1, le=50)] = 30,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[InvitationOut]:
+    response.headers["Cache-Control"] = "private, no-store"
     sent = PairInvitation.sender_id == account.id
     received = PairInvitation.recipient_id == account.id
+    now = utc_now()
+    pending = (PairInvitation.status == "pending") & (PairInvitation.expires_at > now)
     query = (
         participants()
         .where(
             {"all": or_(sent, received), "sent": sent, "received": received}[direction],
             ~pair_block(PairInvitation.sender_id, PairInvitation.recipient_id),
         )
-        .order_by(PairInvitation.created_at.desc(), PairInvitation.id.desc())
+        .order_by(case((pending, 1), else_=0).desc(), PairInvitation.created_at.desc(), PairInvitation.id.desc())
         .offset(offset)
         .limit(limit)
     )
+    if status == "pending":
+        query = query.where(pending)
+    elif status == "expired":
+        query = query.where(PairInvitation.status == "pending", PairInvitation.expires_at <= now)
+    elif status is not None:
+        query = query.where(PairInvitation.status == status)
     return [
         invitation_out(row, account.id, sender, recipient)
         for row, sender, recipient in await db.execute(query)
@@ -334,7 +384,8 @@ async def create_invitation(
 
 
 @router.get("/shared/{token}")
-async def public_summary(token: UUID, db: DbSession) -> PublicSummary:
+async def public_summary(token: UUID, db: DbSession, response: Response) -> PublicSummary:
+    response.headers["Cache-Control"] = "no-store"
     summary = (
         await db.execute(
             select(PairSnapshot.version, PairSummary.counts)
@@ -353,7 +404,8 @@ async def public_summary(token: UUID, db: DbSession) -> PublicSummary:
 
 
 @router.get("/{invitation_id}")
-async def get_invitation(invitation_id: UUID, db: DbSession, account: Member) -> InvitationOut:
+async def get_invitation(invitation_id: UUID, db: DbSession, account: Member, response: Response) -> InvitationOut:
+    response.headers["Cache-Control"] = "private, no-store"
     invitation, sender, recipient = await participant(db, invitation_id, account.id)
     return invitation_out(invitation, account.id, sender, recipient)
 
@@ -422,7 +474,7 @@ async def accept(
             409, "pair_sender_profile_changed", "邀请方的档案已变更，请对方在邀请中更新档案。"
         )
 
-    relations, counts = await run_in_threadpool(calculate, first_input, chart_input(second))
+    relations, counts, coverage = await run_in_threadpool(calculate, first_input, chart_input(second))
     require_pending(invitation)
     db.add(
         PairAcceptance(
@@ -439,6 +491,7 @@ async def accept(
             version=BAZI_VERSION,
             calculation={
                 "relations": relations if payload.scope == "details" else [],
+                "coverage": coverage if payload.scope == "details" else None,
             },
         )
     )
@@ -488,7 +541,8 @@ async def withdraw(invitation_id: UUID, db: DbSession, account: Member) -> Invit
 
 
 @router.get("/{invitation_id}/result")
-async def result(invitation_id: UUID, db: DbSession, account: Member) -> ResultOut:
+async def result(invitation_id: UUID, db: DbSession, account: Member, response: Response) -> ResultOut:
+    response.headers["Cache-Control"] = "private, no-store"
     invitation, sender, recipient = await participant(db, invitation_id, account.id)
     if invitation.status == "revoked":
         raise ApiError(410, "pair_result_revoked", "共享已撤销，此结果已关闭。")
@@ -512,6 +566,8 @@ async def result(invitation_id: UUID, db: DbSession, account: Member) -> ResultO
         accepted_at=consent.accepted_at,
         scope=consent.scope,
         details=snapshot.calculation["relations"] if consent.scope == "details" else None,
+        coverage=snapshot.calculation.get("coverage") if consent.scope == "details" else None,
+        observation=observation(summary.counts),
         version=snapshot.version,
         counts=summary.counts,
         share_token=summary.token,

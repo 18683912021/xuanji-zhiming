@@ -2,15 +2,23 @@ export type Yao = 6 | 7 | 8 | 9
 export type Coin = 2 | 3
 export type CoinRound = [Coin, Coin, Coin]
 export type CastMethod = 'coins' | 'manual'
+export type RecordedMethod = CastMethod | 'mixed'
+export type CastCoins = (CoinRound | null)[]
 export interface LiuyaoResult {
   lines: Yao[]
-  coins?: CoinRound[]
-  method?: CastMethod
+  coins?: CastCoins
+  method?: RecordedMethod
   hexagram: string
   changedHexagram: string | null
   moving: number[]
   analysis?: LiuyaoAnalysis
 }
+export function castMethodLabel(result?: LiuyaoResult) {
+  if (result?.method === 'mixed') return '投钱与手录'
+  if (result?.method === 'manual') return '手动录入'
+  return result?.coins?.some(Boolean) ? '三钱模拟' : '按原记录回看'
+}
+
 export const yaoNames = ['初爻', '二爻', '三爻', '四爻', '五爻', '上爻'] as const
 export const yaoLabels: Record<Yao, string> = { 6: '老阴', 7: '少阳', 8: '少阴', 9: '老阳' }
 export const isYin = (value: Yao) => value % 2 === 0
@@ -63,7 +71,7 @@ export interface LiuyaoWireResult {
   changed_hexagram: string | null
   moving_lines: number[]
   lines: { name: string; value: Yao }[]
-  coins?: CoinRound[] | null
+  coins?: CastCoins | null
   analysis?: LiuyaoAnalysis
 }
 
@@ -94,7 +102,7 @@ export function castCoins() {
   return { coins, value: coins.reduce<number>((sum, coin) => sum + coin, 0) as Yao }
 }
 
-export function basicLiuyao(lines: Yao[], method?: CastMethod, coins?: CoinRound[]): LiuyaoResult {
+export function basicLiuyao(lines: Yao[], method?: RecordedMethod, coins?: CastCoins): LiuyaoResult {
   const moving = lines.flatMap((value, index) => isMoving(value) ? [index + 1] : [])
   return { lines, coins, method, moving, hexagram: hexagram(lines), changedHexagram: moving.length ? hexagram(changed(lines)) : null }
 }

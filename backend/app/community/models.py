@@ -73,6 +73,7 @@ class CommunityReport(Base):
     evidence: Mapped[dict] = mapped_column(JSON)
     status: Mapped[str] = mapped_column(String(16))
     decision: Mapped[str | None] = mapped_column(String(16))
+    review_log: Mapped[list | None] = mapped_column(JSON(none_as_null=True))
     reviewer_id: Mapped[UUID | None] = mapped_column(ForeignKey("accounts.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)

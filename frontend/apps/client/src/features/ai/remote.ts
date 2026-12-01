@@ -3,7 +3,7 @@ import { ApiError, api, identity, live, streamPost } from '../../shared/api'
 import { shallowRef } from 'vue'
 import { projectRole, type RoleSnapshot } from './privateRoles'
 import { readings, fetchReading } from '../divination/records'
-import { officialRoles, readingContext, sessions, type Message, type Role, type Session } from './state'
+import { officialRoles, readingContext, sessions, type Citation, type Message, type Role, type Session } from './state'
 
 interface ApiConversation {
   id: string
@@ -12,6 +12,7 @@ interface ApiConversation {
   reading_id: string | null
   dream_context?: DreamContext | null
   updated_at: string
+  latest_message?: string | null
   archived?: boolean
   role_snapshot?: RoleSnapshot
 }
@@ -25,16 +26,18 @@ interface ApiTurn {
   reply: { text: string; citations: NonNullable<Message['citations']>; follow_up: string | null
     points?: Message['points']; needs_input?: boolean } | null
   error_code: string | null
+  updated_at?: string
   task: 'general' | 'reading'
 }
 
 const fallbackKinds: Record<string, string[]> = {
-  astrologer: ['astro', 'match-astro', 'astro-transit'], tarot: ['tarot', 'daily'], diviner: ['liuyao', 'oracle', 'dice', 'book'],
+  astrologer: ['astro', 'match-astro', 'astro-transit', 'astro-daily'], tarot: ['tarot', 'daily'], diviner: ['liuyao', 'oracle', 'dice', 'book'],
   dream: ['dream'], report: ['astro', 'bazi', 'match-bazi', 'bazi-study', 'match-astro', 'astro-transit', 'advanced-astro'],
 }
 interface RemoteRole {
   id: string
   name: string
+  opening?: string
   scope: string
   reading_kinds: string[]
   reading_labels: string[]
@@ -62,7 +65,7 @@ function fromApi(value: ApiConversation, messages: Message[] = []): Session {
     id: value.id, roleId: snapshot?.id || value.role, roleSnapshot: snapshot,
     roleName: snapshot?.name || officialRoles.find((role) => role.id === value.role)?.name || value.role,
     title: value.title, context: readingContext(value.reading_id || undefined),
-    messages, updated: value.updated_at, online: true, archived: value.archived,
+    messages, updated: value.updated_at, latestMessage: value.latest_message || undefined, online: true, archived: value.archived,
     readingId: value.reading_id || undefined,
     dreamSourceRemoved: value.role === 'dream' && !!value.dream_context && !value.reading_id,
   }
@@ -79,7 +82,7 @@ function mapTurn(value: ApiTurn): Message {
   return {
     id: value.client_message_id, question: value.question,
     status: value.status, attempt: value.attempt_id, serverId: value.id, errorCode: value.error_code,
-    answer: value.reply?.text, citations, context, remote: true, task: value.task,
+    answer: value.reply?.text, citations, context, remote: true, task: value.task, updated: value.updated_at,
     points: value.reply?.points, followUp: value.reply?.follow_up, needsInput: value.reply?.needs_input,
   }
 }
@@ -139,17 +142,22 @@ export async function getRemoteTurn(conversation: string, message: string) {
   return mapTurn(await api<ApiTurn>('/ai/conversations/' + conversation + '/turns/' + message))
 }
 
+export async function getTurnCitation(conversation: string, message: string, source: string) {
+  return api<Citation>('/ai/conversations/' + conversation + '/turns/' + message + '/citation?source_id=' + encodeURIComponent(source))
+}
+
 export async function stopRemoteTurn(conversation: string, message: Message) {
   return mapTurn(await api<ApiTurn>('/ai/conversations/' + conversation + '/turns/' + message.id + '/stop', {
     method: 'PUT', body: { attempt_id: message.attempt },
   }))
 }
 
-export async function newRemoteSession(role: Role, readingId?: string, dreamContext?: DreamContext) {
+export async function newRemoteSession(role: Role, readingId?: string, dreamContext?: DreamContext, key?: string) {
   const owner = identity.value?.id
   const item = await api<ApiConversation>('/ai/conversations', {
-    method: 'POST', body: {
+    method: 'POST', key, body: {
       role: role.domain || role.id, private_role_id: role.privateRole ? role.id : undefined,
+      private_role_version: role.privateRole ? role.version : undefined,
       reading_id: readingId, dream_context: dreamContext, title: readingContext(readingId)?.title,
     },
   })
@@ -179,6 +187,7 @@ export function sendRemoteTurn(
     client_message_id: message.id,
     text: message.question,
     task: message.task || 'general',
+    reference_reading_id: message.task === 'reading' ? session.readingId || null : undefined,
     retry: Boolean(message.remote),
   }, (event, wire) => {
     if (identity.value?.id === owner) onEvent(event, mapTurn(wire), wire.error_code)

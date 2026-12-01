@@ -28,6 +28,7 @@
     {
       "sign": "aries", "cycle": "week", "start": "2026-11-30", "revision": 1, "primary_topic": "work",
       "published_at": "2026-11-29T02:00:00Z",
+      "review_points": [{"label": "周末核对", "content": "周五核对那份交付物能否独立使用，留下一个还需补齐的地方。"}],
       "sections": {
         "general": "这一周横跨两个月。给上月留出一点收尾时间，再有意识地挑一件新任务开工。",
         "love": "找一个较少干扰的时间聊近期的安排，把希望对方配合的事说得更具体。",
@@ -52,6 +53,7 @@
     {
       "sign": "aries", "cycle": "year", "start": "2026-01-01", "revision": 1, "primary_topic": "work",
       "published_at": "2026-01-01T00:00:00Z",
+      "review_points": [{"label": "1–6 月", "content": "先选一件值得试的小事，记下完成后的感受和成本。"}, {"label": "7–12 月", "content": "回看哪次主动推进有了可见成果，决定哪些方式值得继续。"}],
       "sections": {
         "general": "把全年目标写成可以复盘的过程。每个季度检查一次动力和资源是否还匹配，再挑下一段想验证的事。",
         "love": "在关系的重要节点，有意识地重谈彼此对时间、承诺和独处的需要。",
@@ -63,6 +65,7 @@
     {
       "sign": "taurus", "cycle": "week", "start": "2026-11-30", "revision": 1, "primary_topic": "love",
       "published_at": "2026-11-29T02:00:00Z",
+      "review_points": [{"label": "周末核对", "content": "周末回看哪段安排最稳，写下它具体节省了哪一步。"}],
       "sections": {
         "general": "重新看一眼过去一周真正带来安稳感的安排，留下其中最容易继续的一个。",
         "love": "用一次顺路的见面或日常小事表达关心，让安排尊重双方的节奏。",
@@ -97,6 +100,7 @@
     {
       "sign": "aries", "cycle": "month", "start": "2026-12-01", "revision": 1, "primary_topic": "work",
       "published_at": "2026-11-30T16:00:00Z",
+      "review_points": [{"label": "月底复盘", "content": "月末比较每周记录，留下一个可重复的开工动作。"}],
       "sections": {
         "general": "十二月把冲劲用在一件能交付的事上，提前定好做到哪里算完成。",
         "love": "一起挑一件双方都期待的年末小事，再讨论谁来安排。",
@@ -130,6 +134,7 @@
     {
       "sign": "taurus", "cycle": "month", "start": "2026-12-01", "revision": 1, "primary_topic": "wealth",
       "published_at": "2026-11-30T16:00:00Z",
+      "review_points": [{"label": "月底复盘", "content": "月底对照固定安排与实际使用，划掉一个成本大于收益的环节。"}],
       "sections": {
         "general": "十二月为生活留几处稳定支点，从睡前收尾和支出归类选一项做起。",
         "love": "和亲近的人约定忙碌时怎样报平安，免得用猜测补空白。",
@@ -141,6 +146,7 @@
     {
       "sign": "taurus", "cycle": "year", "start": "2026-01-01", "revision": 1, "primary_topic": "wealth",
       "published_at": "2026-11-30T16:00:00Z",
+      "review_points": [{"label": "1–6 月", "content": "先列两项稳定支出或投入，看看哪些真正支撑生活。"}, {"label": "7–12 月", "content": "用同一口径比较前后投入，为能长期维持的节奏预留资源。"}],
       "sections": {
         "general": "今年复盘的重点是哪些投入带来了长期安稳，哪些只是在维持旧习惯。",
         "love": "谈长期相处时核对金钱、时间和独处三个实际问题。",
@@ -174,6 +180,7 @@
     {
       "sign": "gemini", "cycle": "week", "start": "2026-11-30", "revision": 1, "primary_topic": "social",
       "published_at": "2026-11-30T16:00:00Z",
+      "review_points": [{"label": "周末核对", "content": "周五挑一条已验证的信息，请相关人复述同一个理解。"}],
       "sections": {
         "general": "这周轮流处理收集和输出，周中找一个时间把已知的事交代清楚。",
         "love": "用一次短谈话约定下周见面的时间，留下调整余地。",
@@ -185,6 +192,7 @@
     {
       "sign": "gemini", "cycle": "month", "start": "2026-12-01", "revision": 1, "primary_topic": "social",
       "published_at": "2026-11-30T16:00:00Z",
+      "review_points": [{"label": "月底复盘", "content": "月底回看一次靠书面确认减少返工的经历，把做法留给下月。"}],
       "sections": {
         "general": "十二月适合整理今年学过的东西，选一个主题写成别人也能用的笔记。",
         "love": "遇到反复出现的误会时，先核对双方是否在谈同一件事。",
@@ -196,6 +204,7 @@
     {
       "sign": "gemini", "cycle": "year", "start": "2026-01-01", "revision": 1, "primary_topic": "social",
       "published_at": "2026-11-30T16:00:00Z",
+      "review_points": [{"label": "1–6 月", "content": "每月留一个已核实的判断，写明它怎样改变了决定。"}, {"label": "7–12 月", "content": "挑三条依然有效的判断，整理成可查阅的短笔记。"}],
       "sections": {
         "general": "今年的收获可以用三个实际成果回顾，选出明年值得继续深挖的一项。",
         "love": "用共同经历讨论彼此的需要，从真实例子开始。",
@@ -229,6 +238,7 @@
     {
       "sign": "cancer", "cycle": "week", "start": "2026-11-30", "revision": 1, "primary_topic": "love",
       "published_at": "2026-11-30T16:00:00Z",
+      "review_points": [{"label": "周末核对", "content": "周末问问自己哪次休息真正恢复了精力，把时段记下来。"}],
       "sections": {
         "general": "这周先稳住作息与优先事项，再决定要不要为别人加一项安排。",
         "love": "谈家庭或同住的安排时，明确哪件事谁负责。",
@@ -240,6 +250,7 @@
     {
       "sign": "cancer", "cycle": "month", "start": "2026-12-01", "revision": 1, "primary_topic": "love",
       "published_at": "2026-11-30T16:00:00Z",
+      "review_points": [{"label": "月底复盘", "content": "月末把照顾别人与照顾自己的时间分开看，调整最紧的一处。"}],
       "sections": {
         "general": "十二月给家人、朋友和自己各留下可负担的时间，从一项固定安排开始。",
         "love": "节日心意不必靠排满日程表达，可以一起决定最想保留的仪式。",
@@ -251,6 +262,7 @@
     {
       "sign": "cancer", "cycle": "year", "start": "2026-01-01", "revision": 1, "primary_topic": "love",
       "published_at": "2026-11-30T16:00:00Z",
+      "review_points": [{"label": "1–6 月", "content": "记录一次主动提出需要的经历，看对方怎样回应。"}, {"label": "7–12 月", "content": "回访最消耗精力的安排，留下一项自己能承担的边界。"}],
       "sections": {
         "general": "今年回顾哪些关系让你得到支持，给双方都承受得住的照顾方式留下空间。",
         "love": "把关心和代替对方做决定分开，特别是重复发生的事。",
@@ -284,6 +296,7 @@
     {
       "sign": "leo", "cycle": "week", "start": "2026-11-30", "revision": 1, "primary_topic": "work",
       "published_at": "2026-11-30T16:00:00Z",
+      "review_points": [{"label": "周末核对", "content": "周内请一个可靠的人说出作品最清楚的部分，记录原话。"}],
       "sections": {
         "general": "这周挑一个值得展示的进展，分清成果已经完成和仍需帮助的部分。",
         "love": "约定一件互相鼓励的小事，最后让双方都说说感受。",
@@ -295,6 +308,7 @@
     {
       "sign": "leo", "cycle": "month", "start": "2026-12-01", "revision": 1, "primary_topic": "work",
       "published_at": "2026-11-30T16:00:00Z",
+      "review_points": [{"label": "月底复盘", "content": "月底对照两次表达得到的具体反馈，决定下回保留哪种形式。"}],
       "sections": {
         "general": "十二月把掌声还给实际贡献，也给自己留一份具体的成果记录。",
         "love": "把期待中的年末约会写成两三个选择，请双方一起定。",
@@ -306,6 +320,7 @@
     {
       "sign": "leo", "cycle": "year", "start": "2026-01-01", "revision": 1, "primary_topic": "work",
       "published_at": "2026-11-30T16:00:00Z",
+      "review_points": [{"label": "1–6 月", "content": "选择一个表达场合，先测试对方能否抓到你想说的重点。"}, {"label": "7–12 月", "content": "重看获得具体反馈的作品，选一份整理成阶段成果。"}],
       "sections": {
         "general": "今年的复盘先问自己哪些成果即使无人喝彩也愿意继续做。",
         "love": "回想什么时候彼此最能坦白表达，把条件讲清再讨论下一步。",
@@ -339,6 +354,7 @@
     {
       "sign": "virgo", "cycle": "week", "start": "2026-11-30", "revision": 1, "primary_topic": "work",
       "published_at": "2026-11-30T16:00:00Z",
+      "review_points": [{"label": "周末核对", "content": "周末按约定的检查项走一遍，记下一处最常返工的原因。"}],
       "sections": {
         "general": "这周把反复出现的小错归成一类，安排一次能减少返工的改动。",
         "love": "讨论分工前问清双方最多能承担多少。",
@@ -350,6 +366,7 @@
     {
       "sign": "virgo", "cycle": "month", "start": "2026-12-01", "revision": 1, "primary_topic": "work",
       "published_at": "2026-11-30T16:00:00Z",
+      "review_points": [{"label": "月底复盘", "content": "月底用实际时间比较调整前后的流程，只保留省力的一步。"}],
       "sections": {
         "general": "十二月的整理从反复拖慢你的一个步骤开始，月底用实际耗时复盘。",
         "love": "尝试用一项实际分担代替反复提醒，并询问效果。",
@@ -361,6 +378,7 @@
     {
       "sign": "virgo", "cycle": "year", "start": "2026-01-01", "revision": 1, "primary_topic": "work",
       "published_at": "2026-11-30T16:00:00Z",
+      "review_points": [{"label": "1–6 月", "content": "给一个重复流程记录基线，先观察哪一步占时最多。"}, {"label": "7–12 月", "content": "对照原始记录复查改动后花了多久，把有效做法写成清单。"}],
       "sections": {
         "general": "今年区分要求高带来的质量和反复检查带来的耗时，明确哪一类投入值得继续。",
         "love": "对双方都反复介意的习惯，商量可观察的改变。",
@@ -394,6 +412,7 @@
     {
       "sign": "libra", "cycle": "week", "start": "2026-11-30", "revision": 1, "primary_topic": "love",
       "published_at": "2026-11-30T16:00:00Z",
+      "review_points": [{"label": "周末核对", "content": "到周末核对两方是否能复述同一个约定，补上没说清的分工。"}],
       "sections": {
         "general": "这周把公平落到可以看见的分工上，检查时间、成本和选择权。",
         "love": "用共同日历安排彼此都能接受的时间，也保留各自的独处。",
@@ -405,6 +424,7 @@
     {
       "sign": "libra", "cycle": "month", "start": "2026-12-01", "revision": 1, "primary_topic": "love",
       "published_at": "2026-11-30T16:00:00Z",
+      "review_points": [{"label": "月底复盘", "content": "月底确认哪次协商解决了重复争议，留下对应的沟通步骤。"}],
       "sections": {
         "general": "十二月减少需要不停协商的开放选项，优先完成有共同意愿的一件事。",
         "love": "在年末活动前问清两人最期待保留的部分，把其余留成备选。",
@@ -416,6 +436,7 @@
     {
       "sign": "libra", "cycle": "year", "start": "2026-01-01", "revision": 1, "primary_topic": "love",
       "published_at": "2026-11-30T16:00:00Z",
+      "review_points": [{"label": "1–6 月", "content": "挑一项常需协调的任务，记录双方真正重视的条件。"}, {"label": "7–12 月", "content": "把行得通的约定再确认一次，为仍有争议的事项约下一次对话。"}],
       "sections": {
         "general": "今年回顾哪些妥协让合作更稳，哪些让自己的实际需求一直没有被看见。",
         "love": "选择一件仍会重复出现的分歧，约定一种新的讨论顺序。",
@@ -449,6 +470,7 @@
     {
       "sign": "scorpio", "cycle": "week", "start": "2026-11-30", "revision": 1, "primary_topic": "social",
       "published_at": "2026-11-30T16:00:00Z",
+      "review_points": [{"label": "周末核对", "content": "周末回看哪次直接确认减少了猜测，记录对方明确说过什么。"}],
       "sections": {
         "general": "这周在深入投入前确认谁有决定权、谁需要知情，以及何时复盘。",
         "love": "遇到没说完的议题时约一个合适的时间再谈。",
@@ -460,6 +482,7 @@
     {
       "sign": "scorpio", "cycle": "month", "start": "2026-12-01", "revision": 1, "primary_topic": "social",
       "published_at": "2026-11-30T16:00:00Z",
+      "review_points": [{"label": "月底复盘", "content": "月底挑一个边界说清后的例子，核对双方是否按约定行事。"}],
       "sections": {
         "general": "十二月先处理一个拖得最久、已具备解决条件的问题，再为新事腾出空间。",
         "love": "给在意的话题选一个不会匆忙结束的讨论时段。",
@@ -471,6 +494,7 @@
     {
       "sign": "scorpio", "cycle": "year", "start": "2026-01-01", "revision": 1, "primary_topic": "social",
       "published_at": "2026-11-30T16:00:00Z",
+      "review_points": [{"label": "1–6 月", "content": "选一件需要信任的事，先列清可核实的事实。"}, {"label": "7–12 月", "content": "回看哪条边界确实减少了反复解释，决定保留或调整措辞。"}],
       "sections": {
         "general": "今年的检视从两件事开始，哪些投入值得继续，哪些已经超出你愿意承担的范围。",
         "love": "回顾一次互相信任的行动，试着复用其中可直接商量的做法。",
@@ -504,6 +528,7 @@
     {
       "sign": "sagittarius", "cycle": "week", "start": "2026-11-30", "revision": 1, "primary_topic": "work",
       "published_at": "2026-11-30T16:00:00Z",
+      "review_points": [{"label": "周末核对", "content": "周末把一次尝试的结果写成三句话，再选愿意继续验证的方向。"}],
       "sections": {
         "general": "这周给新鲜想法定一条主线，其余放到下周再确认。",
         "love": "约一次双方都感兴趣的活动，并约定如果改期怎么办。",
@@ -515,6 +540,7 @@
     {
       "sign": "sagittarius", "cycle": "month", "start": "2026-12-01", "revision": 1, "primary_topic": "work",
       "published_at": "2026-11-30T16:00:00Z",
+      "review_points": [{"label": "月底复盘", "content": "月底比较两条学习路径的实际成果，把预算留给更有所得的那条。"}],
       "sections": {
         "general": "十二月选一件今年想过却没试过的事，用能控制投入的小步骤开始。",
         "love": "年底共同安排先确认预算与体力，再选活动强度。",
@@ -526,6 +552,7 @@
     {
       "sign": "sagittarius", "cycle": "year", "start": "2026-01-01", "revision": 1, "primary_topic": "work",
       "published_at": "2026-11-30T16:00:00Z",
+      "review_points": [{"label": "1–6 月", "content": "挑一个想验证的方向，给第一次实践定一个完成标准。"}, {"label": "7–12 月", "content": "整理已完成的练习、行程或交流，选择值得深入的一个方向。"}],
       "sections": {
         "general": "今年回看哪些新尝试改变了你做事的方法，留下可以继续累积的一个方向。",
         "love": "聊个人成长时同步彼此希望共享和自行探索的范围。",
@@ -559,6 +586,7 @@
     {
       "sign": "capricorn", "cycle": "week", "start": "2026-11-30", "revision": 1, "primary_topic": "work",
       "published_at": "2026-11-30T16:00:00Z",
+      "review_points": [{"label": "周末核对", "content": "周五检查最重要的一步是否交付，延误时明确哪一步要挪到下周。"}],
       "sections": {
         "general": "这周把目标、责任和截止时间摆在一起，先做最影响下一环的一项。",
         "love": "共同生活的计划要分清同意和真正能长期坚持。",
@@ -570,6 +598,7 @@
     {
       "sign": "capricorn", "cycle": "month", "start": "2026-12-01", "revision": 1, "primary_topic": "work",
       "published_at": "2026-11-30T16:00:00Z",
+      "review_points": [{"label": "月底复盘", "content": "月底核对结果与承诺表，留下对下一月影响最大的一件事。"}],
       "sections": {
         "general": "十二月先结清最能影响明年安排的几件事，其他事项写明状态即可。",
         "love": "讨论年末家务或照料时，先把可执行的分工做清楚。",
@@ -581,6 +610,7 @@
     {
       "sign": "capricorn", "cycle": "year", "start": "2026-01-01", "revision": 1, "primary_topic": "work",
       "published_at": "2026-11-30T16:00:00Z",
+      "review_points": [{"label": "1–6 月", "content": "把长期目标拆成能独立检查的产物，保留完成日期。"}, {"label": "7–12 月", "content": "按同一标准比较各阶段成果，给仍然重要的目标补上资源。"}],
       "sections": {
         "general": "今年的总结看哪些责任带来了可见成果，哪些可以授权或取消。",
         "love": "检查长期约定是否仍和现实可用时间匹配。",
@@ -614,6 +644,7 @@
     {
       "sign": "aquarius", "cycle": "week", "start": "2026-11-30", "revision": 1, "primary_topic": "social",
       "published_at": "2026-11-30T16:00:00Z",
+      "review_points": [{"label": "周末核对", "content": "周末让一位协作者试走新的步骤，记下卡住的那一处。"}],
       "sections": {
         "general": "这周把独立思考和共同实施分开，选一个能让别人一起试的步骤。",
         "love": "计划各自活动时，也约定共同相处的时间。",
@@ -625,6 +656,7 @@
     {
       "sign": "aquarius", "cycle": "month", "start": "2026-12-01", "revision": 1, "primary_topic": "social",
       "published_at": "2026-11-30T16:00:00Z",
+      "review_points": [{"label": "月底复盘", "content": "月底核对一次试验是否减少了大家的重复劳动，再决定要不要推广。"}],
       "sections": {
         "general": "十二月挑一个确实解决了问题的新做法，把数据和他人反馈留在一起。",
         "love": "给关系中的新安排留试行期限和双方反馈的机会。",
@@ -636,6 +668,7 @@
     {
       "sign": "aquarius", "cycle": "year", "start": "2026-01-01", "revision": 1, "primary_topic": "social",
       "published_at": "2026-11-30T16:00:00Z",
+      "review_points": [{"label": "1–6 月", "content": "选一个可逆的小改动，从一位使用者那里收集实际反馈。"}, {"label": "7–12 月", "content": "回访仍在使用的方法，记录团队省下的时间或新遇到的负担。"}],
       "sections": {
         "general": "今年回看改变流程的想法中，哪些确实让使用者更轻松。",
         "love": "讨论长期独处与陪伴的节奏，用具体频率减少猜测。",
@@ -669,6 +702,7 @@
     {
       "sign": "pisces", "cycle": "week", "start": "2026-11-30", "revision": 1, "primary_topic": "love",
       "published_at": "2026-11-30T16:00:00Z",
+      "review_points": [{"label": "周末核对", "content": "周末回看哪种表达确实让对方理解了你，用一句话记下。"}],
       "sections": {
         "general": "这周为情绪、创作和实际交付各留一小段独立时间。",
         "love": "两人可以选择一个不用赶进度的短时段慢慢说。",
@@ -680,6 +714,7 @@
     {
       "sign": "pisces", "cycle": "month", "start": "2026-12-01", "revision": 1, "primary_topic": "love",
       "published_at": "2026-11-30T16:00:00Z",
+      "review_points": [{"label": "月底复盘", "content": "月底整理留下印象的想法，给最愿意实践的一条排具体时段。"}],
       "sections": {
         "general": "十二月给反复出现的灵感做一次取舍，保留在现实里愿意试的那一个。",
         "love": "分享年末的感受时，把期待说成对方听得懂的小请求。",
@@ -691,12 +726,392 @@
     {
       "sign": "pisces", "cycle": "year", "start": "2026-01-01", "revision": 1, "primary_topic": "love",
       "published_at": "2026-11-30T16:00:00Z",
+      "review_points": [{"label": "1–6 月", "content": "把最常出现的一条直觉写成可以观察的具体情形。"}, {"label": "7–12 月", "content": "重读前半年的记录，区分已有实际进展的愿望和仍需留白的部分。"}],
       "sections": {
         "general": "今年回顾哪些生活条件让你更容易创作或休息，明年继续保留其中一项。",
         "love": "识别高兴陪伴和因内疚答应的差别，讨论相处边界。",
         "social": "优先维系彼此能拒绝也能得到支持的关系。",
         "work": "给正在培养的技能留固定练习时段，用小作品观察变化。",
         "wealth": "复盘为安慰或心意付出的开支，留出可承受的范围。"
+      }
+    },
+    {
+      "sign": "aries",
+      "cycle": "day",
+      "start": "2026-12-01",
+      "revision": 2,
+      "primary_topic": "work",
+      "published_at": "2026-12-01T00:00:00Z",
+      "sections": {
+        "general": "月初先选一个每天愿意留十分钟的小目标。给它定一个固定的开始时间。",
+        "love": "如果有一件小事想和对方一起做，可以先询问彼此方便的时间。",
+        "social": "问候一位许久没联系的人时，从你确实记得的共同经历说起。",
+        "work": "只挑两件值得在本周交付的任务，其余集中放到候选清单。",
+        "wealth": "在计划新的采购前，先盘点手里已有且还能继续使用的物品。"
+      },
+      "cultural": {
+        "color": "暖杏",
+        "number": 2
+      }
+    },
+    {
+      "sign": "aries",
+      "cycle": "day",
+      "start": "2026-12-03",
+      "revision": 1,
+      "published_at": "2026-12-01T16:00:00Z",
+      "primary_topic": "work",
+      "sections": {
+        "general": "把最容易卡住的任务先做十分钟，停下来记下下一步。",
+        "love": "提一件当天就能一起完成的小事。",
+        "social": "回答前先问清对方要建议还是帮忙。",
+        "work": "上午先确认交付的验收条件，再开工。",
+        "wealth": "把想加购的东西留到晚一点再决定。"
+      }
+    },
+    {
+      "sign": "taurus",
+      "cycle": "day",
+      "start": "2026-12-03",
+      "revision": 1,
+      "published_at": "2026-12-01T16:00:00Z",
+      "primary_topic": "wealth",
+      "sections": {
+        "general": "把一项固定安排提前准备好，给自己留一段从容的时间。",
+        "love": "找个两个人都方便的时段好好吃顿饭。",
+        "social": "把借出的物品和归还时间确认一次。",
+        "work": "先用熟悉的方法完成一份需要稳定质量的任务。",
+        "wealth": "对照账单看一项服务是否仍常用。"
+      }
+    },
+    {
+      "sign": "gemini",
+      "cycle": "day",
+      "start": "2026-12-03",
+      "revision": 1,
+      "published_at": "2026-12-01T16:00:00Z",
+      "primary_topic": "social",
+      "sections": {
+        "general": "把零散的三条消息整理成一条清楚的更新，再发给相关人。",
+        "love": "聊到两人的安排时，把具体日期一起写下来。",
+        "social": "遇到转述先找原消息，补上遗漏的背景。",
+        "work": "把待解决的问题写在任务标题里。",
+        "wealth": "比较两个方案时确认它们包含同样的服务。"
+      }
+    },
+    {
+      "sign": "cancer",
+      "cycle": "day",
+      "start": "2026-12-03",
+      "revision": 1,
+      "published_at": "2026-12-01T16:00:00Z",
+      "primary_topic": "love",
+      "sections": {
+        "general": "安排一段能让自己安静下来的时间，并提前告诉需要协调的人。",
+        "love": "直接说出你希望对方怎样支持你。",
+        "social": "答应邀约前先看看自己的精力和时间。",
+        "work": "专注做完一个有明确结束点的步骤。",
+        "wealth": "把必要开支和临时心情消费分开记。"
+      }
+    },
+    {
+      "sign": "leo",
+      "cycle": "day",
+      "start": "2026-12-03",
+      "revision": 1,
+      "published_at": "2026-12-01T16:00:00Z",
+      "primary_topic": "work",
+      "sections": {
+        "general": "选一个想表达的观点，先用一句具体例子说明它。",
+        "love": "问对方最近最想和你一起做哪件小事。",
+        "social": "给一位合作者说出你确实看到的贡献。",
+        "work": "把作品发给一位愿意提供具体意见的人。",
+        "wealth": "动用额外预算前说清这笔钱要解决的问题。"
+      }
+    },
+    {
+      "sign": "virgo",
+      "cycle": "day",
+      "start": "2026-12-03",
+      "revision": 1,
+      "published_at": "2026-12-01T16:00:00Z",
+      "primary_topic": "work",
+      "sections": {
+        "general": "只改一处反复拖慢你的流程，记录改动前后分别花多久。",
+        "love": "把希望一起调整的一件小事说清楚。",
+        "social": "更新共享清单时，标出哪些要别人接手。",
+        "work": "把最常漏掉的核对动作放进提交前的步骤。",
+        "wealth": "记下一项金额小却重复的开支。"
+      }
+    },
+    {
+      "sign": "libra",
+      "cycle": "day",
+      "start": "2026-12-03",
+      "revision": 1,
+      "published_at": "2026-12-01T16:00:00Z",
+      "primary_topic": "social",
+      "sections": {
+        "general": "找一个需要协调的约定，写下双方都能接受的时间与分工。",
+        "love": "问问对方现在最在意的是陪伴还是空间。",
+        "social": "两位协作者意见不同时，先确认共同目标。",
+        "work": "为有争议的两条方案列出同一条判断标准。",
+        "wealth": "共同付款前确认费用分别由谁承担。"
+      }
+    },
+    {
+      "sign": "scorpio",
+      "cycle": "day",
+      "start": "2026-12-03",
+      "revision": 1,
+      "published_at": "2026-12-01T16:00:00Z",
+      "primary_topic": "social",
+      "sections": {
+        "general": "只处理一件需要说清的边界，用事实和一个明确请求开头。",
+        "love": "把希望彼此保密的事情先讲清范围。",
+        "social": "对含混承诺再问一句具体什么时候回应。",
+        "work": "把能分享的材料范围提前写给协作者。",
+        "wealth": "过一遍需要续费的项目，先确认取消条件。"
+      }
+    },
+    {
+      "sign": "sagittarius",
+      "cycle": "day",
+      "start": "2026-12-03",
+      "revision": 1,
+      "published_at": "2026-12-01T16:00:00Z",
+      "primary_topic": "work",
+      "sections": {
+        "general": "挑一个还停在想法里的计划，做一次二十分钟的小试并记下结果。",
+        "love": "询问对方是否愿意一起试一个新去处。",
+        "social": "约定在开始前彼此都能说出完成标准。",
+        "work": "用一个最小练习验证新工具是否顺手。",
+        "wealth": "比较尝试用的小额方案与长期价格。"
+      }
+    },
+    {
+      "sign": "capricorn",
+      "cycle": "day",
+      "start": "2026-12-03",
+      "revision": 1,
+      "published_at": "2026-12-01T16:00:00Z",
+      "primary_topic": "work",
+      "sections": {
+        "general": "定下一项当天必须完成的交付，把别的事项移到后续清单。",
+        "love": "把最近忙碌的原因说清，并留出可兑现的一段相处时间。",
+        "social": "遇到分工临时变化，明确谁来更新其他人。",
+        "work": "把交付拆成可以各自检查的两个部分。",
+        "wealth": "优先核对已承诺的费用和扣款日期。"
+      }
+    },
+    {
+      "sign": "aquarius",
+      "cycle": "day",
+      "start": "2026-12-03",
+      "revision": 1,
+      "published_at": "2026-12-01T16:00:00Z",
+      "primary_topic": "social",
+      "sections": {
+        "general": "想改进一个共同做法时，先请一位实际使用的人试一遍。",
+        "love": "各自说一个愿意保留的日常习惯。",
+        "social": "把建议写成一个可以拒绝的邀请。",
+        "work": "测试改变一个步骤后的实际耗时。",
+        "wealth": "共享资源前确认后续维护成本如何分担。"
+      }
+    },
+    {
+      "sign": "pisces",
+      "cycle": "day",
+      "start": "2026-12-03",
+      "revision": 1,
+      "published_at": "2026-12-01T16:00:00Z",
+      "primary_topic": "love",
+      "sections": {
+        "general": "把脑中最清楚的一个念头写下来，给它配一件当天做得到的小事。",
+        "love": "不确定对方心情时，用一个开放问题直接询问。",
+        "social": "倾听时问清对方希望被听见还是共同想办法。",
+        "work": "把散落的想法放到一个可回看的地方。",
+        "wealth": "把冲动想买的物品记在清单上，过一天再看。"
+      }
+    },
+    {
+      "sign": "aries",
+      "cycle": "day",
+      "start": "2026-12-02",
+      "revision": 2,
+      "primary_topic": "work",
+      "published_at": "2026-12-01T00:00:00Z",
+      "sections": {
+        "general": "先做一件能马上验收的小事，把行动的劲头用在收尾上。",
+        "love": "提议见面时只抛出一个具体时间，给彼此留改期的余地。",
+        "social": "加入讨论前先问清大家要做决定，还是只交换想法。",
+        "work": "把已经开头、当天能结束的任务安排在最早一段专注时间。",
+        "wealth": "给临时想买的东西写一个用途，没用途就先不下单。"
+      }
+    },
+    {
+      "sign": "taurus",
+      "cycle": "day",
+      "start": "2026-12-02",
+      "revision": 2,
+      "primary_topic": "wealth",
+      "published_at": "2026-12-01T00:00:00Z",
+      "sections": {
+        "general": "给熟悉的安排试一个小变化，保留原方案作为退路。",
+        "love": "如果同一约会方式已经没新鲜感，可以轮流提一个简单替代。",
+        "social": "对陌生邀约先问地点、时长或参与人，知道范围再决定。",
+        "work": "把新办法用在一件低风险的小事上，和原来的耗时对照。",
+        "wealth": "遇到折扣时先看日常使用频率，低频物品考虑借用。"
+      }
+    },
+    {
+      "sign": "gemini",
+      "cycle": "day",
+      "start": "2026-12-02",
+      "revision": 2,
+      "primary_topic": "social",
+      "published_at": "2026-12-01T00:00:00Z",
+      "sections": {
+        "general": "给一个新想法安排短试验，结束时只记最值得保留的一点。",
+        "love": "想开启轻松的话题，可以分享一段让你想起对方的真实小事。",
+        "social": "有人给多条消息时，先单独回应最需要确认的一条。",
+        "work": "先交一份粗稿，约定只收一个维度的反馈再修改。",
+        "wealth": "把好奇想买的东西放进待购列表，第二天再判断。"
+      }
+    },
+    {
+      "sign": "cancer",
+      "cycle": "day",
+      "start": "2026-12-02",
+      "revision": 2,
+      "primary_topic": "love",
+      "published_at": "2026-12-01T00:00:00Z",
+      "sections": {
+        "general": "留下一段不需要回应消息的时间，给自己找回节奏。",
+        "love": "和亲近的人交代何时有空聊，比一直勉强回复更清楚。",
+        "social": "不想答应的忙可以体面拒绝，再告诉对方你能帮到哪里。",
+        "work": "安排一项能独立收尾的任务，遇到卡点再集中问。",
+        "wealth": "翻一下家里已有的日用品，补货时只买确实缺的东西。"
+      }
+    },
+    {
+      "sign": "leo",
+      "cycle": "day",
+      "start": "2026-12-02",
+      "revision": 2,
+      "primary_topic": "work",
+      "published_at": "2026-12-01T00:00:00Z",
+      "sections": {
+        "general": "让同伴先说期待，再决定自己希望承担多显眼的角色。",
+        "love": "主动邀约之前问问对方现在喜欢怎样相处。",
+        "social": "把感谢落到具体贡献上，也让沉默的参与者被看见。",
+        "work": "给想呈现的方案安排一次短演练，检查重点是否一听就懂。",
+        "wealth": "想为场合买新物品时，先试着用现有搭配替代。"
+      }
+    },
+    {
+      "sign": "virgo",
+      "cycle": "day",
+      "start": "2026-12-02",
+      "revision": 2,
+      "primary_topic": "work",
+      "published_at": "2026-12-01T00:00:00Z",
+      "sections": {
+        "general": "带着两条核对项试一个更简单的办法，记录效果再决定保留。",
+        "love": "一次只沟通一个容易引起摩擦的日常习惯。",
+        "social": "别人反复临时改约时，提出明确的提前通知时间。",
+        "work": "将工作清单中的检查与执行分开，避免边做边返工。",
+        "wealth": "把复杂优惠算成同一单位的总价再比较。"
+      }
+    },
+    {
+      "sign": "libra",
+      "cycle": "day",
+      "start": "2026-12-02",
+      "revision": 2,
+      "primary_topic": "love",
+      "published_at": "2026-12-01T00:00:00Z",
+      "sections": {
+        "general": "用一个可撤回的决定结束反复犹豫，约定什么时候回看。",
+        "love": "共同计划卡住时先试一个短版本，而不是推迟所有安排。",
+        "social": "听完双方陈述后复述共同点，分歧留在明确的问题上。",
+        "work": "把需要批准的决定与自己能先执行的事分开。",
+        "wealth": "想买两件相似物品时，先选真正满足主要用途的一件。"
+      }
+    },
+    {
+      "sign": "scorpio",
+      "cycle": "day",
+      "start": "2026-12-02",
+      "revision": 2,
+      "primary_topic": "social",
+      "published_at": "2026-12-01T00:00:00Z",
+      "sections": {
+        "general": "选一个能把边界说清楚的时刻，不用等到压力积累才开口。",
+        "love": "解释自己重视什么，而不是要求对方猜到你的态度。",
+        "social": "暂时不想透露的事情只说明能分享的范围即可。",
+        "work": "给一项保密或责任敏感的任务确认访问人和交付方式。",
+        "wealth": "复核一项长期承诺的变更、取消和退款条件。"
+      }
+    },
+    {
+      "sign": "sagittarius",
+      "cycle": "day",
+      "start": "2026-12-02",
+      "revision": 2,
+      "primary_topic": "work",
+      "published_at": "2026-12-01T00:00:00Z",
+      "sections": {
+        "general": "把想探索的方向放进一段有终点的小行动，而不是同时开几条线。",
+        "love": "讨论共同计划时，先让彼此都说最愿意试的一个选项。",
+        "social": "分享经验时留出对方根据自己情况调整的余地。",
+        "work": "安排一个短学习段，用小作业检验是否真的吸收。",
+        "wealth": "选择体验类消费，先看看一次试用比长期预约是否更合适。"
+      }
+    },
+    {
+      "sign": "capricorn",
+      "cycle": "day",
+      "start": "2026-12-02",
+      "revision": 2,
+      "primary_topic": "work",
+      "published_at": "2026-12-01T00:00:00Z",
+      "sections": {
+        "general": "把一件自己一直扛着的事分出可交接的部分。",
+        "love": "告诉亲近的人哪项帮助最能减轻你现在的负担。",
+        "social": "讨论合作时把负责人和最终决定人区分开。",
+        "work": "用两三条步骤把任务交给他人，约定何时回来检查。",
+        "wealth": "比较长周期支出的月度负担和提前解除条件。"
+      }
+    },
+    {
+      "sign": "aquarius",
+      "cycle": "day",
+      "start": "2026-12-02",
+      "revision": 2,
+      "primary_topic": "social",
+      "published_at": "2026-12-01T00:00:00Z",
+      "sections": {
+        "general": "用一个真实反馈验证想法，先听别人哪里不会用。",
+        "love": "如果彼此的空间需求不同，可以约定一个信号来说明状态。",
+        "social": "在不同意见里圈出共同关心的问题。",
+        "work": "先做一个别人能参与的版本，避免等成品再收反馈。",
+        "wealth": "看到新工具折扣先检查是否与现有功能重叠。"
+      }
+    },
+    {
+      "sign": "pisces",
+      "cycle": "day",
+      "start": "2026-12-02",
+      "revision": 2,
+      "primary_topic": "love",
+      "published_at": "2026-12-01T00:00:00Z",
+      "sections": {
+        "general": "在帮助别人之前确认自己的余量，给承诺写上明确时限。",
+        "love": "感到没有被理解时，可以先描述具体发生的那一刻。",
+        "social": "接收到别人的烦恼时，先想清自己能提供倾听还是实际帮助。",
+        "work": "记录临时灵感后回到眼前任务，留一段集中时间再看。",
+        "wealth": "想慰劳自己时也可以用不花钱的休息替代。"
       }
     }
   ]

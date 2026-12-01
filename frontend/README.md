@@ -40,7 +40,7 @@ pnpm build
 
 本地 PC 和 H5 通过 Vite 将同源 `/api` 代理至 `127.0.0.1:8000`。部署时由 Nginx 转发同源 `/api`。需独立演示本机数据时可以运行 `VITE_XUANJI_MODE=mock pnpm dev`。
 
-小程序联调时为构建提供 `VITE_XUANJI_API_ORIGIN`，值为已在微信后台登记的 HTTPS API 域名。小程序使用服务端 Bearer 凭证及请求分块接口，Web 使用 Cookie。微信登录与绑定由后端的 `WECHAT_APP_SECRET` 启用，该值只配置在后端。在「设置与隐私」可管理跨端登录账号和邮箱绑定。已绑定微信的用户还可以在小程序通过微信验证重设密码。 [uni.request 文档](https://uniapp.dcloud.net.cn/api/request/request.html) · [uni.login 文档](https://uniapp.dcloud.net.cn/api/plugins/login.html)
+小程序联调时为构建提供 `VITE_XUANJI_API_ORIGIN`，值为已在微信后台登记的 HTTPS API 域名。小程序使用服务端 Bearer 凭证及请求分块接口，Web 使用 Cookie。小程序需要复制可在浏览器打开的分享链接时，将 `VITE_XUANJI_PUBLIC_WEB_URL` 设置为对外 H5 的 HTTPS 入口。微信登录与绑定由后端的 `WECHAT_APP_SECRET` 启用，该值只配置在后端。在「设置与隐私」可管理跨端登录账号和邮箱绑定。已绑定微信的用户还可以在小程序通过微信验证重设密码。 [uni.request 文档](https://uniapp.dcloud.net.cn/api/request/request.html) · [uni.login 文档](https://uniapp.dcloud.net.cn/api/plugins/login.html)
 
 开发者工具可连接本机接口。真机的开发或体验预览未配置远程 HTTPS API 时，支持本机排盘、洗牌、抽牌、翻牌和图鉴体验，记录保存在当前设备。背景与整副塔罗牌随小程序包提供，移动端素材位于 `apps/client/src/static/mp-weixin/`。在 `frontend` 下运行以下命令可单独构建本机预览包，再在开发者工具导入 `apps/client/dist/preview/mp-weixin/`。
 
@@ -58,9 +58,11 @@ VITE_XUANJI_MODE=mock UNI_OUTPUT_DIR="$PWD/apps/client/dist/preview/mp-weixin" p
 
 Web 路径相对于 `apps/client/src/static/h5/`，微信主包路径相对于 `apps/client/src/static/mp-weixin/`。以下均为静态图。现有图的引入与压缩版本可从 Git 提交 `f688187` 追溯，仓库未记录更早的独立原图或授权出处。场景变体与绸纹统一登记在 [artwork.ts](apps/client/src/shared/artwork.ts)。
 
+五位 AI 角色的头像、解梦的月下纸门和人格测验的折纸场景使用 ImageGen 绘制，裁切母图与功能图标原稿保存在[美术源文件](artwork/00.4)。六个报告主题统一从各端的 `report-covers/` 取图。H5 目录使用 144 像素方图，详情使用 384 像素方图，微信主包使用 112 像素方图。
+
 | 功能及用途 | Web 横图／竖图 | 微信端文件 | 主视觉及关键显示区 | 缺图替代及引用 |
 | --- | --- | --- | --- | --- |
-| 首页首屏与同图雾层 | `home/hero-desktop.webp` 1536×1024／`home/hero-mobile-v02.webp` 1024×1536 | `home.webp` 768×1152 | 桌面右侧星仪、左侧标题区；移动上半部保留星仪，标题居下 | 夜紫渐变，标题与两项操作保留。`pages/home/index.vue` |
+| 首页首屏与同图雾层 | `home/hero-desktop-v02.webp` 1536×1024／`home/hero-mobile-v03.webp` 1024×1536 | `home.webp` 768×1152 | 桌面星仪居右、标题居左。手机星仪完整居中，标题和按钮位于星仪下方 | 夜紫渐变，标题与两项操作保留。`pages/home/index.vue` |
 | 探索目录与主题 | `explore/desktop.webp` 1600×901／`explore/mobile.webp` 800×1200 | `explore.webp` 768×1152 | 星盘留在右侧，左侧和下方衰减供标题、搜索及结果 | 紫底与渐变，筛选和工具列表保留。`ExploreBackdrop.vue` |
 | 塔罗牌桌、图鉴和回看背景 | `tarot/observatory.webp` 1536×1024／`tarot/observatory-mobile.webp` 692×1024 | `tarot/observatory.webp` 352×520 | 金棕天文仪与案台作边缘框景，中部让给牌扇及详情 | 夜紫底，牌桌与结果面板保留。`TarotBackdrop.vue` |
 | 八字运势、合盘与流盘 | `bazi/desktop.webp` 1600×901／`bazi/mobile.webp` 760×1140 | 命盘分包 `pages/charts/static/bazi.jpg` 760×1140 | 铜柱留在右侧，左侧和下方供选档案、排盘及依据 | 夜紫底和半透明阅读面板。`BaziBackdrop.vue` |

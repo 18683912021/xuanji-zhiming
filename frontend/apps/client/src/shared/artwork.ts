@@ -6,6 +6,24 @@ interface SceneArtwork {
 }
 
 export const scenes = {
+  today: {
+    desktop: '/static/h5/natal/dome.webp',
+    mobile: '/static/h5/natal/dome-mobile.webp',
+    miniProgram: '/pages/today/static/sky-dome.webp',
+    mobileMaxWidth: 767,
+  },
+  dream: {
+    desktop: '/static/h5/dream/desktop.webp',
+    mobile: '/static/h5/dream/mobile.webp',
+    miniProgram: '/pages/divination/static/dream.webp',
+    mobileMaxWidth: 767,
+  },
+  personality: {
+    desktop: '/static/h5/personality/desktop.webp',
+    mobile: '/static/h5/personality/mobile.webp',
+    miniProgram: '/pages/divination/static/personality.webp',
+    mobileMaxWidth: 767,
+  },
   wishes: {
     desktop: '/static/h5/wishes/lantern-letter.webp',
     mobile: '/static/h5/wishes/lantern-letter-mobile.webp',
@@ -25,8 +43,8 @@ export const scenes = {
     mobileMaxWidth: 767,
   },
   home: {
-    desktop: '/static/h5/home/hero-desktop.webp',
-    mobile: '/static/h5/home/hero-mobile-v02.webp',
+    desktop: '/static/h5/home/hero-desktop-v02.webp',
+    mobile: '/static/h5/home/hero-mobile-v03.webp',
     miniProgram: '/static/mp-weixin/home.webp',
     mobileMaxWidth: 767,
   },
@@ -66,6 +84,25 @@ export type Scene = keyof typeof scenes
 
 export function mobileArtworkMedia(scene: Scene) {
   return `(max-width: ${scenes[scene].mobileMaxWidth}px)`
+}
+
+let thumbnailRoot = '/static/h5'
+// #ifdef MP-WEIXIN
+thumbnailRoot = '/static/mp-weixin'
+// #endif
+const illustratedRoles = new Set(['tarot', 'diviner', 'astrologer', 'dream', 'report'])
+const illustratedReportTopics = new Set(['love', 'career', 'relationships', 'choices', 'self', 'daily'])
+
+export function rolePortrait(id: string, privateRole = false) {
+  if (!privateRole && illustratedRoles.has(id)) return `${thumbnailRoot}/roles/${id}.webp`
+}
+
+export function reportArtwork(topic?: string | null, detail = false) {
+  if (!topic || !illustratedReportTopics.has(topic)) return
+  // #ifdef H5
+  if (detail) return `${thumbnailRoot}/report-covers/${topic}-detail.webp`
+  // #endif
+  return `${thumbnailRoot}/report-covers/${topic}.webp`
 }
 
 export let silkTexture = '/static/mp-weixin/silk.jpg'

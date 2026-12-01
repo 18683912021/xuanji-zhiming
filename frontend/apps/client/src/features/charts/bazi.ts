@@ -53,6 +53,7 @@ export type BaziWireResult = {
   solar_date: string
   timezone: string
   day_boundary: string
+  solar_term_basis?: string
   birth_snapshot?: BaziBirthSnapshot
   time_precision?: 'minute' | 'second' | 'unknown'
   hour_stem_basis?: 'day_stem' | 'split_zi'
@@ -66,6 +67,7 @@ export type BaziWireResult = {
   clock_shift_seconds?: number | null
   longitude?: number | null
   birth_city?: string | null
+  place_source?: import('./chartBirth').PlaceSource | null
   major_cycles?: MajorCycles
 }
 

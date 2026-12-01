@@ -6,6 +6,7 @@ import NavLink from '../../components/NavLink.vue'
 import { apiMessage, identity, live, restoreIdentity } from '../../shared/api'
 import { silkTexture } from '../../shared/artwork'
 import { confirmAction, destination, toast, urlFor, type Query } from '../../shared/navigation'
+import { benefitReturn, returnToBenefitTask } from '../../features/commerce/benefitFlow'
 import {
   beijingTime, benefitPageSize, benefits, fetchQuotaEntries, fetchStarEntries, loadBenefits,
   type QuotaEntry, type StarEntry,
@@ -23,7 +24,12 @@ const coins = ref<StarEntry[]>([])
 const filter = ref('')
 const more = ref(false)
 const detail = ref<QuotaEntry | StarEntry>()
+const rules = ref(false)
 const reset = computed(() => beijingTime(benefits.value?.reset_at))
+const returnTask = computed(() => benefitReturn(props.context))
+const focus = computed(() => props.context.origin === 'preview' ? 'report'
+  : ['chat', 'new', 'report'].includes(props.context.origin || '') ? 'ai' : undefined)
+const quotaKinds = computed<('report' | 'ai')[]>(() => props.view === 'index' && focus.value ? [focus.value] : ['ai', 'report'])
 const login = computed(() => destination('login', undefined, { next:'commerce', nextView:props.view, ...props.context }))
 const benefitPage = (view: string) => destination('commerce', view, props.context)
 const labels = { ai: 'AI 额度', report: '报告额度' }
@@ -31,17 +37,19 @@ const states = { consumed:'已用 1 次', reserved:'生成中暂占 1 次', rele
 const history = computed(() => props.view === 'wallet' ? coins.value : quotaRows.value)
 let timer: ReturnType<typeof setTimeout> | undefined
 let historyRequest = 0
+let loadRequest = 0
 
 async function load() {
+  const stamp = ++loadRequest
   loading.value = true
   error.value = ''
   try {
-    await restoreIdentity()
-    if (!live || !member.value) return
+    await restoreIdentity(false, true)
+    if (stamp !== loadRequest || !live || !member.value) return
     await loadBenefits()
-    if (['index','wallet','member'].includes(props.view)) await readHistory()
-  } catch (cause) { error.value = apiMessage(cause) }
-  finally { loading.value = false }
+    if (stamp === loadRequest && ['index','wallet','member'].includes(props.view)) await readHistory()
+  } catch (cause) { if (stamp === loadRequest) error.value = apiMessage(cause) }
+  finally { if (stamp === loadRequest) loading.value = false }
 }
 
 async function readHistory(append = false) {
@@ -54,7 +62,7 @@ async function readHistory(append = false) {
   try {
     const offset = append ? history.value.length : 0
     if (props.view === 'index') {
-      const [stars, usage] = await Promise.allSettled([fetchStarEntries(0), fetchQuotaEntries(0)])
+      const [stars, usage] = await Promise.allSettled([fetchStarEntries(0), fetchQuotaEntries(0, focus.value)])
       if (!current()) return
       if (stars.status === 'fulfilled') coins.value = stars.value.slice(0, 3)
       if (usage.status === 'fulfilled') quotaRows.value = usage.value.slice(0, 3)
@@ -94,7 +102,7 @@ async function change(action: 'trial' | 'check-in' | 'invite-code', message: str
     if (identity.value?.id !== owner) return
     toast(message)
     if (props.view === 'wallet' || props.view === 'index') await readHistory()
-  } catch (cause) { error.value = apiMessage(cause) }
+  } catch (cause) { if (identity.value?.id === owner) error.value = apiMessage(cause) }
   finally { changing.value = false }
 }
 
@@ -125,6 +133,10 @@ function sharePath() {
   if (invite?.available && invite.code) return urlFor(signup(invite.code))
 }
 
+function backToTask() {
+  if (returnTask.value) void returnToBenefitTask(returnTask.value.target)
+}
+
 onMounted(load)
 watch(() => identity.value?.id, () => {
   historyRequest++
@@ -132,6 +144,7 @@ watch(() => identity.value?.id, () => {
   quotaRows.value = []
   coins.value = []
   detail.value = undefined
+  rules.value = false
 })
 watch(benefits, (value) => {
   clearTimeout(timer)
@@ -141,12 +154,13 @@ watch(benefits, (value) => {
   const delay = end - Date.parse(value.server_time)
   if (Number.isFinite(delay)) timer = setTimeout(load, Math.max(500, delay + 500))
 })
-onUnmounted(() => { historyRequest++; clearTimeout(timer) })
+onUnmounted(() => { loadRequest++; historyRequest++; clearTimeout(timer) })
 defineExpose({ refresh:load, sharePath })
 </script>
 
 <template>
   <view class="stack benefits-workspace">
+    <button v-if="returnTask && (!benefits || (view !== 'index' && view !== 'member'))" class="btn primary benefit-left" @tap="backToTask">{{ returnTask.label }}</button>
     <view v-if="error" class="notice stack" role="alert"><text>{{ error }}</text>
       <button class="link benefit-left" :disabled="loading || changing" @tap="load">刷新权益</button></view>
     <text v-if="loading && !benefits" class="muted" role="status">正在同步账号权益…</text>
@@ -162,21 +176,24 @@ defineExpose({ refresh:load, sharePath })
     <template v-else-if="benefits">
       <view v-if="view === 'index' || view === 'member'" class="benefit-grid">
         <view class="stack">
-          <view class="panel stack benefit-card benefit-hero">
+          <view class="panel stack benefit-card benefit-hero" :class="{ 'benefit-focused': quotaKinds.length === 1 }">
             <image class="benefit-texture" :src="silkTexture" mode="aspectFill" aria-hidden="true" />
-            <text class="gold small mobile-balance">星币余额 {{ benefits.balance }} 星币</text>
-            <view class="benefit-heading"><view class="benefit-emblem"><AppIcon name="seal" /></view>
-              <view><text class="section-title block">今日可用额度</text><text class="muted small">北京时间 {{ reset }} 恢复</text></view></view>
+            <view class="benefit-heading"><view class="benefit-emblem"><view class="ticket-icon" aria-hidden="true" /></view>
+              <view><text class="section-title block">{{ quotaKinds.length === 1 ? '今日' + labels[quotaKinds[0]!] : '今日可用额度' }}</text>
+                <text class="muted small">北京时间 {{ reset }} 恢复</text></view></view>
+            <text v-if="error" class="muted small">当前数字来自上次同步。</text>
             <view class="benefit-counts">
-              <view v-for="key in (['ai','report'] as const)" :key="key" class="benefit-counter">
-                <text class="field-label">{{ labels[key] }}</text>
+              <view v-for="key in quotaKinds" :key="key" class="benefit-counter">
+                <text v-if="quotaKinds.length > 1" class="field-label">{{ labels[key] }}</text>
                 <text class="benefit-number">{{ benefits.quotas[key].remaining }}<text class="muted small"> / {{ benefits.quotas[key].limit }} 次</text></text>
-                <text class="muted small">已用 {{ benefits.quotas[key].used }} 次<text v-if="benefits.quotas[key].pending"> · 处理中 {{ benefits.quotas[key].pending }} 次</text></text>
+                <text class="muted small">{{ benefits.quotas[key].used >= benefits.quotas[key].limit ? '今日额度已用完'
+                  : !benefits.quotas[key].remaining && benefits.quotas[key].pending ? '剩余次数正在暂占' : '已用 ' + benefits.quotas[key].used + ' 次' }}<text v-if="benefits.quotas[key].pending"> · 处理中 {{ benefits.quotas[key].pending }} 次</text></text>
               </view>
             </view>
+            <button v-if="returnTask" class="btn primary benefit-left" @tap="backToTask">{{ returnTask.label }}</button>
             <text class="muted small">结果保存后扣除次数。停止或失败会释放生成中暂占的额度。</text>
             <text v-if="!benefits.ai_available" class="muted small">模型服务暂不可用，可继续阅读历史和基础报告。</text>
-            <view class="actions">
+            <view v-if="!returnTask" class="actions">
               <NavLink class="btn" :to="destination('ai')">AI 对话</NavLink>
               <NavLink class="btn" :to="destination('ai','reports')">生成报告</NavLink>
             </view>
@@ -186,15 +203,16 @@ defineExpose({ refresh:load, sharePath })
               <text class="gold small">{{ {unused:'未领取',active:'试用中',expired:'已到期'}[benefits.trial.status] }}</text></view>
             <text>有效期 {{ benefits.trial.duration_days }} 天。试用期间每日 {{ benefits.trial.trial_limits.ai }} 次 AI、{{ benefits.trial.trial_limits.report }} 次报告。</text>
             <text v-if="benefits.trial.expires_at" class="muted">到期时间 {{ beijingTime(benefits.trial.expires_at) }}（北京时间）</text>
-            <text class="muted small">到期后恢复每日 {{ benefits.trial.free_limits.ai }} 次 AI、{{ benefits.trial.free_limits.report }} 次报告。真实支付关闭。</text>
+            <text class="muted small">到期后恢复每日 {{ benefits.trial.free_limits.ai }} 次 AI、{{ benefits.trial.free_limits.report }} 次报告。</text>
             <button v-if="benefits.trial.available && benefits.trial.status === 'unused'" class="btn primary benefit-left"
               :disabled="changing" @tap="tryTrial">领取免费试用</button>
             <text v-else-if="!benefits.trial.available && benefits.trial.status === 'unused'" class="muted small">当前暂停领取。</text>
+            <text v-else-if="benefits.trial.status === 'expired'" class="muted small">此账号已领取过一次试用，当前使用免费权益。</text>
           </view>
         </view>
         <view v-if="view === 'index'" class="stack">
           <view class="panel stack benefit-card">
-            <view class="benefit-heading"><view class="benefit-emblem"><AppIcon name="mansion" /></view>
+            <view class="benefit-heading"><view class="benefit-emblem"><view class="coin-icon" aria-hidden="true"><text>✦</text></view></view>
               <view><text class="section-title block">星币余额</text><text class="gold">{{ benefits.balance }} 星币</text></view></view>
             <view class="actions">
               <button v-if="benefits.checkin.available && !benefits.checkin.completed" class="btn" :disabled="changing" @tap="change('check-in','签到成功。')">签到领 {{ benefits.checkin.reward }} 星币</button>
@@ -205,7 +223,8 @@ defineExpose({ refresh:load, sharePath })
           <view class="panel stack benefit-card">
             <view class="benefit-heading"><view class="benefit-emblem small-emblem"><AppIcon name="note" /></view><text class="section-title">近期流水</text></view>
             <view v-for="item in coins" :key="item.id" class="row"><text>{{ item.reason }} · {{ item.day }}</text><text class="gold">+{{ item.delta }} 星币</text></view>
-            <view v-for="item in quotaRows" :key="item.id" class="row"><text>{{ item.reason }} · {{ item.day }}</text><text class="gold">{{ states[item.state] }}</text></view>
+            <button v-for="item in quotaRows" :key="item.id" class="benefit-row" role="button" tabindex="0" @tap="detail = item"
+              @keydown.enter.prevent="detail = item" @keydown.space.prevent="detail = item"><text>{{ item.reason }} · {{ item.day }}</text><text class="gold">{{ states[item.state] }}</text></button>
             <text v-if="rowsLoading" class="muted">正在读取流水…</text>
             <button v-else-if="rowsError" class="link benefit-left" @tap="readHistory()">{{ rowsError }} 重试</button>
             <text v-else-if="!coins.length && !quotaRows.length" class="muted">还没有流水。</text>
@@ -221,7 +240,7 @@ defineExpose({ refresh:load, sharePath })
               :class="{selected:filter === item.k}" @tap="selectFilter(item.k)">{{ item.t }}</button>
           </view>
           <button v-for="item in quotaRows" :key="item.id" class="benefit-row" @tap="detail = item">
-            <view><text class="block">{{ item.reason }}</text><text class="muted small">归属 {{ item.day }} · {{ item.outcome || '查看详情' }}</text></view>
+            <view><text class="block">{{ item.reason }}</text><text class="muted small">{{ item.result?.title || item.outcome || beijingTime(item.updated_at) }}</text></view>
             <text class="gold small">{{ states[item.state] }}</text>
           </button>
           <text v-if="!quotaRows.length && !rowsLoading && !rowsError" class="muted">暂无额度记录。</text>
@@ -235,7 +254,7 @@ defineExpose({ refresh:load, sharePath })
       <view v-else-if="view === 'wallet'" class="benefit-grid">
         <view class="panel stack benefit-card benefit-hero">
           <image class="benefit-texture" :src="silkTexture" mode="aspectFill" aria-hidden="true" />
-          <view class="benefit-heading"><view class="benefit-emblem"><AppIcon name="mansion" /></view>
+          <view class="benefit-heading"><view class="benefit-emblem"><view class="coin-icon" aria-hidden="true"><text>✦</text></view></view>
             <view><text class="section-title block">星币余额</text><text class="benefit-number">{{ benefits.balance }}</text></view></view>
           <text class="muted small">星币来自体验活动，用于记录参与。</text>
           <view class="task-row stack">
@@ -254,8 +273,8 @@ defineExpose({ refresh:load, sharePath })
           <view class="benefit-heading"><view class="benefit-emblem small-emblem"><AppIcon name="note" /></view>
             <text class="section-title">星币流水</text></view>
           <button v-for="item in coins" :key="item.id" class="benefit-row" @tap="detail = item">
-            <view><text class="block">{{ item.reason }}</text><text class="muted small">{{ item.day }}</text></view>
-            <text class="gold">+{{ item.delta }}</text>
+            <view><text class="block">{{ item.reason }}</text><text class="muted small">{{ beijingTime(item.created_at) }}</text></view>
+            <text class="gold">{{ item.delta > 0 ? '+' : '' }}{{ item.delta }} 星币</text>
           </button>
           <text v-if="!coins.length && !rowsLoading && !rowsError" class="muted">还没有星币记录。</text>
           <text v-if="rowsLoading" class="muted">正在读取流水…</text>
@@ -288,9 +307,7 @@ defineExpose({ refresh:load, sharePath })
             @tap="change('invite-code','邀请码已生成。')">生成我的邀请码</button>
         </view>
         <view class="panel stack benefit-card">
-          <text class="section-title">奖励规则</text>
-          <text>好友通过你的邀请码创建新账号后，你获得 {{ benefits.referral.reward }} 星币。</text>
-          <text>每个新账号只归属一次邀请。已有账号登录、重复提交和自邀均不发奖。</text>
+          <button class="btn benefit-left" role="button" tabindex="0" @tap="rules = true" @keydown.enter.prevent="rules = true" @keydown.space.prevent="rules = true">查看邀请奖励规则</button>
           <NavLink class="btn" :to="benefitPage('wallet')">查看星币流水</NavLink>
         </view>
       </view>
@@ -301,7 +318,7 @@ defineExpose({ refresh:load, sharePath })
       <view class="stack">
         <text class="small muted">归属日 {{ detail.day }} · 北京时间</text>
         <template v-if="'delta' in detail">
-          <text class="gold">入账 +{{ detail.delta }} 星币</text>
+          <text class="gold">{{ detail.delta > 0 ? '+' : '' }}{{ detail.delta }} 星币</text>
           <text>入账时间 {{ beijingTime(detail.created_at) }}</text>
         </template>
         <template v-else>
@@ -309,8 +326,16 @@ defineExpose({ refresh:load, sharePath })
           <text>受理时间 {{ beijingTime(detail.accepted_at) }}</text>
           <text>更新时间 {{ beijingTime(detail.updated_at) }}</text>
           <text v-if="detail.outcome">{{ detail.outcome }}</text>
+          <NavLink v-if="detail.result" class="btn benefit-left"
+            :to="destination('ai', detail.result.view, { id: detail.result.id, message: detail.result.message_id })">打开{{ detail.result.view === 'chat' ? '对应对话' : '对应报告' }}</NavLink>
         </template>
         <text class="muted small entry-id" selectable>流水编号 {{ detail.id }}</text>
+      </view>
+    </DetailDialog>
+    <DetailDialog v-if="rules && benefits" title="邀请奖励规则" return-label="返回邀请" @close="rules = false">
+      <view class="stack">
+        <text>好友通过你的邀请码创建新账号后，你获得 {{ benefits.referral.reward }} 星币。</text>
+        <text>每个新账号只归属一次邀请。已有账号登录、重复提交和自邀均无奖励。</text>
       </view>
     </DetailDialog>
   </view>
@@ -328,6 +353,10 @@ defineExpose({ refresh:load, sharePath })
 .small-emblem { width:40px; height:40px; }
 .small-emblem :deep(image) { width:24px; height:24px; }
 .benefit-counts { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+.benefit-focused .benefit-counts { grid-template-columns:1fr; }
+.ticket-icon { width:28px; height:18px; border:2px solid #efd392; border-radius:4px; position:relative; }
+.ticket-icon::after { content:""; position:absolute; top:2px; bottom:2px; right:7px; border-left:1px dashed #efd392; }
+.coin-icon { width:31px; height:31px; display:grid; place-items:center; border:2px solid #efd392; border-radius:50%; color:#efd392; box-shadow:inset 0 0 0 2px #3e2a3a; }
 .benefit-counter { display:grid; gap:4px; min-width:0; padding:12px; background:#110b1b80; border:1px solid #b39a7159; border-radius:10px; }
 .benefit-number { color:#fae4ac; font:650 32px/1.1 var(--serif); text-shadow:0 2px 6px #0b0510d0; }
 .benefit-left { justify-self:start; }
@@ -343,11 +372,9 @@ defineExpose({ refresh:load, sharePath })
 .checkin-status { display:block; padding:10px; text-align:center; color:#e4c78d; background:#251a33; border:1px solid #a78a6577; border-radius:8px; }
 .referral-code { display:block; max-width:100%; padding:12px; text-align:center; color:#ffe5aa; letter-spacing:.11em; overflow-wrap:anywhere; background:#140d217e; border:1px solid #b99b7366; border-radius:9px; }
 .entry-id { overflow-wrap:anywhere; }
-.mobile-balance { display:block; }
 /* #ifdef H5 */
 @media (min-width:768px) {
   .benefit-grid { grid-template-columns:minmax(270px,1fr) minmax(320px,1.12fr); }
-  .mobile-balance { display:none; }
 }
  /* #endif */
 </style>

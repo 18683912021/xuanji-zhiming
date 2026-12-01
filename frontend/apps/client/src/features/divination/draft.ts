@@ -3,7 +3,7 @@ import { accountStore, live } from '../../shared/api'
 import type { CastMethod, CoinRound, Yao } from './liuyao'
 import type { DrawnCard } from './tarot'
 import { destination } from '../../shared/navigation'
-import { todayClock } from '../calendar/todayClock'
+import { dailyTarotDay } from './dailyTarot'
 import { personalityDraft } from './personality'
 import { readingAttempts, type AttemptKind } from './readingAttempts'
 
@@ -13,7 +13,9 @@ export const divinationDrafts = accountStore<Partial<Record<DivinationKind, {
 }>>>('divination-drafts', {})
 
 export const tarotDraft = accountStore<{
-  drawId: string; spread: string; topic: string; question: string; picks: { slot: number; card: DrawnCard }[]; updatedAt?: string
+  drawId: string; spread: string; topic: string; question: string; choices?: [string, string]; started?: boolean
+  criterion?: string
+  picks: { slot: number; card: DrawnCard }[]; updatedAt?: string
 } | null>('tarot-draft', null)
 
 export const liuyaoDraft = localStore('liuyao-draft', {
@@ -58,7 +60,7 @@ export const experienceNames: Record<string, string> = {
   mbti: '性格测验', 'match-astro': '西洋比较盘',
 }
 
-export function continuableDrafts(day = todayClock.value.day) {
+export function continuableDrafts(day = dailyTarotDay.value) {
   const kinds: AttemptKind[] = ['tarot', 'daily', 'liuyao', 'oracle', 'dice', 'book', 'dream', 'bazi-study', 'match-astro']
   const drafts = kinds.flatMap(kind => {
     const attempt = readingAttempts.state.value[kind]
@@ -73,7 +75,7 @@ export function continuableDrafts(day = todayClock.value.day) {
     if (kind === 'bazi-study' || kind === 'daily' || kind === 'match-astro') return []
     if (kind === 'tarot') {
       const draft = tarotDraft.state.value
-      if (!draft?.picks.length && !draft?.question.trim()) return []
+      if (!draft?.started && !draft?.picks.length && !draft?.question.trim() && !draft?.choices?.some(Boolean) && !draft?.criterion) return []
       return [{ ...base, status: draft.picks.length ? '已选 ' + draft.picks.length + ' 张牌' : '未完成草稿', time: draft.updatedAt || '', submitted: false }]
     }
     if (kind === 'liuyao') {

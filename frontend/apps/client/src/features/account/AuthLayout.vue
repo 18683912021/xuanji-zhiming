@@ -4,8 +4,10 @@ import NavLink from '../../components/NavLink.vue'
 import SceneImage from '../../components/SceneImage.vue'
 import { scenes } from '../../shared/artwork'
 import { destination } from '../../shared/navigation'
+import { useVisibleViewport } from '../../shared/visibleViewport'
 
 defineProps<{ title: string; description?: string }>()
+const { keyboardBottom } = useVisibleViewport()
 const authSceneStyle = { '--auth-tail-image': `url(${scenes.auth.mobile})` }
 let headerTop = '0px'
 let headerReserve = '0px'
@@ -23,7 +25,7 @@ if (capsule.top > 0) {
 </script>
 
 <template>
-  <view class="auth-shell" :style="{ '--auth-header-top': headerTop, '--auth-header-reserve': headerReserve }">
+  <view class="auth-shell" :class="{ 'above-keyboard': keyboardBottom }" :style="{ '--keyboard-bottom': keyboardBottom, '--auth-header-top': headerTop, '--auth-header-reserve': headerReserve }">
     <view class="auth-scene" aria-hidden="true">
       <!-- #ifdef H5 -->
       <view class="auth-tail" :style="authSceneStyle" />
@@ -235,5 +237,12 @@ if (capsule.top > 0) {
   .auth-card::after { inset: 8px; border-radius: 8px; }
   .auth-card-heading { margin-bottom: 19px; }
   .auth-card-ornament { margin-bottom: 8px; }
+}
+.auth-shell.above-keyboard :deep(.auth-submit) {
+  position: fixed;
+  z-index: 24;
+  left: 16px;
+  bottom: calc(var(--keyboard-bottom) + 8px);
+  width: calc(100% - 32px);
 }
 </style>

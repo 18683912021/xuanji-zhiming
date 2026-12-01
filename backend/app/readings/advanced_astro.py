@@ -173,7 +173,8 @@ def composite(first: dict, second: dict) -> tuple[dict, dict]:
     if not usable_cusps(cusps):
         cusps = []
     return {
-        **first, "utc": None, "local_time": None, "local_date": None, "timezone": None,
+        **{key: value for key, value in first.items() if key != "place_source"},
+        "utc": None, "local_time": None, "local_date": None, "timezone": None,
         "latitude": None, "longitude": None, "place": "", "time_precision": "symbolic",
         "house_system": first["house_system"] if cusps else None,
         **chart_geometry(planets, cusps, asc, mc, first["orb"]),

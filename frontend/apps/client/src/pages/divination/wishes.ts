@@ -1,11 +1,16 @@
-import { shallowRef, watch } from 'vue'
-import { api, ApiError, identity, live } from '../../shared/api'
+import { accountStore, api, ApiError, identity, live } from '../../shared/api'
 import { localStore } from '../../shared/storage'
 import type { CalendarSource } from '../../features/calendar/astronomy'
 
 export const wishThemes = ['爱情', '事业', '人际', '选择', '自我探索', '今日指引'] as const
 export const wishStars = ['月亮', '金星', '木星', '织女星'] as const
 export const wishColors = ['星雾紫', '玄夜金', '紫微光'] as const
+export const wishProgressChoices = [
+  { value: 'not_started', label: '待开始' },
+  { value: 'in_progress', label: '进行中' },
+  { value: 'completed', label: '已完成' },
+] as const
+export type WishProgress = typeof wishProgressChoices[number]['value']
 type Theme = typeof wishThemes[number]
 type Star = typeof wishStars[number]
 type Color = typeof wishColors[number]
@@ -22,6 +27,7 @@ export interface WishSlot {
 }
 export interface WishInput {
   body: string
+  action: string
   theme: Theme
   star: Star
   color: Color
@@ -34,10 +40,16 @@ export interface Wish extends WishInput {
   slot: WishSlot | null
   created_at: string
   updated_at: string
+  progress: WishProgress
 }
+export interface WishDraft { input: WishInput; slot?: WishSlot; legacyId?: string }
 interface LegacyWish { id: string; body: string; star: Star; light: Color; own: boolean; date: string }
 export const legacyWishes = localStore<LegacyWish[]>('wishes', [])
 const offlineWishes = localStore<Wish[]>('wishes-private', [])
+export const wishDraft = accountStore<WishDraft | null>('private-wish-draft', null)
+const pending = accountStore<{ id: string; input: WishInput } | null>('pending-wish-save', null)
+export const pendingWish = pending.state
+export const writePendingWish = pending.write
 export const canSave = () => !live || Boolean(identity.value && !identity.value.is_guest)
 
 export function getWishTimes(star: Star, timing: WishTiming) {
@@ -46,20 +58,34 @@ export function getWishTimes(star: Star, timing: WishTiming) {
 }
 
 const limit = 20
+function withDefaults(item: Wish): Wish {
+  return { ...item, action: item.action ?? '', progress: item.progress ?? 'not_started' }
+}
+
 export async function listWishes(offset = 0, day = '') {
   const items = live
     ? await api<Wish[]>('/me/wishes?limit=' + limit + '&offset=' + offset + (day ? '&day=' + day : ''))
     : offlineWishes.state.value.filter(item => !day || item.timing.day === day).slice(offset, offset + limit)
-  return { items, more: items.length === limit }
+  return { items: items.map(withDefaults), more: items.length === limit }
 }
 
 export async function saveWish(input: WishInput, id: string, editing: boolean, slot: WishSlot | null) {
   if (live) return api<Wish>('/me/wishes/' + id, { method: editing ? 'PUT' : 'POST', body: input })
   const old = offlineWishes.state.value.find(item => item.id === id)
   const now = new Date().toISOString()
-  const item = { ...input, id, slot, created_at: old?.created_at || now, updated_at: now }
+  const item: Wish = { ...input, id, slot, created_at: old?.created_at || now, updated_at: now, progress: old?.progress || 'not_started' }
   if (!offlineWishes.write([item, ...offlineWishes.state.value.filter(value => value.id !== id)]))
     throw Error('Local wish save failed')
+  return item
+}
+
+export async function saveWishProgress(id: string, progress: WishProgress) {
+  if (live) return api<Wish>('/me/wishes/' + id + '/progress', { method: 'PUT', body: { progress } })
+  const previous = offlineWishes.state.value.find(item => item.id === id)
+  if (!previous) throw new ApiError(404, 'wish_not_found', '愿望不存在或已删除。')
+  const item = { ...withDefaults(previous), progress, updated_at: new Date().toISOString() }
+  if (!offlineWishes.write([item, ...offlineWishes.state.value.filter(value => value.id !== id)]))
+    throw new ApiError(0, 'wish_storage', '暂时无法保存进展，请重试。')
   return item
 }
 
@@ -68,9 +94,6 @@ export async function deleteWish(id: string) {
   if (!offlineWishes.write(offlineWishes.state.value.filter(item => item.id !== id)))
     throw Error('Local wish delete failed')
 }
-
-export const pendingWish = shallowRef<{ id: string; input: WishInput } | null>(null)
-watch(() => identity.value?.id, () => { pendingWish.value = null }, { flush: 'sync' })
 
 type Prayer = { day: string; joined_at: string | null }
 const localPrayer = localStore<Prayer | null>('wish-prayer', null)

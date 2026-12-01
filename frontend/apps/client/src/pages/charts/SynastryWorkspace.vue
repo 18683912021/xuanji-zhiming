@@ -17,6 +17,8 @@ import { fetchReading, updateReading, type Reading } from '../../features/divina
 import { accountStore, apiMessage, identity, live, restoreIdentity } from '../../shared/api'
 import { destination, type Query } from '../../shared/navigation'
 import ChartWheel from './ChartWheel.vue'
+import AstroTermNotes from './AstroTermNotes.vue'
+import { aspectReading, planetSubjects } from './astroKnowledge'
 
 type Perspective = 'both' | PairSlot
 type Filter = 'all' | 'common' | 'difference'
@@ -34,6 +36,7 @@ const locks = accountStore<Record<string, { perspective: Perspective; filter: Fi
 const perspective = ref<Perspective>('both')
 const filter = ref<Filter>('all')
 const mobileWheel = ref(false)
+const tuning = ref(false)
 const topic = ref(pairTopics.some(item => item.value === props.query.topic) ? props.query.topic! : 'relationship')
 const zodiac = ref(props.query.zodiac === 'sidereal' || (!props.query.zodiac && props.settings.zodiac === '恒星黄道') ? 'sidereal' : 'tropical')
 const house = ref(props.query.house && houseLabels[props.query.house] ? props.query.house
@@ -42,7 +45,7 @@ const orb = ref(props.query.orb || props.settings.orb)
 const extras = ref(props.query.extras !== undefined ? props.query.extras === '1' : props.settings.extras)
 const reading = shallowRef<Reading>()
 const result = computed(() => reading.value?.synastry)
-const detail = shallowRef<{ name: string; rows: { label: string; value: string }[] }>()
+const detail = shallowRef<{ name: string; rows: { label: string; value: string }[]; terms: string[] }>()
 const loading = ref(true)
 const pending = ref(false)
 const saving = ref(false)
@@ -61,6 +64,16 @@ const planet = (slot: PairSlot, id: string) => member(slot).chart.planets.find(i
 const points = (item: PairMember) => item.chart.planets.flatMap(body => body.longitude == null ? []
   : [{ planet: body.name, degree: body.longitude }])
 const aspectGroup = (angle: number) => [0, 60, 120].includes(angle) ? 'common' : 'difference'
+const leadAspect = computed(() => result.value?.aspects[0])
+const conversation = computed(() => {
+  const aspect = leadAspect.value
+  if (!aspect) return result.value?.topic.prompt
+  const first = planetSubjects[aspect.first]
+  const second = planetSubjects[aspect.second]
+  const subjects = first === second ? first : first + '、' + second
+  const question = aspectGroup(aspect.angle) === 'difference' ? '你希望对方先听你说，还是一起定一个做法？' : '最近哪件小事配合得顺利？下次想怎样分工？'
+  return '找一件最近和' + subjects + '有关的小事，问对方「' + question + '」'
+})
 const highlights = computed(() => ({
   common: result.value?.aspects.find(item => aspectGroup(item.angle) === 'common'),
   difference: result.value?.aspects.find(item => aspectGroup(item.angle) === 'difference'),
@@ -237,12 +250,14 @@ function aspectLabel(item: PairAspect) {
 function aspectDetail(item: PairAspect) {
   detail.value = {
     name: planet('A', item.first).name + ' · ' + item.name + ' · ' + planet('B', item.second).name,
+    terms: [item.first, item.second, 'aspect:' + item.angle],
     rows: [
       { label: 'A · ' + member('A').name, value: planet('A', item.first).name + ' ' + planetLabel(planet('A', item.first)) },
       { label: 'B · ' + member('B').name, value: planet('B', item.second).name + ' ' + planetLabel(planet('B', item.second)) },
       { label: '实测最短角距', value: rangeLabel(item.separation) },
       { label: '标准角度与最大偏差', value: item.angle + '° · ' + item.max_deviation.toFixed(2) + '°' },
       { label: '容许度', value: '±' + result.value!.settings.orb + '°' },
+      { label: '相处观察', value: aspectReading(item.angle) },
     ],
   }
 }
@@ -250,6 +265,7 @@ function aspectDetail(item: PairAspect) {
 function overlayDetail(item: PairOverlay) {
   detail.value = {
     name: item.from + ' → ' + item.to + ' · 第 ' + item.house + ' 宫',
+    terms: [item.planet, 'house:' + item.house, result.value!.settings.house_system],
     rows: [
       { label: item.from + ' · ' + member(item.from).name, value: planet(item.from, item.planet).name + ' ' + rangeLabel(item.longitude, true) },
       { label: item.to + ' · ' + member(item.to).name, value: '第 ' + item.house + ' 宫起止 ' + rangeLabel(item.cusps, true) },
@@ -276,32 +292,28 @@ onMounted(initialize)
         <text>{{ error }}</text><button v-if="archive" class="link" @tap="initialize">重试</button>
       </view>
       <view v-if="!archive" class="panel stack pair-form">
-        <view class="pair-header">
-          <text class="panel-head">选择出生档案</text>
-          <view class="actions">
-            <NavLink class="link" :to="compositeTarget">关系组合盘</NavLink>
-            <NavLink class="link" :to="destination('charts', 'history')">合盘历史</NavLink>
-          </view>
-        </view>
+        <text class="panel-head">{{ query.view === 'match' ? '实盘 · 选择双方出生档案' : '选择双方出生档案' }}</text>
         <text v-if="!live" class="muted">连接计算服务后即可比较两张星盘。</text>
         <template v-else-if="hasOwnedProfiles && savedProfiles.length >= 2">
           <view class="pair-members">
             <view v-for="slot in slots" :key="slot" class="member-card stack" :class="'slot-' + slot">
               <BirthProfilePicker :model-value="selection[slot]" :items="options(slot)" :clearable="!profile(slot)"
-                :label="slot + ' · 出生档案'" :show-manage="false" :disabled="pending" @update:model-value="select(slot, $event)" />
+                :label="slot + ' · 出生档案'" :show-manage="false" :disabled="pending" compact @update:model-value="select(slot, $event)" />
               <text v-if="profile(slot)" class="muted small">{{ profile(slot)?.date }} · {{ profile(slot)?.time || '出生时间不详' }}</text>
               <text v-else class="notice small">{{ selection[slot] ? '原档案已不可用，请重新选择。' : '请选择一份与另一方不同的档案。' }}</text>
-              <ChartBirthFields v-if="profile(slot)" :key="selection[slot]" v-model="drafts[slot]"
+              <ChartBirthFields v-if="tuning && profile(slot)" :key="selection[slot]" v-model="drafts[slot]"
                 :profile="profile(slot)" :disabled="pending" />
             </view>
           </view>
-          <view class="pair-settings">
-            <SelectField v-model="topic" label="关系议题" :options="pairTopics" />
+          <SelectField v-model="topic" label="关系议题" :options="pairTopics" />
+          <view v-if="tuning" class="pair-settings">
             <SelectField v-model="zodiac" label="黄道制" :options="zodiacOptions" />
             <SelectField v-model="house" label="宫位制" :options="houseOptions" />
             <label><text class="field-label">相位容许度（°）</text><input v-model="orb" class="field pair-orb" type="digit"
               :disabled="pending" aria-label="相位容许度" /></label>
+            <view class="extras-switch"><AppSwitch label="加入小行星与交点" :checked="extras" @change="extras = $event" /><text class="muted small">加入小行星与交点</text></view>
           </view>
+          <AstroTermNotes v-if="tuning" :terms="[zodiac, house, 'aspect:90']" />
           <view class="actions">
             <button class="btn primary pair-generate" role="button" tabindex="0" :disabled="pending || !profile('A') || !profile('B')"
               @tap="compare" @keydown.enter.prevent="compare" @keydown.space.prevent="compare">
@@ -309,10 +321,8 @@ onMounted(initialize)
             </button>
             <button class="btn pair-swap" role="button" tabindex="0" :disabled="pending || !profile('A') || !profile('B')"
               @tap="swap" @keydown.enter.prevent="swap" @keydown.space.prevent="swap">互换 A / B</button>
-            <NavLink v-if="savedProfiles.length > 2" class="link"
-              :to="destination('charts', 'bazi', { chapter: 'relations', members: [selection.A, selection.B].filter(Boolean).join('~') })">查看多人八字关系</NavLink>
-            <button class="link" :disabled="pending" @tap="edit('B')">添加出生档案</button>
-            <view class="extras-switch"><AppSwitch label="加入小行星与交点" :checked="extras" @change="extras = $event" /><text class="muted small">加入小行星与交点</text></view>
+            <button class="link" :aria-expanded="tuning" @tap="tuning = !tuning">{{ tuning ? '收起出生资料与参数' : '出生资料与参数' }}</button>
+            <button v-if="tuning" class="link" :disabled="pending" @tap="edit('B')">添加出生档案</button>
           </view>
         </template>
         <ProfileRequired v-else pair :add="() => edit(savedProfiles.length ? 'B' : 'A')" />
@@ -330,8 +340,11 @@ onMounted(initialize)
             </button>
           </view>
           <text class="pair-identity"><text class="person-a">A · {{ result.members[0].name }}</text><text class="muted"> × </text><text class="person-b">B · {{ result.members[1].name }}</text></text>
-          <text class="muted small">{{ result.settings.zodiac === 'sidereal' ? '恒星黄道 · Lahiri' : '回归黄道' }} · {{ houseLabels[result.settings.house_system] }} · 容许度 ±{{ result.settings.orb }}°</text>
-          <text>{{ result.topic.prompt }}</text>
+          <text>{{ conversation }}</text>
+          <button v-if="leadAspect" class="link highlight-link" @tap="aspectDetail(leadAspect)">{{ aspectLabel(leadAspect) }} · 查看依据</button>
+          <text v-if="result.members[0].missing_houses || result.members[1].missing_houses" class="muted small">
+            <text v-for="item in result.members.filter(item => item.missing_houses)" :key="item.slot">{{ item.slot }} · {{ item.name }} {{ item.missing_houses }} </text>
+          </text>
           <view class="pair-members pair-highlights">
             <view class="member-card stack">
               <text class="gold">相处中的共同点</text>
@@ -415,11 +428,14 @@ onMounted(initialize)
           </view>
         </view>
         <view class="panel stack">
+          <text class="muted small">{{ result.settings.zodiac === 'sidereal' ? '恒星黄道 · Lahiri' : '回归黄道' }} · {{ houseLabels[result.settings.house_system] }} · 容许度 ±{{ result.settings.orb }}°</text>
+          <AstroTermNotes :terms="[result.settings.zodiac, result.settings.house_system]" />
           <text class="muted small">比较盘 {{ result.version }} · 本命盘 {{ result.natal_version }}</text>
           <view class="actions">
             <NavLink class="btn" :to="destination('account', 'result', { id: reading.id })">体验记录</NavLink>
             <NavLink class="btn" :to="destination('ai', 'new', { role: 'astrologer', source: reading.id })">用这份比较盘追问</NavLink>
             <NavLink v-if="!archive" class="btn" :to="compositeTarget">查看关系组合盘</NavLink>
+            <NavLink v-if="!archive" class="link" :to="destination('charts', 'bazi', { chapter: 'relations', members: [selection.A, selection.B].filter(Boolean).join('~') })">查看八字关系</NavLink>
             <NavLink class="btn" :to="destination('account', 'share-preview', { id: reading.id })">分享预览</NavLink>
             <NavLink v-if="archive" class="btn" :to="newPair">用当前档案新建</NavLink>
             <NavLink class="link" :to="destination('charts', 'history')">合盘历史</NavLink>
@@ -429,13 +445,14 @@ onMounted(initialize)
       <view v-else-if="!archive" class="panel pair-empty">
         <view class="empty-rings" aria-hidden="true"><view></view><view></view><text class="person-a">A</text><text class="person-b">B</text></view>
         <text class="muted">选定两份档案后，在这里查看双方星体角距与可确认的落宫。</text>
+        <NavLink class="link" :to="destination('charts', 'history')">合盘历史</NavLink>
       </view>
     </template>
 
     <DetailDialog v-if="detail" :title="detail.name" category="比较盘依据" return-label="返回比较盘" @close="detail = undefined">
       <view class="stack"><view v-for="row in detail.rows" :key="row.label" class="stack">
         <text class="muted small">{{ row.label }}</text><text>{{ row.value }}</text>
-      </view></view>
+      </view><AstroTermNotes :terms="detail.terms" /></view>
     </DetailDialog>
   </view>
 </template>

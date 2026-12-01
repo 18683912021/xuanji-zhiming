@@ -7,7 +7,7 @@ import SelectField from '../../components/SelectField.vue'
 import { signById, signs } from '../../features/catalog/zodiac'
 import CommunityAvatar from '../../features/social/CommunityAvatar.vue'
 import { matchingAvailable, refreshMatchingAvailability } from '../../features/social/availability'
-import { ownCommunity, type OwnProfile } from '../../features/social/community'
+import { ownCommunity, publicPreview, type OwnProfile } from '../../features/social/community'
 import { openRoom } from '../../features/social/remote'
 import { apiMessage, identity, live, restoreIdentity } from '../../shared/api'
 import { silkTexture } from '../../shared/artwork'
@@ -15,7 +15,7 @@ import { confirmAction, destination, go, toast } from '../../shared/navigation'
 import { chooseMatch, getMatches, getMatchPreferences, putMatchPreferences, type MatchAction, type MatchCard, type MatchMode, type MatchPreferences } from './matching'
 import PublicProfileEditor from './PublicProfileEditor.vue'
 
-const props = defineProps<{ view:'matching' | 'birthday'; initialTab?: string }>()
+const props = defineProps<{ view:'matching' | 'birthday'; initialTab?: string; initialPeer?: string }>()
 const mode = computed<MatchMode>(() => props.view === 'birthday' ? 'birthday' : 'discover')
 const member = computed(() => Boolean(identity.value && !identity.value.is_guest))
 const preferences = ref<MatchPreferences>()
@@ -24,9 +24,11 @@ const selectedSign = ref('')
 const birthday = ref(false)
 const settingsOpen = ref(false)
 const tab = ref<'candidates' | 'saved'>(props.initialTab === 'saved' ? 'saved' : 'candidates')
-const selectedId = ref('')
+const selectedId = ref(props.initialPeer || '')
 const selected = computed(() => cards.value.find(card => card.profile.id === selectedId.value) || cards.value[0])
 const setup = ref<OwnProfile>()
+const ownProfile = ref<OwnProfile>()
+const visibleSelf = computed(() => ownProfile.value && publicPreview(ownProfile.value, ownProfile.value.suspended))
 const pending = ref(false)
 const loading = ref(false)
 const loaded = ref(false)
@@ -51,6 +53,7 @@ watch(() => identity.value?.id, (value) => {
   request++
   preferences.value = undefined
   setup.value = undefined
+  ownProfile.value = undefined
   justMatched.value = undefined
   settingsOpen.value = false
   tab.value = props.initialTab === 'saved' ? 'saved' : 'candidates'
@@ -58,6 +61,7 @@ watch(() => identity.value?.id, (value) => {
   loaded.value = false
   error.value = ''
   clearCards()
+  selectedId.value = props.initialPeer || ''
   void refresh()
 }, { flush:'sync' })
 
@@ -83,6 +87,11 @@ async function refresh() {
       || preferences.value.birthday_ready !== settings.birthday_ready) adopt(settings)
     else preferences.value = settings
     if (!settings.available) setup.value = undefined
+    if (settings.available && settings.public_ready && (!settings.enabled || mode.value === 'birthday' && !settings.birthday_enabled)) {
+      const values = await ownCommunity()
+      if (tag !== request || account !== identity.value?.id) return
+      ownProfile.value = values
+    }
     await loadCards(false, tag, shown)
   } catch (cause) {
     if (tag === request) {
@@ -141,7 +150,8 @@ async function save(enabled: boolean, sameBirthday = birthday.value, useSavedSig
     if (account !== owner) return
     adopt(value)
     if (!enabled) justMatched.value = undefined
-    await loadCards()
+    if (!enabled) await refresh()
+    else await loadCards()
     if (account === owner) toast(enabled ? '匹配偏好已保存。' : '已暂停参与匹配。')
   } catch (cause) { if (account === owner) error.value = apiMessage(cause) }
   finally { if (account === owner) pending.value = false }
@@ -212,7 +222,7 @@ async function chat(card: MatchCard) {
   try {
     const room = await openRoom({ peer_id:card.profile.id })
     if (account !== owner) return
-    if (room.can_send) go(destination('social', 'chat', { id:room.id, from:props.view, matchTab:tab.value }))
+    if (room.can_send) go(destination('social', 'chat', { id:room.id, from:props.view, matchTab:tab.value, matchPeer:card.profile.id }))
     else error.value = '当前匹配已暂停，请刷新后查看。'
   } catch (cause) { if (account === owner) error.value = apiMessage(cause) }
   finally { if (account === owner) pending.value = false }
@@ -229,7 +239,7 @@ defineExpose({ refresh })
     <text v-else-if="!loaded" class="muted" role="status">正在读取匹配设置…</text>
     <view v-else-if="!member && !matchingAvailable" class="panel stack matching-panel">
       <text>真人匹配当前暂停开放。</text>
-      <NavLink class="btn" :to="destination('social')">返回关系与社区</NavLink>
+      <NavLink class="btn" :to="destination('social', 'feed')">浏览公开动态</NavLink>
     </view>
     <view v-else-if="!member" class="panel stack matching-panel">
       <text>登录并选择参与后，才能浏览真人候选。</text>
@@ -242,9 +252,18 @@ defineExpose({ refresh })
     <PublicProfileEditor v-if="setup" :key="setup.account_id" :original="setup" birthday-setup @saved="profileSaved" @cancel="setup = undefined" />
     <view v-else-if="member && preferences && !preferences.available" class="panel stack matching-panel">
       <text>真人匹配当前暂停开放。</text>
-      <NavLink class="link" :to="destination('social')">返回关系与社区</NavLink>
+      <NavLink class="link" :to="destination('social', 'feed')">浏览公开动态</NavLink>
     </view>
     <view v-else-if="member && preferences" class="matching-grid">
+      <view v-if="!canBrowse && visibleSelf" class="panel stack matching-panel consent-preview">
+        <text class="gold small">参与者会看到</text>
+        <view class="matching-byline"><CommunityAvatar :avatar="visibleSelf.avatar" /><text>{{ visibleSelf.nickname || '观星人' }}</text></view>
+        <text v-if="visibleSelf.bio">{{ visibleSelf.bio }}</text>
+        <text v-if="visibleSelf.sign || visibleSelf.birthday || visibleSelf.personality" class="muted small">
+          {{ [visibleSelf.sign ? signById(visibleSelf.sign).name : '', visibleSelf.birthday ? '生日 ' + visibleSelf.birthday : '', visibleSelf.personality].filter(Boolean).join(' · ') }}
+        </text>
+        <text class="muted small">由你决定是否参加。加入后可随时在匹配设置暂停。</text>
+      </view>
       <view v-if="view === 'birthday'" class="panel stack matching-sidebar matching-panel birthday-entry">
         <view class="badge"><AppIcon name="match" /> 真人匹配</view>
         <text class="panel-head">{{ canBrowse ? '已参与同生日匹配' : '尚未参与同生日匹配' }}</text>
@@ -312,11 +331,13 @@ defineExpose({ refresh })
             : mode === 'birthday' ? '目前没有待查看的同生日候选。可以稍后再查，也可以暂停参与。'
             : '可以调整星座偏好，或稍后再看。' }}</text>
           <button v-if="tab === 'candidates' && canBrowse" class="link match-profile" :disabled="pending" @tap="refresh">重新查找</button>
+          <button v-if="tab === 'candidates' && canBrowse && mode === 'discover'" class="link" @tap="settingsOpen = true">调整匹配偏好</button>
+          <NavLink v-if="tab === 'candidates'" class="link" :to="destination('social', 'feed')">浏览公开动态</NavLink>
         </view>
         <view v-if="selected" class="matching-cards">
           <view class="panel stack matching-panel match-list">
             <text class="muted small">显示 {{ cards.length }} 位{{ tab === 'candidates' ? '候选' : '' }}</text>
-            <scroll-view scroll-y class="match-list-scroll" :style="{ height: Math.min(cards.length, 4) * 62 + 'px' }">
+            <view class="match-list-scroll">
               <button v-for="card in cards" :key="card.profile.id" class="match-list-item"
                 :class="{selected:selected.profile.id === card.profile.id}" :aria-pressed="selected.profile.id === card.profile.id"
                 @tap="selectedId = card.profile.id">
@@ -324,7 +345,7 @@ defineExpose({ refresh })
                 <view class="match-list-text"><text class="block">{{ label(card) }}</text>
                   <text class="gold small">{{ card.reason }}</text></view>
               </button>
-            </scroll-view>
+            </view>
             <button v-if="more" class="btn" :disabled="!canChoose" @tap="loadCards(true)">加载更多</button>
           </view>
           <view class="panel stack matching-panel matching-card">
@@ -338,7 +359,7 @@ defineExpose({ refresh })
               <text v-if="selected.profile.birthday" class="muted">公历生日 {{ selected.profile.birthday }}</text>
               <text v-if="selected.profile.personality" class="muted">{{ selected.profile.personality }}</text></view>
             <text v-if="selected.profile.bio" class="matching-bio">{{ selected.profile.bio }}</text>
-            <NavLink v-if="!loading && !error" class="link match-profile" :to="destination('social','person',{ id:selected.profile.id, from:view, matchTab:tab })">看公开主页</NavLink>
+            <NavLink v-if="!loading && !error" class="link match-profile" :to="destination('social','person',{ id:selected.profile.id, from:view, matchTab:tab, matchPeer:selected.profile.id })">看公开主页</NavLink>
             <view class="actions">
               <template v-if="tab === 'candidates'">
                 <button class="btn" :disabled="!canChoose" @tap="decide(selected,'skip')">跳过</button>
@@ -360,6 +381,7 @@ defineExpose({ refresh })
 
 <style scoped>
 .matching-grid,.matching-cards { display:grid; gap:16px; align-items:start; }
+.consent-preview { grid-column:1 / -1; }
 .matching-panel { border-color:#aa885d6b; background:linear-gradient(145deg,#30203ade,#1a1225ed); box-shadow:inset 0 1px #f5d49b30,0 10px 25px #0b071265; }
 .matching-card { position:relative; isolation:isolate; overflow:hidden; background:radial-gradient(ellipse at 14% 14%,#5b406485,transparent 70%),linear-gradient(145deg,#281c36e5,#1c1325e0); }
 .matching-paper { position:absolute; inset:0; width:100%; height:100%; opacity:.24; z-index:-1; pointer-events:none; }
@@ -379,6 +401,7 @@ defineExpose({ refresh })
   .matching-grid { grid-template-columns:minmax(240px,.72fr) minmax(0,1.85fr); }
   .matching-sidebar { position:sticky; top:calc(var(--shell-header-height) + 16px); }
   .matching-cards { grid-template-columns:minmax(150px,.83fr) minmax(0,1.35fr); }
+  .match-list-scroll { max-height: 248px; overflow-y: auto; overscroll-behavior: contain; }
   .matching-sidebar .matching-settings { display:grid; }
   .matching-settings-toggle { display:none; }
 }

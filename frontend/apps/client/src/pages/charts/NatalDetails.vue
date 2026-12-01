@@ -5,8 +5,10 @@ import { angularDistance, aspectGlyphs, astroGlyphs, degreeText, houseSystems, t
 import { aspectReading, planetSubjects } from './astroKnowledge'
 import { signById } from '../../features/catalog/zodiac'
 import { houses } from '../../features/divination/content'
+import AstroTermNotes from './AstroTermNotes.vue'
 
-const props = defineProps<{ chart: NatalResult; pane: string; selection?: string; evidenceLabel?: string }>()
+const props = defineProps<{ chart: NatalResult; pane: string; selection?: string; focus?: string; focusedHouse?: number;
+  evidenceLabel?: string; aspectText?: boolean }>()
 const emit = defineEmits<{ inspect: [id: string]; mark: [aspect?: AstroAspect]; house: [index: number] }>()
 const opened = ref<AstroAspect>()
 const planet = computed(() => props.chart.planets.find(item => item.id === props.selection))
@@ -43,20 +45,22 @@ function inspectAspect(item?: AstroAspect) {
       <text class="panel-head">星体位置</text>
       <scroll-view scroll-x class="natal-table" aria-label="星体位置表">
         <view class="natal-grid asteroid-head"><text>星体</text><text>星座</text><text>{{ chart.time_precision === 'symbolic' ? '黄经' : '地心黄经' }}</text><text>宫位</text><text>状态</text></view>
-        <button v-for="body in chart.planets" :key="body.id" class="natal-grid natal-row" @tap="emit('inspect', body.id)">
+        <button v-for="body in chart.planets" :key="body.id" class="natal-grid natal-row" :class="{ 'selected-row': (focus || selection) === body.id }"
+          :aria-pressed="(focus || selection) === body.id" @tap="emit('inspect', body.id)">
           <text>{{ astroGlyphs[body.id] }} {{ body.name }}</text><text>{{ signLabel(body) }}</text><text>{{ positionLabel(body) }}</text><text>{{ body.house || '—' }}</text><text>{{ motion(body) }}</text>
         </button>
       </scroll-view>
       <template v-if="chart.cusps.length">
         <text class="panel-head">宫头 · {{ houseSystem }}</text>
         <view class="cusp-grid">
-          <button v-for="(cusp, i) in chart.cusps" :key="i" class="cusp-item" @tap="emit('house', i + 1)"><text class="muted small">第 {{ i + 1 }} 宫</text><text>{{ degreeText(cusp, 3) }}</text></button>
+          <button v-for="(cusp, i) in chart.cusps" :key="i" class="cusp-item" :class="{ 'selected-row': focusedHouse === i + 1 }"
+            :aria-pressed="focusedHouse === i + 1" @tap="emit('house', i + 1)"><text class="muted small">第 {{ i + 1 }} 宫</text><text>{{ degreeText(cusp, 3) }}</text></button>
         </view>
       </template>
       <template v-if="chart.mode !== 'date' && chart.aspects.length">
         <text class="panel-head">主要相位</text>
         <button v-for="item in chart.aspects" :key="item.first + item.second" class="row-link aspect-row" @tap="inspectAspect(item)">
-          <text>{{ aspectGlyphs[item.angle] }} {{ labels[item.first] }} · {{ item.name }} · {{ labels[item.second] }}</text>
+          <text>{{ aspectGlyphs[item.angle] }} {{ labels[item.first] }} · {{ aspectText === false ? item.angle + '°' : item.name }} · {{ labels[item.second] }}</text>
           <text class="muted small">偏差 {{ item.orb.toFixed(2) }}°</text>
         </button>
       </template>
@@ -81,6 +85,7 @@ function inspectAspect(item?: AstroAspect) {
       <text class="gold">传统解读</text>
       <text v-if="planet.house">{{ planet.name }}常用来观察{{ planetSubjects[planet.id] }}。第 {{ planet.house }} 宫关联{{ houses[planet.house - 1] }}，可以回想这个领域中的一个具体例子。</text>
       <text v-else>{{ planet.name }}常用来观察{{ planetSubjects[planet.id] }}。<text v-if="planet.range">日期盘保留当日可能范围。</text></text>
+      <AstroTermNotes :key="planet.id" :terms="[planet.id, planet.house ? 'house:' + planet.house : undefined, chart.zodiac, chart.house_system]" />
     </view>
   </DetailDialog>
 
@@ -91,6 +96,7 @@ function inspectAspect(item?: AstroAspect) {
       <text>偏差 {{ opened.orb.toFixed(4) }}°<text v-if="chart.orb != null"> · 所设容许度 {{ chart.orb }}°</text></text>
       <text class="muted small">角距取两星体黄经之间的较短圆弧。</text>
       <text>{{ aspectReading(opened.angle) }}</text>
+      <AstroTermNotes :key="opened.first + opened.second" :terms="['aspect:' + opened.angle, opened.first, opened.second]" />
     </view>
   </DetailDialog>
 </template>
@@ -101,6 +107,7 @@ function inspectAspect(item?: AstroAspect) {
 .asteroid-head { background:#2f223b; color:#f4db9e; font-weight:700; }
 .natal-row { min-height:43px; border-bottom:1px solid #80628852; background:transparent; color:inherit; line-height:1.5; }
 .natal-row:hover { background:#a4826525; }
+.natal-row.selected-row { background:#a4826535; color:#ffe1aa; }
 .aspect-row { display:flex; align-items:center; justify-content:space-between; width:100%; min-height:44px; padding:9px 10px; text-align:left; gap:8px; margin:0; font-size:14px; line-height:1.45; color:#f0eaf6; background:#271a33; border:1px solid #9b748438; border-radius:7px; }
 .aspect-row:hover { background:#3c2946; border-color:#c7a16983; }
 .cusp-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; }

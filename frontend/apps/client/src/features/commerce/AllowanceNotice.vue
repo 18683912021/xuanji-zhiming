@@ -11,9 +11,13 @@ const quota = computed(() => benefits.value?.quotas[props.kind])
 
 <template>
   <view class="allowance">
-    <text v-if="quota" class="gold small">今日{{ label }}可用 {{ quota.remaining }} / {{ quota.limit }} 次</text>
-    <text v-if="quota?.pending" class="muted small">生成中暂占 {{ quota.pending }} 次</text>
-    <text v-if="benefits" class="muted small">北京时间 {{ beijingTime(benefits.reset_at) }} 恢复</text>
+    <text v-if="benefitsIssue" class="muted small" role="status">暂时无法同步{{ label }}额度</text>
+    <template v-else-if="quota">
+      <text class="gold small" role="status">{{ quota.remaining ? `今日${label}可用 ${quota.remaining} / ${quota.limit} 次`
+        : quota.used >= quota.limit ? `今日${label}额度已用完` : `剩余${label}次数在生成中暂占` }}</text>
+      <text v-if="quota.pending" class="muted small">生成中暂占 {{ quota.pending }} 次</text>
+      <text class="muted small">北京时间 {{ beijingTime(benefits?.reset_at) }} 恢复</text>
+    </template>
     <text class="muted small">{{ description }}</text>
     <button v-if="benefitsIssue" class="link" @tap="refreshBenefits">重试同步额度</button>
     <NavLink class="link" :to="to">额度明细</NavLink>

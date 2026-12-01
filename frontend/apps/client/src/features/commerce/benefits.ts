@@ -38,6 +38,7 @@ export interface QuotaEntry {
   outcome: string | null
   accepted_at: string
   updated_at: string
+  result?: { view: 'chat' | 'report'; id: string; title: string; message_id?: string } | null
 }
 export interface StarEntry {
   id: string

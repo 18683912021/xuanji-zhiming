@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import DetailDialog from '../../components/DetailDialog.vue'
-import { mansionReference, mansionRule, mansionSource, type Mansion } from './mansions'
+import { mansionBasis, mansionGroupNotes, mansionReference, mansionRule, mansionSource, type Mansion, type MansionDay } from './mansions'
 
-defineProps<{ mansion: Mansion; artwork?: string; context?: string }>()
+defineProps<{ mansion: Mansion; artwork?: string; context?: string; facts?: MansionDay; timezone?: string }>()
 defineEmits<{ close: [] }>()
 function copySource() { uni.setClipboardData({ data: mansionSource }) }
 </script>
@@ -15,9 +15,12 @@ function copySource() { uni.setClipboardData({ data: mansionSource }) }
       </view>
       <text v-if="context" class="gold small">{{ context }}</text>
       <text class="panel-head">{{ mansion.label }}</text>
-      <text>{{ mansion.groupName }} · 二十八宿第 {{ mansion.order }} 宿</text>
+      <text>{{ mansion.groupName }} · 方位{{ mansionGroupNotes[mansion.group].direction }} · 二十八宿第 {{ mansion.order }} 宿</text>
       <text>七曜属{{ mansion.luminary }} · 配兽{{ mansion.animal }}</text>
-      <text class="muted small">{{ mansionRule }}。宿名、四象和配日七曜取传统历法编目。</text>
+      <text>{{ mansionGroupNotes[mansion.group].meaning }}</text>
+      <text v-if="facts" class="gold small">采用公历 {{ facts.date }} · {{ timezone || '出生当地日期' }}</text>
+      <text v-if="facts">农历{{ facts.lunar }} · 日支{{ facts.branch }} · {{ facts.weekday }}</text>
+      <text class="muted small">{{ mansionRule }} · {{ mansionBasis }}</text>
       <view class="actions">
         <!-- #ifdef H5 -->
         <a class="link" :href="mansionSource" target="_blank" rel="noopener noreferrer">查 Lunar 值日表</a>

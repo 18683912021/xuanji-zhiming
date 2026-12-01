@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import AppIcon from '../../components/AppIcon.vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import DateField from '../../components/DateField.vue'
 import NavLink from '../../components/NavLink.vue'
 import ResultCardFrame from '../../components/ResultCardFrame.vue'
@@ -9,27 +8,31 @@ import SelectField from '../../components/SelectField.vue'
 import { calendarSelection, dateInZone, validZone, zoneOptions } from '../../features/calendar/astronomy'
 import { supportedCalendarDate } from '../../features/calendar/calendar'
 import { apiMessage, identity, live, requestId, restoreIdentity } from '../../shared/api'
-import { confirmAction, destination, toast } from '../../shared/navigation'
+import { confirmAction, destination, go, toast } from '../../shared/navigation'
 import { displayDate } from '../../shared/storage'
+import { holdLoginDraft, takeLoginDraft } from '../../features/account/authFlow'
 import {
   canSave, deleteWish, getPrayer, getWishTimes, joinPrayer, legacyWishes, listWishes, pendingWish, saveWish,
-  wishColors, wishStars, wishThemes, type Wish, type WishInput, type WishSlot,
+  saveWishProgress, wishColors, wishDraft, wishProgressChoices, wishStars, wishThemes, writePendingWish,
+  type Wish, type WishDraft, type WishInput, type WishProgress, type WishSlot,
 } from './wishes'
 
-const props = defineProps<{ initial?: string }>()
+const props = defineProps<{ initial?: string; resume?: string; readScroll?: () => number }>()
 type Page = 'start' | 'write' | 'mine' | 'wall' | 'result'
-const page = ref<Page>(props.initial === 'wall' ? 'wall' : props.initial === 'mine' ? 'mine' : 'start')
+const page = ref<Page>(props.initial === 'wall' || props.initial === 'mine' || props.initial === 'write' ? props.initial : 'start')
 const ready = ref(false)
 const loading = ref(false)
 const saving = ref(false)
 const deleting = ref(false)
 const lighting = ref(false)
+const changingProgress = ref(false)
 const error = ref('')
 const editing = ref<Wish>()
 const result = ref<Wish>()
 const prayer = ref<Awaited<ReturnType<typeof getPrayer>>>()
 const rows = ref<Wish[]>([])
 const historyDate = ref('')
+const historyFilterOpen = ref(false)
 const more = ref(false)
 const slots = ref<WishSlot[]>([])
 const optionsOpen = ref(false)
@@ -45,16 +48,27 @@ const zones = computed(() => zoneOptions.some(item => item.value === draft.value
   ? zoneOptions : [...zoneOptions, { value: draft.value.timing.timezone, label: draft.value.timing.timezone }])
 let listRun = 0
 let prayerRun = 0
+let prayerTimer: ReturnType<typeof setTimeout> | undefined
+let historyScroll = 0
+let historyLoaded = false
+let writeReturn: 'mine' | 'start' = 'start'
+let originalEdit = ''
 
 function emptyWish(): WishInput {
   const zone = calendarSelection.state.value.timezone
   const timezone = validZone(zone) ? zone : 'Asia/Shanghai'
-  return { body: '', theme: '自我探索', star: '月亮', color: '星雾紫', slot_id: null, visibility_preference: 'private',
+  return { body: '', action: '', theme: '自我探索', star: '月亮', color: '星雾紫', slot_id: null, visibility_preference: 'private',
     timing: { timezone, day: dateInZone(timezone), clock: '20:00' } }
 }
 
 const localClock = (slot: WishSlot) => slot.local.slice(0, 16).replace('T', ' ')
 const choices = (values: readonly string[]) => values.map(value => ({ value, label: value }))
+const progressLabel = (value: WishProgress) => wishProgressChoices.find(item => item.value === value)?.label || '待开始'
+
+function letterName(item: Wish) {
+  const letters = Array.from(item.body.trim().replace(/\s+/g, ' '))
+  return `「${letters.slice(0, 26).join('')}${letters.length > 26 ? '…' : ''}」`
+}
 
 function clearDraft() {
   editing.value = undefined
@@ -64,17 +78,43 @@ function clearDraft() {
   legacyId.value = ''
 }
 
-function goTo(value: Page) {
+function goTo(value: Page, resumeHistory = false) {
   error.value = ''
+  if (page.value === 'mine' && value !== 'mine') historyScroll = props.readScroll?.() || 0
   page.value = value
-  if (value === 'mine') void load()
-  if (value !== 'result') result.value = undefined
-  void nextTick(() => uni.pageScrollTo({ scrollTop: 0, duration: 0 }))
+  if (value === 'mine' && (!resumeHistory || !historyLoaded)) void load()
+  if (value !== 'result') { result.value = undefined; clearTimeout(prayerTimer) }
+  void nextTick(() => uni.pageScrollTo({ scrollTop: value === 'mine' && resumeHistory ? historyScroll : 0, duration: 0 }))
+}
+
+function restoreDraft(value = wishDraft.state.value) {
+  clearDraft()
+  if (!value) return
+  draft.value = { ...value.input, action: value.input.action || '', timing: { ...value.input.timing } }
+  selected.value = value.slot
+  legacyId.value = value.legacyId || ''
 }
 
 function write() {
-  clearDraft()
+  writeReturn = page.value === 'mine' ? 'mine' : 'start'
+  restoreDraft()
   goTo('write')
+}
+
+function readDraft(): WishDraft {
+  return { input: { ...draft.value, timing: { ...draft.value.timing } }, slot: selected.value, legacyId: legacyId.value || undefined }
+}
+
+function leaveEditor() {
+  if (!editing.value) { goTo(writeReturn, true); return }
+  const item = editing.value
+  const leave = () => { void openWish(item) }
+  if (JSON.stringify(readDraft()) === originalEdit) leave()
+  else confirmAction('放弃本次修改？', `将回到 ${letterName(item)} 的已保存内容。`, leave)
+}
+
+function loginToSave() {
+  go(destination('login', undefined, { next: 'wishes', tab: 'write', resume: holdLoginDraft({ kind: 'private-wish', wish: readDraft() }) }))
 }
 
 function changeTime(field: keyof WishInput['timing'], value: string) {
@@ -90,13 +130,14 @@ async function load(append = false) {
   const account = owner.value
   loading.value = true
   error.value = ''
-  if (!append) { rows.value = []; more.value = false }
+  if (!append) { rows.value = []; more.value = false; historyLoaded = false }
   try {
     const response = await listWishes(append ? rows.value.length : 0, historyDate.value)
     if (run !== listRun || account !== owner.value) return
     const combined = append ? [...rows.value, ...response.items] : response.items
     rows.value = [...new Map(combined.map(item => [item.id, item])).values()]
     more.value = response.more
+    historyLoaded = true
   } catch (cause) {
     if (run === listRun && account === owner.value) error.value = apiMessage(cause)
   } finally {
@@ -107,23 +148,36 @@ async function load(append = false) {
 onMounted(async () => {
   try { await restoreIdentity() }
   finally {
+    if (page.value === 'write') {
+      const resume = takeLoginDraft(props.resume)
+      restoreDraft(resume?.kind === 'private-wish' ? resume.wish : wishDraft.state.value)
+    }
     ready.value = true
     if (page.value === 'mine') void load()
   }
 })
+onBeforeUnmount(() => clearTimeout(prayerTimer))
 watch(owner, (next, previous) => {
   if (ready.value && next !== previous) {
     listRun++
     loading.value = false
     rows.value = []
     more.value = false
+    historyLoaded = false
+    historyScroll = 0
     historyDate.value = ''
     prayer.value = undefined
     clearDraft()
     goTo('start')
   }
 })
-watch(historyDate, () => { if (page.value === 'mine') void load() })
+watch(historyDate, () => { historyScroll = 0; if (page.value === 'mine') void load() })
+watch([draft, selected, page, ready], () => {
+  if (ready.value && page.value === 'write' && !editing.value && !pending.value
+    && (draft.value.body.trim() || draft.value.action.trim() || wishDraft.state.value)) {
+    wishDraft.write(draft.value.body.trim() || draft.value.action.trim() ? readDraft() : null)
+  }
+}, { deep: true })
 
 watch(() => [optionsOpen.value, page.value, draft.value.star, draft.value.timing.day,
   draft.value.timing.timezone, draft.value.timing.clock] as const,
@@ -148,9 +202,10 @@ async ([visible, view, star, day, timezone, clock], _, onCleanup) => {
 function edit(item: Wish) {
   clearDraft()
   editing.value = item
-  const { body, theme, color, star, timing, slot_id, visibility_preference } = item
-  draft.value = { body, theme, color, star, timing: { ...timing, clock: timing.clock.slice(0, 5) }, slot_id, visibility_preference }
+  const { body, action, theme, color, star, timing, slot_id, visibility_preference } = item
+  draft.value = { body, action, theme, color, star, timing: { ...timing, clock: timing.clock.slice(0, 5) }, slot_id, visibility_preference }
   selected.value = item.slot || undefined
+  originalEdit = JSON.stringify(readDraft())
   goTo('write')
 }
 
@@ -166,6 +221,11 @@ function openLegacy(item: (typeof older.value)[number]) {
 async function openWish(item: Wish) {
   goTo('result')
   result.value = item
+  await refreshPrayer(item)
+}
+
+async function refreshPrayer(item: Wish) {
+  clearTimeout(prayerTimer)
   prayer.value = undefined
   const account = owner.value
   const run = ++prayerRun
@@ -173,6 +233,9 @@ async function openWish(item: Wish) {
     const status = await getPrayer()
     if (run === prayerRun && result.value?.id === item.id && account === owner.value) {
       prayer.value = status
+      const dayMs = 86_400_000
+      const untilTomorrow = dayMs - (Date.now() + 28_800_000) % dayMs
+      prayerTimer = setTimeout(() => { if (result.value?.id === item.id) void refreshPrayer(result.value) }, untilTomorrow + 100)
     }
   } catch (cause) {
     if (run === prayerRun && result.value?.id === item.id && account === owner.value) error.value = apiMessage(cause)
@@ -180,28 +243,52 @@ async function openWish(item: Wish) {
 }
 
 async function submit() {
-  if (!canSave() || saving.value) return
+  if (saving.value) return
+  if (!canSave()) { loginToSave(); return }
   const account = owner.value
   const old = editing.value
   const input: WishInput = pending.value?.input || { ...draft.value,
-    body: draft.value.body.trim(), timing: { ...draft.value.timing, clock: draft.value.timing.clock.slice(0, 5) },
+    body: draft.value.body.trim(), action: draft.value.action.trim(), timing: { ...draft.value.timing, clock: draft.value.timing.clock.slice(0, 5) },
     slot_id: selected.value?.id || null,
   }
   if (input.body.length < 4) return
   const id = old?.id || pending.value?.id || requestId()
-  if (!old && !pending.value) pendingWish.value = { id, input }
+  if (!old && !pending.value && !writePendingWish({ id, input })) return
   saving.value = true
   error.value = ''
   try {
     const saved = await saveWish(input, id, !!old, selected.value || null)
     if (account !== owner.value) return
-    if (!old) pendingWish.value = null
+    if (!old) { writePendingWish(null); wishDraft.write(null) }
     if (legacyId.value) legacyWishes.write(legacyWishes.state.value.filter(item => item.id !== legacyId.value))
+    refreshRow(saved)
     clearDraft()
     await openWish(saved)
   } catch (cause) {
     if (account === owner.value) error.value = apiMessage(cause)
   } finally { saving.value = false }
+}
+
+function refreshRow(item: Wish) {
+  if (!historyLoaded) return
+  const visible = rows.value.filter(row => row.id !== item.id)
+  if (!historyDate.value || historyDate.value === item.timing.day) visible.push(item)
+  rows.value = visible.sort((a, b) => b.updated_at.localeCompare(a.updated_at) || a.id.localeCompare(b.id))
+}
+
+async function changeProgress(item: Wish, progress: WishProgress) {
+  if (changingProgress.value || progress === item.progress) return
+  const account = owner.value
+  changingProgress.value = true
+  error.value = ''
+  try {
+    const saved = await saveWishProgress(item.id, progress)
+    if (owner.value !== account) return
+    refreshRow(saved)
+    if (result.value?.id === item.id) result.value = saved
+  } catch (cause) {
+    if (owner.value === account && result.value?.id === item.id) error.value = apiMessage(cause)
+  } finally { changingProgress.value = false }
 }
 
 async function light() {
@@ -220,13 +307,14 @@ async function light() {
 
 function discard(item: Wish) {
   const account = owner.value
-  confirmAction('删除这封愿望？', '删除这封愿望和它的关联时段。当天的点灯状态仍按账号保留。', async () => {
+  confirmAction('删除这封愿望？', `${displayDate(item.timing.day)} ${letterName(item)}`, async () => {
     if (deleting.value || account !== owner.value) return
     deleting.value = true
     try {
       await deleteWish(item.id)
       if (account !== owner.value) return
-      goTo('mine')
+      rows.value = rows.value.filter(row => row.id !== item.id)
+      goTo('mine', true)
       toast('愿望已删除')
     } catch (cause) { if (account === owner.value) error.value = apiMessage(cause) }
     finally { deleting.value = false }
@@ -236,7 +324,7 @@ function discard(item: Wish) {
 function abandonPending() {
   confirmAction('关闭本次重试？', '服务端可能已经保存，可以在「我的愿望」中核对。', () => {
     if (saving.value) return
-    pendingWish.value = null
+    writePendingWish(null)
     goTo('mine')
   })
 }
@@ -249,27 +337,29 @@ function abandonPending() {
     <view v-else-if="page === 'wall'" class="panel stack wish-panel">
       <text class="panel-head">愿望墙筹备中</text>
       <text>愿望仅自己可见。愿望墙开放后，可以先预览公开内容，再决定是否发布。</text>
-      <button class="btn" @tap="goTo('start')">返回私人愿望</button>
+      <button class="btn" @tap="goTo(canSave() ? 'mine' : 'start', true)">{{ canSave() ? '返回我的愿望' : '返回私人信笺' }}</button>
     </view>
     <view v-else-if="page === 'start'" class="wish-grid">
-      <view class="panel stack wish-panel wish-intro">
+      <view class="panel stack wish-panel wish-intro wish-stationery">
         <text class="wish-heading">写下你想认真对待的一件事</text>
         <text class="muted">可以是一件明天就能开始的小事，也可以是想留给以后的一句话。</text>
-        <button v-if="canSave()" class="btn primary wish-start" @tap="write">{{ pending ? '继续保存愿望' : '写下愿望' }}</button>
-        <NavLink v-else class="btn primary wish-start" :to="destination('login', undefined, { next: 'wishes' })">登录后写下愿望</NavLink>
-        <view class="wish-links"><button v-if="canSave()" class="link" @tap="goTo('mine')">我的愿望</button>
+        <view class="wish-lines" aria-hidden="true" />
+        <button class="btn primary wish-start" @tap="write">{{ pending ? '继续保存愿望' : wishDraft.state.value ? '继续写愿望' : '写下愿望' }}</button>
+        <view class="wish-links"><button class="link" @tap="goTo('mine')">我的愿望</button>
           <button class="link" @tap="goTo('wall')">愿望墙说明</button></view>
       </view>
       <view class="wish-scene" aria-hidden="true"><SceneImage scene="wishes" /></view>
     </view>
-    <view v-else-if="!canSave()" class="panel stack wish-panel">
+    <view v-else-if="page === 'mine' && !canSave()" class="panel stack wish-panel">
       <text>登录后可查看账号中的私人愿望。</text>
-      <NavLink class="btn primary" :to="destination('login', undefined, { next: 'wishes' })">登录后继续</NavLink>
+      <NavLink class="btn primary" :to="destination('login', undefined, { next: 'wishes', tab: 'mine' })">登录看我的愿望</NavLink>
+      <button class="link" @tap="goTo('start')">返回私人信笺</button>
     </view>
     <view v-else-if="page === 'write'" class="wish-grid">
-      <view class="panel stack wish-panel wish-letter">
+      <view class="panel stack wish-panel wish-letter wish-stationery">
         <text class="panel-head">{{ editing ? '编辑愿望' : '写下愿望' }}</text>
-        <text class="gold small">{{ live ? '仅账号本人可见' : '保存在此设备' }}</text>
+        <text v-if="editing" class="muted small">{{ displayDate(editing.timing.day) }} · {{ letterName(editing) }}</text>
+        <text class="gold small">{{ live && canSave() ? '仅账号本人可见' : '草稿留在此设备' }}</text>
         <template v-if="pending">
           <text class="notice">保存结果待确认。重试沿用原内容和编号。</text>
           <text class="wish-text">{{ pending.input.body }}</text>
@@ -279,6 +369,11 @@ function abandonPending() {
             <text class="field-label">愿望正文</text>
             <textarea v-model="draft.body" class="field area wish-body" maxlength="300" placeholder="我想认真对待的是……" aria-label="愿望正文" :disabled="saving" />
             <text class="muted small wish-count">{{ draft.body.trim().length < 4 ? '至少 4 个字 · ' : '' }}{{ draft.body.trim().length }} / 300</text>
+          </view>
+          <view v-if="draft.body.trim().length >= 4 || draft.action">
+            <text class="field-label">我能做的一小步 <text class="muted small">选填</text></text>
+            <input v-model="draft.action" class="field" maxlength="120" placeholder="例如周六先留十分钟列个清单"
+              aria-label="我能做的一小步" :disabled="saving" />
           </view>
           <button v-if="draft.body.trim().length >= 4" class="link wish-options" :aria-expanded="optionsOpen"
             @tap="optionsOpen = !optionsOpen">{{ optionsOpen ? '收起选填设置' : '补充颜色、星体或日期' }}</button>
@@ -304,26 +399,36 @@ function abandonPending() {
         </template>
         <text v-if="saving" class="gold wish-progress" role="status">正在保存…</text>
         <button v-else class="btn primary wish-save" :disabled="!pending && draft.body.trim().length < 4" @tap="submit">
-          {{ pending ? '重试本次保存' : editing ? '保存修改' : '保存私人愿望' }}
+          {{ pending ? '重试本次保存' : editing ? '保存修改' : canSave() ? '保存私人愿望' : '登录保存这封愿望' }}
         </button>
         <button v-if="pending && !saving" class="link" @tap="abandonPending">关闭本次重试</button>
-        <button v-else class="link" :disabled="saving" @tap="goTo(editing ? 'mine' : 'start')">返回</button>
+        <button v-else class="link" :disabled="saving" @tap="leaveEditor">{{ editing ? '返回本封愿望' : '返回' }}</button>
       </view>
       <view class="wish-scene" aria-hidden="true"><SceneImage scene="wishes" /></view>
     </view>
     <view v-else-if="page === 'result' && result" class="wish-grid">
       <ResultCardFrame title="私人愿望" :date="displayDate(result.timing.day)" full>
-        <text class="gold small">{{ result.theme }} · {{ result.star }} · {{ result.color }}</text>
         <text class="wish-text" selectable>{{ result.body }}</text>
+        <view v-if="result.action" class="stack wish-reference"><text class="gold">我能做的一小步</text><text selectable>{{ result.action }}</text></view>
+        <button v-else class="link wish-options" @tap="edit(result)">加一件我能做的小事</button>
+        <view class="stack wish-reference">
+          <text class="gold">进展 · {{ progressLabel(result.progress) }}</text>
+          <view class="chips" aria-label="标记愿望进展">
+            <button v-for="item in wishProgressChoices" :key="item.value" class="chip wish-progress-option"
+              :class="{ selected: result.progress === item.value }" :aria-pressed="result.progress === item.value"
+              :disabled="changingProgress || deleting" @tap="changeProgress(result, item.value)">{{ item.label }}</button>
+          </view>
+        </view>
         <view v-if="result.slot" class="stack wish-reference">
           <text class="gold">{{ result.slot.name }} · {{ localClock(result.slot) }}</text>
           <text class="muted small">{{ result.timing.timezone }} · {{ result.slot.source.name }} · {{ result.slot.source.version }}</text>
           <NavLink v-if="result.slot.kind === 'phase'" class="link"
             :to="destination('today', 'calendar', { date: result.slot.date, timezone: result.timing.timezone, event: result.slot.id })">在日历核对月相</NavLink>
         </view>
-        <text class="notice">接下来可以想一件十分钟内就能开始的小事。</text>
+        <text v-if="result.slot || result.theme !== '自我探索' || result.star !== '月亮' || result.color !== '星雾紫'"
+          class="muted small">{{ result.theme }} · {{ result.star }} · {{ result.color }}</text>
         <view class="wish-prayer">
-          <AppIcon name="today" />
+          <view class="wish-lamp" aria-hidden="true"><SceneImage scene="wishes" /></view>
           <view>
             <text v-if="lighting || prayer?.joined_at" class="gold wish-progress" role="status">{{ lighting ? '正在记录点灯…' : '今天已点灯' }}</text>
             <button v-else class="btn" @tap="light">为今天点一盏灯</button>
@@ -331,9 +436,9 @@ function abandonPending() {
           </view>
         </view>
         <view class="actions">
-          <button class="btn" @tap="goTo('mine')">回看我的愿望</button>
-          <button class="link" @tap="edit(result)">编辑愿望</button>
-          <button class="link" :disabled="deleting" @tap="discard(result)">删除愿望</button>
+          <button class="btn" @tap="goTo('mine', true)">回看我的愿望</button>
+          <button class="link" :disabled="changingProgress || deleting" @tap="edit(result)">编辑愿望</button>
+          <button class="link" :disabled="deleting || changingProgress" @tap="discard(result)">删除愿望</button>
         </view>
       </ResultCardFrame>
       <view class="wish-scene" aria-hidden="true"><SceneImage scene="wishes" /></view>
@@ -341,14 +446,17 @@ function abandonPending() {
     <view v-else-if="page === 'mine'" class="panel stack wish-panel wish-history">
       <view class="section-heading"><text class="panel-head">我的愿望</text><button class="btn" @tap="write">写下愿望</button></view>
       <view class="actions wish-filter">
-        <DateField :model-value="historyDate" label="按愿望日期回看" start="1901-01-01" @update:model-value="historyDate = $event" />
+        <button class="btn" :aria-expanded="historyFilterOpen" @tap="historyFilterOpen = !historyFilterOpen">
+          {{ historyDate ? '日期 · ' + displayDate(historyDate) : '按日期筛选' }}
+        </button>
         <button v-if="historyDate" class="link" @tap="historyDate = ''">查看全部日期</button>
       </view>
-      <scroll-view scroll-y class="wish-history-list">
+      <DateField v-show="historyFilterOpen" :model-value="historyDate" label="愿望日期" start="1901-01-01" @update:model-value="historyDate = $event; historyFilterOpen = false" />
+      <view class="wish-history-list">
         <text v-if="loading && !rows.length" class="muted" role="status">正在读取愿望…</text>
         <text v-else-if="!rows.length" class="muted">{{ historyDate ? '这一天没有私人愿望。' : '还没有私人愿望。' }}</text>
         <view v-for="item in rows" :key="item.id" class="wish-history-row">
-          <text class="gold small">{{ displayDate(item.timing.day) }} · {{ item.theme }}</text>
+          <text class="gold small">{{ displayDate(item.timing.day) }} · {{ progressLabel(item.progress) }}</text>
           <text class="wish-snippet">{{ item.body }}</text>
           <button class="btn" @tap="openWish(item)">查看愿望</button>
         </view>
@@ -360,8 +468,8 @@ function abandonPending() {
             <text class="wish-snippet">{{ item.body }}</text><button class="btn" @tap="openLegacy(item)">带入信笺</button>
           </view>
         </view>
-      </scroll-view>
-      <button class="link wish-options" @tap="goTo('start')">返回私人愿望</button>
+      </view>
+      <view class="actions"><button class="link" @tap="goTo('start')">返回私人信笺</button><button class="link" @tap="goTo('wall')">愿望墙说明</button></view>
     </view>
   </view>
 </template>
@@ -369,6 +477,8 @@ function abandonPending() {
 <style scoped>
 .wish-workspace,.wish-grid { display:grid; gap:16px; align-items:start; }
 .wish-panel { background:linear-gradient(130deg,#372943ec,#1c1327ed); border-color:#b2916565; }
+.wish-stationery { background:var(--silk-weave), linear-gradient(145deg,#3a293f,#25192d); }
+.wish-lines { height:53px; background:repeating-linear-gradient(transparent 0 16px,#d7b9884d 16px 17px); }
 .wish-heading { font:650 clamp(26px,4vw,43px)/1.25 var(--serif); color:#f7e8d2; }
 .wish-start { justify-self:start; }
 .wish-links { display:flex; flex-wrap:wrap; gap:12px; }
@@ -381,13 +491,14 @@ function abandonPending() {
 .wish-reference { padding:9px 0; border-top:1px solid #a589654d; }
 .wish-prayer { display:flex; align-items:center; gap:10px; padding:10px 0; }
 .wish-progress { display:flex; align-items:center; min-height:44px; }
-.wish-prayer :deep(image) { width:38px; height:38px; }
+.wish-lamp { width:52px; height:52px; overflow:hidden; border-radius:8px; border:1px solid var(--gilt-edge); }
+.wish-progress-option { min-height:40px; }
 .wish-history-row { display:grid; gap:6px; padding:12px 0; border-top:1px solid #b291653a; }
 .wish-history-row .btn { justify-self:start; }
 .wish-snippet { overflow-wrap:anywhere; white-space:pre-wrap; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
 @media (min-width:768px) {
   .wish-grid { grid-template-columns:minmax(0,1.18fr) minmax(280px,.82fr); }
   .wish-scene { display:block; height:clamp(255px,38vw,455px); overflow:hidden; border-radius:14px; border:1px solid #b2916560; }
-  .wish-history-list { max-height:min(62vh,620px); }
+  .wish-history-list { max-height:min(62vh,620px); overflow-y:auto; overscroll-behavior:contain; }
 }
 </style>

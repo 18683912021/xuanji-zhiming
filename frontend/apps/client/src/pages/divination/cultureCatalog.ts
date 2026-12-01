@@ -1,9 +1,9 @@
 export type AtlasKind = 'palm' | 'face'
 
 const palmSource = { title: 'Chiromantia 手纹版画 · 美国国会图书馆', url: 'https://www.loc.gov/resource/gdcwdl.wdl_18196/?sp=2&st=gallery' }
-const palmBook = { title: '《手与掌纹》 · 美国国会图书馆', url: 'https://www.loc.gov/item/02017047/' }
-const faceSource = { title: '《神相全编》馆藏影像 · 日本国立公文书馆', url: 'https://www.digital.archives.go.jp/file/en/1076359' }
-const faceText = { title: '《神相全编·相法》 · 识典古籍', url: 'https://www.shidianguji.com/zh/book/HY1392/chapter/1mb90wfkzavc4' }
+const palmBook = { title: '《手与掌纹》（1902） · 美国国会图书馆', url: 'https://www.loc.gov/item/02017047/' }
+const faceSource = { title: '《神相全编》馆藏影像 · 日本国立公文书馆', url: 'https://www.digital.archives.go.jp/file/1076359' }
+const faceText = { title: '《神相全编·玄解》十三部位图 · 识典古籍', url: 'https://www.shidianguji.com/zh/book/HY1392/chapter/1mi8iycb84gen' }
 
 export const cultureAtlas = {
   palm: {

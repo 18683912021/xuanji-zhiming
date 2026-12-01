@@ -20,12 +20,15 @@ function readClock() {
 }
 
 const clock = shallowRef(readClock())
+const moment = shallowRef(Date.now())
 const activation = shallowRef(0)
 export const todayClock = readonly(clock)
+export const todayMoment = readonly(moment)
 export const todayActivation = readonly(activation)
 let timer: ReturnType<typeof setTimeout> | undefined
 
 function updateClock() {
+  moment.value = Date.now()
   const value = readClock()
   if (value.day !== clock.value.day || value.timezone !== clock.value.timezone) clock.value = value
 }

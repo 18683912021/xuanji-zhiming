@@ -21,6 +21,8 @@ router = APIRouter(prefix="/me/wishes", tags=["私人许愿"])
 PRAYER_ZONE = ZoneInfo("Asia/Shanghai")
 type Star = Literal["月亮", "金星", "木星", "织女星"]
 type Theme = Literal["爱情", "事业", "人际", "选择", "自我探索", "今日指引"]
+type Progress = Literal["not_started", "in_progress", "completed"]
+DEFAULT_PROGRESS = "not_started"
 
 
 class Timing(BaseModel):
@@ -49,6 +51,7 @@ class WishInput(BaseModel):
     timing: Timing
     slot_id: Annotated[str, Field(max_length=40)] | None = None
     visibility_preference: Literal["private", "review_later"] = "private"
+    action: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] = ""
 
 
 class WishSlot(BaseModel):
@@ -67,6 +70,13 @@ class WishOut(WishInput):
     slot: WishSlot | None
     created_at: datetime
     updated_at: datetime
+    progress: Progress = DEFAULT_PROGRESS
+
+
+class WishProgress(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    progress: Progress
 
 
 class PrayerOut(BaseModel):
@@ -130,6 +140,13 @@ def reference_times(
 
 def wish_data(payload: WishInput, existing: PrivateWish | None = None) -> dict:
     details = payload.model_dump(mode="json")
+    previous = existing.details if existing else {}
+    if "action" not in payload.model_fields_set and "action" in previous:
+        details["action"] = previous["action"]
+    if not details["action"] and "action" not in previous:
+        details.pop("action")
+    if "progress" in previous:
+        details["progress"] = previous["progress"]
     reference = None
     if payload.slot_id:
         if existing and all(existing.details[key] == details[key] for key in ("star", "slot_id", "timing")):
@@ -176,7 +193,9 @@ async def get_wish(wish_id: UUID, db: DbSession, account: Member) -> WishOut:
 
 @router.post("/{wish_id}", status_code=201)
 async def create_wish(wish_id: UUID, payload: WishInput, db: DbSession, account: Member) -> WishOut:
-    fingerprint = sha256(payload.model_dump_json().encode()).hexdigest()
+    # Keep the request fingerprint of older drafts that had no action field.
+    original = payload.model_dump_json(exclude=None if payload.action else {"action"})
+    fingerprint = sha256(original.encode()).hexdigest()
     row = await db.get(PrivateWish, (account.id, wish_id))
     if row is None:
         await db.execute(insert(PrivateWish).values(
@@ -195,6 +214,16 @@ async def edit_wish(wish_id: UUID, payload: WishInput, db: DbSession, account: M
     updated = wish_data(payload, row)
     if updated != row.details:
         row.details = updated
+        row.updated_at = utc_now()
+    await db.commit()
+    return project(row)
+
+
+@router.put("/{wish_id}/progress")
+async def update_progress(wish_id: UUID, payload: WishProgress, db: DbSession, account: Member) -> WishOut:
+    row = await owned_wish(db, account, wish_id, lock=True)
+    if row.details.get("progress", DEFAULT_PROGRESS) != payload.progress:
+        row.details = {**row.details, "progress": payload.progress}
         row.updated_at = utc_now()
     await db.commit()
     return project(row)

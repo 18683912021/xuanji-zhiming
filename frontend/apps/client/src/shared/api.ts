@@ -251,24 +251,26 @@ function transport(): 'web' | 'bearer' {
   return 'web'
 }
 
-export function restoreIdentity(refresh = false) {
+export function restoreIdentity(refresh = false, strict = false) {
   if (!live) return Promise.resolve()
   if (refresh && !restoring) initialization = undefined
-  if (initialization) return initialization
-  const revision = sessionRevision
-  restoring = true
-  initialization = api<Identity>('/auth/session')
-    .then((user) => {
-      if (revision !== sessionRevision) return
-      if (identity.value?.id !== user.id) sessionRevision++
-      identity.value = user
-    })
-    .catch((error) => {
-      if (error instanceof ApiError && error.status === 401) return
-      if (revision === sessionRevision) initialization = undefined
-    })
-    .finally(() => { restoring = false })
-  return initialization
+  if (!initialization) {
+    const revision = sessionRevision
+    restoring = true
+    initialization = api<Identity>('/auth/session')
+      .then((user) => {
+        if (revision !== sessionRevision) return
+        if (identity.value?.id !== user.id) sessionRevision++
+        identity.value = user
+      })
+      .catch((error) => {
+        if (error instanceof ApiError && error.status === 401) return
+        if (revision === sessionRevision) initialization = undefined
+        throw error
+      })
+      .finally(() => { restoring = false })
+  }
+  return strict ? initialization : initialization.catch(() => undefined)
 }
 
 export async function requireVisitor() {
@@ -307,9 +309,9 @@ export function authStatus() {
   return api<{ email_codes: boolean; wechat_login: boolean }>('/auth/status')
 }
 
-export function sendEmailCode(email: string, purpose: EmailPurpose) {
+export function sendEmailCode(email: string, purpose: EmailPurpose, change = false) {
   const path = purpose === 'bind_email' ? '/auth/email/code' : '/auth/send-code'
-  return api<{ cooldown: number }>(path, { method: 'POST', body: { email } })
+  return api<{ cooldown: number }>(path, { method: 'POST', body: { email, replace_existing: change || undefined } })
 }
 
 export async function resetPassword(email: string, code: string, password: string) {
@@ -340,9 +342,13 @@ export async function authenticateWechat(carryReading?: string, preserveGuest = 
 }
 
 export async function bindWechat() {
-  identity.value = await api<Identity>('/auth/wechat/bind', {
-    method: 'POST', body: { code: await wechatCode() },
+  const revision = sessionRevision
+  const code = await wechatCode()
+  if (revision !== sessionRevision) throw new ApiError(409, 'account_changed', '账号已切换，请重新开始绑定。')
+  const value = await api<Identity>('/auth/wechat/bind', {
+    method: 'POST', body: { code },
   })
+  if (revision === sessionRevision) identity.value = value
 }
 
 export async function updateCredentials(fields: { username?: string; password?: string; current_password?: string }, withWechat = false) {
@@ -352,10 +358,12 @@ export async function updateCredentials(fields: { username?: string; password?: 
   setIdentity(result)
 }
 
-export async function bindEmail(email: string, code: string, currentPassword: string) {
-  identity.value = await api<Identity>('/auth/email/bind', {
-    method: 'POST', body: { email, code, current_password: currentPassword },
+export async function bindEmail(email: string, code: string, currentPassword: string, change = false) {
+  const revision = sessionRevision
+  const value = await api<Identity>('/auth/email/bind', {
+    method: 'POST', body: { email, code, current_password: currentPassword, replace_existing: change || undefined },
   })
+  if (revision === sessionRevision) identity.value = value
 }
 
 export async function signOut() {

@@ -11,8 +11,9 @@ from app.readings.astro import body_definitions
 from app.readings.astro_transit import VERSION as TRANSIT_VERSION
 from app.readings.astro_transit import upcoming_aspects
 from app.readings.bazi import birth_day_bounds, validate_zone
+from app.readings.personal_daily import ORB, daily_events, day_bounds
 
-VERSION = "personal-transit-period-1"
+VERSION = "personal-transit-period-2"
 type Period = Literal["week", "month", "year"]
 FULL_YEAR_PLANETS = frozenset(("JUPITER", "SATURN", "URANUS", "NEPTUNE", "PLUTO"))
 THEMES = {
@@ -120,6 +121,15 @@ def exact_events(start, end, zone, natal, slow_only):
     return sorted(events.values(), key=order_event)
 
 
+def selected_event_facts(event, timezone, zone, natal):
+    start, end = day_bounds(date.fromisoformat(event["date"]), timezone)
+    key = "~".join(str(event[field]) for field in ("first", "second", "angle", "exact_at"))
+    matching, _ = daily_events(start, end, zone, natal, key, focus_only=True)
+    if not matching:
+        return event
+    return {**event, "day_marks": matching[0]["marks"], "window_orb": ORB}
+
+
 def build_period(payload: PeriodInput, natal: dict, subject: dict) -> dict:
     zone = validate_zone(payload.timezone)
     start, end = period_bounds(payload.date, payload.period)
@@ -142,11 +152,19 @@ def build_period(payload: PeriodInput, natal: dict, subject: dict) -> dict:
         theme, action = "本期暂无入选相位", "从日历查看附近日期，或切换周期。"
         summary = "所选周期内没有找到符合当前口径的精确相位。"
 
+    facts = {}
+
+    def illustrate(event):
+        key = (event["first"], event["second"], event["angle"], event["exact_at"])
+        if key not in facts:
+            facts[key] = selected_event_facts(event, payload.timezone, zone, natal)
+        return facts[key]
+
     groups = []
     for first, last in sections(start, end, payload.period):
         subset = [event for event in events if first.isoformat() <= event["date"] < last.isoformat()]
         groups.append({"start": first.isoformat(), "end": (last - timedelta(days=1)).isoformat(),
-                       "count": len(subset), "events": subset[:1 if slow_only else 3]})
+                       "count": len(subset), "events": [illustrate(event) for event in subset[:1 if slow_only else 3]]})
 
     return {
         "version": VERSION, "ephemeris_version": TRANSIT_VERSION, "date": payload.date.isoformat(),
@@ -155,7 +173,7 @@ def build_period(payload: PeriodInput, natal: dict, subject: dict) -> dict:
         "previous": (start - timedelta(days=1)).isoformat() if start > date(1901, 1, 1) else None,
         "next": end.isoformat() if end <= date(2099, 12, 31) else None,
         "subject": subject, "natal": natal, "theme": theme, "summary": summary, "action": action,
-        "count": len(events), "events": events[:3], "sections": groups,
+        "count": len(events), "events": [illustrate(event) for event in events[:3]], "sections": groups,
         "scope": ("按木星至冥王星筛选年度重点，完整短期事件请逐月或按日查看。"
                   if slow_only else "按五种主要相位搜索精确时刻。每段显示最多三条重点。"),
     }

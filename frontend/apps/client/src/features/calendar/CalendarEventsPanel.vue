@@ -26,6 +26,7 @@ const current = computed(() => events.state.value.find(item => item.id === event
 const pending = ref(false)
 const loading = ref(live)
 const error = ref('')
+const detailsOpen = ref(false)
 const title = ref('')
 const note = ref('')
 const initialZone = decodeRouteValue(props.query.timezone)
@@ -42,6 +43,7 @@ const sourceId = ref('')
 const sourceName = ref('')
 const profileOverride = ref('')
 const profile = computed(() => savedProfiles.value.find(item => item.id === profileOverride.value) || defaultProfile.value)
+const importedBirthday = computed(() => events.state.value.find(item => item.birthday && item.source_profile_id === profile.value?.id))
 const occurrences = computed(() => events.state.value.map(item => ({ item, date: nextOccurrence(item) }))
   .sort((left, right) => (left.date || '9999').localeCompare(right.date || '9999')))
 const lastReminder = computed(() => reminderLog.state.value[eventId.value])
@@ -115,7 +117,7 @@ onMounted(async () => {
 
 function fromProfile() {
   const selected = profile.value
-  if (!selected) return
+  if (!selected || importedBirthday.value) return
   sourceId.value = selected.id
   sourceName.value = selected.name
   title.value = selected.name + '的生日'
@@ -181,6 +183,12 @@ function status(date: string | undefined, timezone?: string) {
   <view class="content-width stack">
     <text v-if="error" class="notice error" role="alert">{{ error }}</text>
     <template v-if="view === 'events'">
+      <view v-if="occurrences[0]?.date" class="panel stack">
+        <text class="muted small">仅自己 · 最近的特别日期</text>
+        <text class="panel-head">{{ occurrences[0].item.title }}</text>
+        <text class="gold">{{ displayDate(occurrences[0].date) }} · {{ status(occurrences[0].date, occurrences[0].item.timezone) }}</text>
+        <NavLink class="link" :to="destination('today', 'calendar', { date: occurrences[0].date, timezone: occurrences[0].item.timezone, pane: 'private' })">在日历看这一天</NavLink>
+      </view>
       <view class="actions">
         <NavLink class="btn primary" :to="destination('account', 'event-edit')">添加事件</NavLink>
         <NavLink class="btn" :to="destination('today', 'calendar')">查看日历</NavLink>
@@ -202,19 +210,26 @@ function status(date: string | undefined, timezone?: string) {
     <text v-else-if="loading" class="panel muted" role="status">正在读取事件…</text>
     <text v-else-if="query.id && !current" class="panel muted">这条事件已删除或当前账号无权查看。</text>
     <view v-else class="panel stack event-form">
-      <view v-if="!query.id && profile" class="stack">
-        <BirthProfilePicker :model-value="profile.id" :items="savedProfiles" @update:model-value="profileOverride = $event" />
-        <button class="btn" @tap="fromProfile">导入 {{ profile.name }} 的生日</button>
-      </view>
-      <text v-if="sourceName" class="muted small">来源 · {{ sourceName }}的档案快照</text>
+      <text class="muted small">仅自己</text>
       <view><text class="field-label">事件名称</text><input v-model="title" class="field" aria-label="事件名称" maxlength="48" placeholder="例如第一次观星" /></view>
-      <view><text class="field-label">私人备注</text><textarea v-model="note" class="field area" aria-label="私人备注" maxlength="500" placeholder="写下想记住的细节" /></view>
-      <view class="chips">
+      <view v-if="detailsOpen || calendar === 'lunar'" class="chips">
         <button class="chip" :class="{ selected: calendar === 'solar' }" @tap="setCalendar('solar')">公历</button>
         <button class="chip" :class="{ selected: calendar === 'lunar' }" @tap="setCalendar('lunar')">农历</button>
       </view>
       <DateField v-if="calendar === 'solar'" v-model="chosenDate" label="目标日期" start="1901-01-01" />
       <LunarBirthField v-else v-model="lunar" :last-year="2099" />
+      <text v-if="sourceName" class="muted small">导入来源 · {{ sourceName }} · 出生日期、时区及闰月标记 · 每年重复</text>
+      <view class="actions">
+        <button class="btn primary" :disabled="!title.trim() || pending || loading" @tap="save">{{ pending ? '正在保存…' : '保存事件' }}</button>
+        <button class="link" :aria-expanded="detailsOpen" @tap="detailsOpen = !detailsOpen">{{ detailsOpen ? '收起事件选项' : '生日导入、农历与提醒' }}</button>
+      </view>
+      <template v-if="detailsOpen">
+      <view v-if="!query.id && profile" class="stack">
+        <BirthProfilePicker :model-value="profile.id" :items="savedProfiles" @update:model-value="profileOverride = $event" />
+        <NavLink v-if="importedBirthday" class="link" :to="destination('account', 'event-edit', { id: importedBirthday.id })">查看已导入的生日</NavLink>
+        <button v-else class="btn" @tap="fromProfile">导入 {{ profile.name }} 的生日</button>
+      </view>
+      <view><text class="field-label">私人备注</text><textarea v-model="note" class="field area" aria-label="私人备注" maxlength="500" placeholder="写下想记住的细节" /></view>
       <view>
         <text class="field-label">事件时区</text>
         <input v-model="timeZone" class="field" aria-label="事件时区" maxlength="64" placeholder="Asia/Shanghai" />
@@ -234,8 +249,8 @@ function status(date: string | undefined, timezone?: string) {
         <button v-if="reminderDelivery === 'supported'" class="btn" @tap="requestCalendarPermission">授权浏览器通知</button>
       </view>
       <text v-if="lastReminder" class="muted small">本机上次提醒 · {{ displayDate(lastReminder.day) }} · {{ deliveryLabels[lastReminder.outcome] }}</text>
+      </template>
       <view class="actions">
-        <button class="btn primary" :disabled="!title.trim() || pending || loading" @tap="save">{{ pending ? '正在保存…' : '保存事件' }}</button>
         <NavLink v-if="current?.birthday" class="btn" :to="destination('account', 'share-preview', { id: current.id, kind: 'event' })">预览生日祝福</NavLink>
         <button v-if="current" class="btn" :disabled="pending" @tap="remove">删除事件</button>
       </view>

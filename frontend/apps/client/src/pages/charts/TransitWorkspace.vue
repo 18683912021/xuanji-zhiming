@@ -7,12 +7,14 @@ import SelectField from '../../components/SelectField.vue'
 import { holdLoginDraft } from '../../features/account/authFlow'
 import { clockOccurrences, deviceTimezone } from '../../features/account/birth'
 import { aspectGlyphs, astroGlyphs, degreeText, type NatalBasis, type TransitAspect, type TransitEvent, type TransitResult } from '../../features/charts/astro'
-import { aspectReading } from './astroKnowledge'
+import { aspectReading, planetSubjects } from './astroKnowledge'
 import { fetchReading, loadReadingSummaries, performReading, updateReading, type Reading } from '../../features/divination/records'
 import { api, apiMessage, identity, live, requestId, requireVisitor, restoreIdentity } from '../../shared/api'
 import { destination, go, type Query } from '../../shared/navigation'
 import { supportedCalendarDate } from '../../features/calendar/calendar'
-import { dateKey, offsetDate } from '../../shared/storage'
+import { astronomicalEventDate, dateInZone, fetchCalendarDetail, validZone, type CalendarDetail } from '../../features/calendar/astronomy'
+import { offsetDate } from '../../shared/storage'
+import AstroTermNotes from './AstroTermNotes.vue'
 import AstroWheel from './AstroWheel.vue'
 
 const props = defineProps<{ query: Query; mode: 'sky' | 'transit'; basis?: NatalBasis; profileName?: string }>()
@@ -22,15 +24,18 @@ type Input = { natal_id?: string; natal_input?: object; sample_natal?: boolean; 
 type View = 'active' | 'upcoming' | 'positions'
 const isPersonal = props.mode === 'transit'
 const natalId = ref(isPersonal ? props.query.natal || '' : '')
-const presetDate = supportedCalendarDate(props.query.date) ? props.query.date : undefined
-const date = ref(presetDate || dateKey())
+const timezone = ref(validZone(props.query.timezone) ? props.query.timezone : deviceTimezone())
+const linkedEvent = props.query.event || props.query.eventId
+const requestedDay = (isPersonal ? undefined : astronomicalEventDate(linkedEvent, timezone.value)) || props.query.date
+const presetDate = supportedCalendarDate(requestedDay) ? requestedDay : undefined
+const date = ref(presetDate || dateInZone(timezone.value))
 const time = ref(/^([01]\d|2[0-3]):[0-5]\d$/.test(props.query.time || '') ? props.query.time! : '12:00')
-const timezone = ref(props.query.timezone || deviceTimezone())
 const zodiac = ref('tropical')
 const zoom = ref(false)
 const natalSource = ref(false)
 const fold = ref('')
-const orb = ref('3')
+const requestedOrb = Number(props.query.transitOrb)
+const orb = ref(requestedOrb >= 1 && requestedOrb <= 10 ? String(requestedOrb) : '3')
 const futureDays = ref('3')
 const view = ref<View>('active')
 const options = ref<{ value: string; label: string }[]>([])
@@ -44,17 +49,41 @@ const settings = ref(false)
 const chartShown = ref(false)
 const activeSelection = ref<TransitAspect | TransitEvent>()
 const movingSelection = ref<{ id: string; moving: boolean }>()
-const mark = shallowRef<{ first: string; second: string; transit: boolean }>()
+const wheelSelection = ref<{ id: string; moving: boolean }>()
+const mark = shallowRef<{ first: string; second: string; angle: number; transit: boolean }>()
+const calendar = shallowRef<CalendarDetail>()
+const calendarError = ref('')
+const calendarRetry = ref(0)
 let generation = 0
 onScopeDispose(() => { generation++ })
 let last: { signature: string; key: string } | undefined
 
 const phaseLabels = { applying: '入相', exact: '精确', separating: '出相', stationary: '接近停滞' }
 const active = computed(() => chart.value?.active || [])
+const selectedDay = computed(() => chart.value?.local.slice(0, 10))
+const skyZone = computed(() => chart.value && !chart.value.natal ? chart.value.timezone : undefined)
+const skyLead = computed(() => {
+  const events = calendar.value?.events || []
+  return events.find(item => item.id === linkedEvent)
+    || events.find(item => item.kind === 'term' || item.kind === 'phase') || events[0]
+})
+const transitLead = computed(() => active.value.find(item => chart.value?.utc && props.query.instant
+  && Date.parse(chart.value.utc) === Date.parse(props.query.instant)
+  && item.first === props.query.transitFirst && item.second === props.query.transitSecond
+  && item.angle === Number(props.query.transitAngle)) || active.value[0])
 const incoming = computed(() => chart.value?.upcoming || [])
 const samplePlanets = computed(() => chart.value?.natal?.planets || chart.value?.moving || [])
 const names = computed(() => Object.fromEntries((chart.value?.moving || []).map(item => [item.id, item.name])))
 const baseNames = computed(() => Object.fromEntries((chart.value?.natal?.planets || []).map(item => [item.id, item.name])))
+watch([selectedDay, skyZone, calendarRetry], ([day, zone], _previous, onCleanup) => {
+  calendar.value = undefined
+  calendarError.value = ''
+  if (!day || !zone || !live) return
+  let current = true
+  onCleanup(() => { current = false })
+  void fetchCalendarDetail(day, zone).then(data => { if (current) calendar.value = data })
+    .catch(cause => { if (current) calendarError.value = apiMessage(cause) })
+}, { immediate: true })
 const selectedPlanet = computed(() => {
   const choice = movingSelection.value
   if (!choice) return
@@ -99,6 +128,18 @@ function displayedTime(value: string) {
   } catch { return value.slice(0, 19).replace('T', ' ') + ' UTC' }
 }
 
+function windowLabel(item: TransitAspect) {
+  const window = item.window
+  if (!window) return '此快照保留观测时刻的角距。'
+  return (window.start ? displayedTime(window.start) : '至少自 ' + displayedTime(window.checked_from)) + ' 至 '
+    + (window.end ? displayedTime(window.end) : displayedTime(window.checked_until) + ' 仍在容许度内')
+}
+
+function selectPlanet(id: string, moving: boolean) {
+  wheelSelection.value = { id, moving }
+  movingSelection.value = wheelSelection.value
+}
+
 function accept(result: TransitResult, input?: Input) {
   chart.value = result
   submitted.value = input
@@ -112,6 +153,7 @@ async function calculate(instant?: string, days = 0, keepMark = false) {
   pending.value = true
   error.value = ''
   if (!keepMark) mark.value = undefined
+  wheelSelection.value = undefined
   const basis = isPersonal && !natalId.value ? props.basis : undefined
   const id = natalId.value || basis?.id
   const source = sourceKey.value
@@ -168,6 +210,7 @@ watch(() => identity.value?.id, (next, before) => {
   mark.value = undefined
   activeSelection.value = undefined
   movingSelection.value = undefined
+  wheelSelection.value = undefined
   if (isPersonal) void optionsLoad().catch(cause => { error.value = apiMessage(cause) })
 })
 let initialized = false
@@ -207,7 +250,9 @@ function selectNatal(value: string) {
 }
 
 function step(days: number) {
-  date.value = offsetDate(date.value, days)
+  const next = offsetDate(chart.value?.local.slice(0, 10) || date.value, days)
+  if (!supportedCalendarDate(next)) return
+  date.value = next
   fold.value = ''
   void calculate(undefined, view.value === 'upcoming' ? Number(futureDays.value) : 0)
 }
@@ -220,7 +265,7 @@ function selectView(next: View) {
 
 function inspect(item: TransitAspect | TransitEvent) {
   activeSelection.value = item
-  mark.value = { first: item.first, second: item.second, transit: true }
+  mark.value = { first: item.first, second: item.second, angle: item.angle, transit: true }
 }
 
 async function focusChart() {
@@ -267,10 +312,9 @@ async function save() {
     <template v-else>
       <view class="panel transit-panel transit-clock">
         <view class="stack">
-          <text class="panel-head">{{ chart?.natal || isPersonal ? '本命盘行运' : '实时天象' }}</text>
+          <text class="panel-head">{{ chart ? chart.natal ? '本命盘行运' : '实时天象' : isPersonal ? '本命盘行运' : '实时天象' }}</text>
           <text v-if="chart?.natal" class="muted">对照本命 · {{ chartSourceLabel }} · {{ chart.natal.local_date }} {{ chart.natal.timezone }}</text>
           <text v-if="chart" class="gold">{{ isPersonal ? '目标时刻' : '观测时间' }} {{ chart.local.slice(0, 16).replace('T', ' ') }} · {{ chart.timezone }}</text>
-          <text v-if="chart" class="muted small">UTC {{ chart.utc.slice(0, 19).replace('T', ' ') }} · {{ chart.zodiac === 'sidereal' ? '恒星黄道 · Lahiri' : '回归黄道' }}</text>
         </view>
         <view class="actions">
           <button class="btn" :disabled="pending || !chart" @tap="step(-1)">上一日</button>
@@ -278,6 +322,30 @@ async function save() {
           <button class="btn" :disabled="pending || !canCalculate" @tap="calculate(new Date().toISOString())">回到现在</button>
           <button class="link" @tap="settings = !settings">{{ settings ? '收起时间与参数' : '选择时间与参数' }}</button>
         </view>
+      </view>
+      <view v-if="chart && !chart.natal" class="panel stack transit-panel transit-lead">
+        <template v-if="skyLead">
+          <text class="panel-head">{{ skyLead.name }}</text>
+          <text class="gold">{{ skyLead.local.slice(0, 19).replace('T', ' ') }} · {{ chart.timezone }}</text>
+          <NavLink class="link" :to="destination('today', 'star', { date: selectedDay, timezone: chart.timezone, event: skyLead.id })">查看当天事件与星历来源</NavLink>
+        </template>
+        <template v-else-if="calendar">
+          <text class="panel-head">{{ calendar.moon_phase.name }}</text>
+          <text class="muted">{{ selectedDay }} 当地正午取样 · 当天未查到精确天象事件。</text>
+          <NavLink class="link" :to="destination('today', 'star', { date: selectedDay, timezone: chart.timezone })">查看当天月相</NavLink>
+        </template>
+        <view v-else-if="calendarError" class="actions"><text role="alert">{{ calendarError }}</text><button class="link" @tap="calendarRetry++">重试当天事件</button></view>
+        <text v-else class="muted" role="status">正在查找所选日期的天象…</text>
+      </view>
+      <view v-else-if="chart?.natal" class="panel stack transit-panel transit-lead">
+        <template v-if="transitLead">
+          <text class="panel-head">行运{{ names[transitLead.first] }} — 本命{{ baseNames[transitLead.second] }}</text>
+          <text class="gold">{{ transitLead.name }} · 实测角距 {{ transitLead.separation?.toFixed(4) }}° · {{ phaseLabels[transitLead.phase] }}</text>
+          <text>{{ aspectReading(transitLead.angle) }}</text>
+          <text class="muted small">{{ windowLabel(transitLead) }}<text v-if="transitLead.window"> · {{ chart.timezone }}</text></text>
+          <button class="link" @tap="inspect(transitLead)">展开这条行运的依据</button>
+        </template>
+        <text v-else class="muted">所选时刻在 {{ chart.orb }}° 容许度内没有主要行运相位。</text>
       </view>
       <view v-if="settings || (!chart && !pending)" class="panel stack transit-panel">
         <SelectField v-if="isPersonal && natalChoices.length > 1" :model-value="natalId" label="对照本命盘" :options="natalChoices" @update:model-value="selectNatal" />
@@ -307,7 +375,7 @@ async function save() {
             <text class="panel-head">{{ chart.natal ? '本命与行运双盘' : '地心黄道天象图' }}</text>
             <text v-if="chart.natal" class="muted small">暖金 · 本命星体　浅紫 · 行运星体</text>
             <AstroWheel :planets="samplePlanets" :ascendant="chart.natal?.ascendant" :cusps="chart.natal?.cusps"
-              :transit="chart.natal ? chart.moving : undefined" :midheaven="chart.natal?.midheaven" :highlight="mark" @planet="(id, moving) => movingSelection = { id, moving }" />
+              :transit="chart.natal ? chart.moving : undefined" :midheaven="chart.natal?.midheaven" :highlight="mark" :selection="wheelSelection" @planet="selectPlanet" />
             <view class="actions">
               <button v-if="submitted || saved" class="btn" :disabled="saving || pending || saved?.saved" @tap="save">{{ saved?.saved ? '已保存' : '保存快照' }}</button>
               <NavLink v-if="saved" class="btn" :to="destination('ai', 'new', { role: 'astrologer', source: saved.id })">用这份行运追问</NavLink>
@@ -326,7 +394,8 @@ async function save() {
               <button class="chip" @tap="focusChart">定位盘面</button>
             </view>
             <view v-if="view === 'positions' || !chart.natal" class="stack transit-list" aria-label="实时星体位置">
-              <button v-for="body in chart.moving" :key="body.id" class="row-link transit-row" @tap="movingSelection = { id: body.id, moving: true }">
+              <button v-for="body in chart.moving" :key="body.id" class="row-link transit-row" :class="{ selected: wheelSelection?.id === body.id && (wheelSelection.moving || !chart.natal) }"
+                @tap="selectPlanet(body.id, !!chart.natal)">
                 <text>{{ astroGlyphs[body.id] }} {{ body.name }}</text><text class="gold small">{{ degreeText(body.longitude ?? 0, 3) }} · {{ body.retrograde ? '逆行' : '顺行' }}</text>
               </button>
             </view>
@@ -353,12 +422,12 @@ async function save() {
 
   <DetailDialog v-if="zoom && chart" title="放大盘面" :category="isPersonal ? '行运' : '实时天象'" return-label="返回盘面" @close="zoom = false">
     <AstroWheel :planets="samplePlanets" :ascendant="chart.natal?.ascendant" :cusps="chart.natal?.cusps"
-      :transit="chart.natal ? chart.moving : undefined" :midheaven="chart.natal?.midheaven" :highlight="mark"
-      @planet="(id, moving) => { zoom = false; movingSelection = { id, moving } }" />
+      :transit="chart.natal ? chart.moving : undefined" :midheaven="chart.natal?.midheaven" :highlight="mark" :selection="wheelSelection"
+      @planet="(id, moving) => { zoom = false; selectPlanet(id, moving) }" />
   </DetailDialog>
 
   <DetailDialog v-if="natalSource && chart?.natal" title="源本命盘" category="行运所用的本命快照" return-label="返回行运"
-    side @close="natalSource = false">
+    @close="natalSource = false">
     <view class="stack">
       <text class="gold">{{ chartSourceLabel }} · {{ chart.natal.local_date }} · {{ chart.natal.timezone }}</text>
       <text class="muted small">出生 UTC {{ chart.natal.utc }} · {{ chart.natal_version }}</text>
@@ -375,8 +444,10 @@ async function save() {
       <text>偏差 {{ activeSelection.orb.toFixed(6) }}° · 容许度 {{ chart.orb }}°</text>
       <text v-if="'phase' in activeSelection">{{ phaseLabels[activeSelection.phase] }} · 本命盘版本 {{ chart.natal_version }}</text>
       <text v-else>精确时刻 {{ displayedTime(activeSelection.exact_at) }} · {{ chart.timezone }}<text v-if="activeSelection.retrograde"> · 行运体逆行</text></text>
+      <text v-if="'phase' in activeSelection">{{ windowLabel(activeSelection) }}<text v-if="activeSelection.window"> · {{ chart.timezone }}</text></text>
       <text class="muted small">依据为两颗星体的黄经最短角距。相位状态比较该时刻前后的角度偏差。</text>
       <text>{{ aspectReading(activeSelection.angle) }}</text>
+      <AstroTermNotes :terms="[activeSelection.first, activeSelection.first === activeSelection.second ? undefined : activeSelection.second, 'aspect:' + activeSelection.angle]" />
       <button v-if="'exact_at' in activeSelection" class="btn primary" :disabled="settingsChanged" @tap="atEvent">查看这一刻的盘面</button>
       <button v-else class="btn" @tap="focusChart">定位盘面</button>
       <NavLink class="link" :to="destination('today', 'calendar', { date: 'exact_at' in activeSelection ? displayedTime(activeSelection.exact_at).slice(0, 10) : chart.local.slice(0, 10), timezone: chart.timezone })">查看对应日期的历法</NavLink>
@@ -387,6 +458,8 @@ async function save() {
     <view class="stack">
       <text class="gold">地心黄经 {{ selectedPlanet.longitude != null ? degreeText(selectedPlanet.longitude, 4) : '—' }}</text>
       <text>{{ selectedPlanet.retrograde ? '逆行' : '顺行' }}<text v-if="selectedPlanet.speed != null"> · {{ selectedPlanet.speed.toFixed(6) }}° / 日</text></text>
+      <text v-if="planetSubjects[selectedPlanet.id]">可观察{{ planetSubjects[selectedPlanet.id] }}。</text>
+      <AstroTermNotes :terms="[selectedPlanet.id, chart?.zodiac]" />
       <text class="muted small">{{ chart?.ephemeris_version }}</text>
     </view>
   </DetailDialog>
@@ -398,7 +471,8 @@ async function save() {
 .transit-layout { display:grid; grid-template-columns:minmax(0,1.35fr) minmax(0,1fr); align-items:start; gap:16px; }
 .transit-list { display:flex; flex-direction:column; min-width:0; max-height:63vh; overflow:auto; gap:7px; }
 .transit-row { display:flex; flex:0 0 auto; align-items:center; justify-content:space-between; width:100%; min-height:44px; padding:9px 11px; margin:0; text-align:left; gap:10px; line-height:1.5; font-size:14px; color:#f0eaf6; background:#271a33; border:1px solid #9b748438; border-radius:8px; }
-.transit-row:hover { background:#3c2946; border-color:#c7a16983; }
+.transit-row:hover, .transit-row.selected { background:#3c2946; border-color:#c7a16983; }
+.transit-lead .link { justify-self:start; }
 .transit-row .gold { white-space:nowrap; }
 .transit-timeline { gap:5px; }
 @media (max-width: 767px) {
@@ -407,4 +481,5 @@ async function save() {
   .wheel-first .transit-visual { order:-1; }
   .transit-list { max-height:none; }
 }
+@media (max-width: 767px) { .transit-list { max-height: none; overflow: visible; } }
 </style>

@@ -6,7 +6,7 @@ import { apiMessage, identity } from '../../shared/api'
 import { back, destination, go, toast, type Destination } from '../../shared/navigation'
 import { signById, signs } from '../../features/catalog/zodiac'
 import CommunityAvatar from '../../features/social/CommunityAvatar.vue'
-import { avatarOptions, putCommunity, type OwnProfile } from '../../features/social/community'
+import { avatarOptions, publicPreview, putCommunity, type OwnProfile } from '../../features/social/community'
 
 const props = defineProps<{ original: OwnProfile; birthdaySetup?: boolean; returnTo?: Destination }>()
 const emit = defineEmits<{ saved: []; cancel: [] }>()
@@ -22,6 +22,7 @@ const dateOptions = (size: number, unit: string) => [{ value: '', label: '未填
 }))]
 const types = ['ISTJ','ISFJ','INFJ','INTJ','ISTP','ISFP','INFP','INTP','ESTP','ESFP','ENFP','ENTP','ESTJ','ESFJ','ENFJ','ENTJ']
 const dateLabel = computed(() => month.value && day.value && Number(day.value) <= dayCount.value ? month.value + '-' + day.value : '')
+const preview = computed(() => publicPreview({ ...draft.value, birthday: dateLabel.value || null }, suspended))
 const signChoices = [{ value: '', label: '未填写' }, ...signs.map(value => ({ value: value.id, label: value.name }))]
 
 function useAccountValues() {
@@ -65,6 +66,20 @@ async function save() {
 
 <template>
   <view class="profile-edit-grid">
+    <view class="panel stack community-preview">
+      <text class="gold small">别人看到的我</text>
+      <template v-if="preview">
+        <CommunityAvatar :avatar="preview.avatar" large />
+        <text class="panel-head">{{ preview.nickname || '观星人' }}</text>
+        <text v-if="preview.bio">{{ preview.bio }}</text>
+        <view class="chips">
+          <text v-if="preview.sign" class="gold">{{ signById(preview.sign).name }}</text>
+          <text v-if="preview.birthday" class="gold">生日 {{ preview.birthday }}</text>
+          <text v-if="preview.personality" class="gold">{{ preview.personality }}</text>
+        </view>
+      </template>
+      <text v-else class="muted">此主页当前不可访问。</text>
+    </view>
     <view class="panel stack community-editor">
       <view class="switch-row"><view><text class="panel-head block">开放我的主页</text>
         <text class="muted small">开启后，访客可看到你选择公开的字段及已发布动态。</text></view>
@@ -117,20 +132,6 @@ async function save() {
         <button v-if="birthdaySetup" class="link" :disabled="saving" @tap="emit('cancel')">取消</button>
       </view>
     </view>
-    <view class="panel stack community-preview">
-      <text class="gold small">访客视角</text>
-      <template v-if="draft.enabled && !suspended">
-        <CommunityAvatar :avatar="draft.show_avatar ? draft.avatar : undefined" large />
-        <text class="panel-head">{{ draft.show_nickname && draft.nickname.trim() || '观星人' }}</text>
-        <text v-if="draft.show_bio && draft.bio">{{ draft.bio }}</text>
-        <view class="chips">
-          <text v-if="draft.show_sign && draft.sign" class="gold">{{ signById(draft.sign).name }}</text>
-          <text v-if="draft.show_birthday && dateLabel" class="gold">{{ dateLabel }}</text>
-          <text v-if="draft.show_personality && draft.personality" class="gold">{{ draft.personality }}</text>
-        </view>
-      </template>
-      <text v-else class="muted">此主页当前不可访问。</text>
-    </view>
   </view>
 </template>
 
@@ -142,8 +143,9 @@ async function save() {
 .apply-account { justify-self:start; text-align:left; }
 /* #ifdef H5 */
 @media (min-width: 768px) {
-  .profile-edit-grid { grid-template-columns:minmax(0,1.4fr) minmax(260px,.8fr); }
-  .community-preview { position:sticky; top:calc(var(--shell-header-height) + 16px); }
+  .profile-edit-grid { grid-template-columns:minmax(0,1.4fr) minmax(260px,.8fr); grid-template-areas:"editor preview"; }
+  .community-editor { grid-area:editor; }
+  .community-preview { grid-area:preview; position:sticky; top:calc(var(--shell-header-height) + 16px); }
 }
 /* #endif */
 </style>

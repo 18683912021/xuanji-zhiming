@@ -33,6 +33,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', resize))
       <template #media><AppIcon :name="result.icon" /></template>
       <text class="result-source small">{{ result.source }}</text>
       <text class="result-conclusion">{{ result.conclusion }}</text>
+      <text v-if="result.action && result.action !== result.conclusion" class="result-action">{{ result.action }}</text>
       <view class="result-facts"><text v-for="fact in result.facts" :key="fact">{{ fact }}</text></view>
       <view class="actions">
         <button v-if="compact || width < 768" ref="trigger" class="btn" aria-haspopup="dialog" role="button" tabindex="0"
@@ -42,12 +43,12 @@ onBeforeUnmount(() => window.removeEventListener('resize', resize))
     </ResultCardFrame>
     <view v-if="!compact && width >= 768" class="panel stack result-basis">
       <view class="result-card-heading"><AppIcon name="note" /><text class="panel-head">结果依据</text></view>
-      <view v-for="item in result.basis" :key="item.label" class="result-basis-row"><text class="gold small">{{ item.label }}</text><text>{{ item.value }}</text></view>
+      <view v-for="(item, index) in result.basis" :key="index" class="result-basis-row"><text class="gold small">{{ item.label }}</text><text>{{ item.value }}</text></view>
     </view>
     <DetailDialog v-if="open || evidencePage" title="结果依据" :category="result.title" return-label="返回结果"
       @close="evidencePage ? $emit('close') : open = false">
       <view class="stack">
-        <view v-for="item in result.basis" :key="item.label" class="result-basis-row"><text class="gold small">{{ item.label }}</text><text>{{ item.value }}</text></view>
+        <view v-for="(item, index) in result.basis" :key="index" class="result-basis-row"><text class="gold small">{{ item.label }}</text><text>{{ item.value }}</text></view>
       </view>
     </DetailDialog>
   </view>

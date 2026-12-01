@@ -2,11 +2,12 @@
 import { computed, ref } from 'vue'
 import DetailDialog from '../../components/DetailDialog.vue'
 import NavLink from '../../components/NavLink.vue'
-import { destination } from '../../shared/navigation'
+import { reportEvidenceTarget } from './reports'
 import type { Context, Report, ReportEvidence, ReportSection } from './state'
 
 const props = defineProps<{
   sections: ReportSection[]
+  reportId?: string
   source?: Context
   version?: string
   polish?: Report['polish']
@@ -21,6 +22,9 @@ function toggle(index: number) {
 function showNote(ids: string[]) {
   evidenceView.value = { title: 'AI 阅读提示的依据', items: ids.flatMap(id => allEvidence.value.get(id) || []) }
 }
+function showChapter(part: ReportSection) {
+  evidenceView.value = { title: part.title, items: part.evidence || [], insight: part.insight_id || undefined }
+}
 </script>
 
 <template>
@@ -29,18 +33,20 @@ function showNote(ids: string[]) {
       <text class="section-title">AI 阅读提示</text>
       <view v-for="(note, index) in polish" :key="index" class="ai-note stack">
         <text>{{ note.text }}</text>
-        <button class="link chapter-link" @tap="showNote(note.evidence_ids)">查看这条提示的依据</button>
+        <button class="link chapter-link" role="button" tabindex="0" aria-haspopup="dialog" @tap="showNote(note.evidence_ids)"
+          @keydown.enter.prevent="showNote(note.evidence_ids)" @keydown.space.prevent="showNote(note.evidence_ids)">查看这条提示的依据</button>
       </view>
     </view>
     <view v-for="(part, index) in sections" :id="'report-chapter-' + index" :key="index" class="panel chapter">
       <text class="panel-head chapter-desktop">{{ part.title }}</text>
-      <button class="chapter-toggle" :aria-expanded="opened.includes(index)" @tap="toggle(index)">
+      <button class="chapter-toggle" role="button" tabindex="0" :aria-expanded="opened.includes(index)" @tap="toggle(index)"
+        @keydown.enter.prevent="toggle(index)" @keydown.space.prevent="toggle(index)">
         <text class="panel-head">{{ part.title }}</text><text class="gold small">{{ opened.includes(index) ? '收起' : '展开' }}</text>
       </button>
       <view class="chapter-body" :class="{ 'chapter-open': opened.includes(index) }">
         <text class="chapter-copy" selectable>{{ part.content }}</text>
-        <button v-if="part.evidence?.length || part.insight_id" class="link chapter-link"
-          @tap="evidenceView = { title: part.title, items: part.evidence || [], insight: part.insight_id || undefined }">查看依据</button>
+        <button v-if="part.evidence?.length || part.insight_id" class="link chapter-link" role="button" tabindex="0" aria-haspopup="dialog"
+          @tap="showChapter(part)" @keydown.enter.prevent="showChapter(part)" @keydown.space.prevent="showChapter(part)">查看依据</button>
       </view>
     </view>
     <DetailDialog v-if="evidenceView" :title="evidenceView.title" category="报告依据" return-label="返回报告" @close="evidenceView = undefined">
@@ -48,10 +54,11 @@ function showNote(ids: string[]) {
         <text v-if="version" class="small gold">来源规则版本 {{ version }}</text>
         <view v-for="item in evidenceView.items" :key="item.id" class="stack evidence-item">
           <text class="gold">{{ item.label }}</text><text class="chapter-copy" selectable>{{ item.excerpt }}</text>
+          <NavLink v-if="source && (item.path || item.insight_id)" class="link chapter-link"
+            :to="reportEvidenceTarget(source, reportId, item)" @tap="evidenceView = undefined" @click="evidenceView = undefined">在原记录核对这条依据</NavLink>
         </view>
-        <NavLink v-if="source && evidenceView.insight" class="btn"
-          :to="destination('charts', 'bazi', { snapshot: source.id, insight: evidenceView.insight })" @tap="evidenceView = undefined">打开原盘中的详细依据</NavLink>
-        <NavLink v-else-if="source" class="btn" :to="source.to" @tap="evidenceView = undefined">打开原始体验结果</NavLink>
+        <NavLink v-if="source" class="btn" :to="reportEvidenceTarget(source, reportId, undefined, evidenceView.insight)"
+          @tap="evidenceView = undefined" @click="evidenceView = undefined">{{ evidenceView.insight ? '打开原盘中的详细依据' : '打开原始体验结果' }}</NavLink>
       </view>
     </DetailDialog>
   </view>

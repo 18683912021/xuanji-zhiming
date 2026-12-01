@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, getCurrentInstance, nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue'
+import DetailDialog from '../../components/DetailDialog.vue'
 import NavLink from '../../components/NavLink.vue'
 import { destination } from '../../shared/navigation'
 import { cultureAtlas, type AtlasKind } from './cultureCatalog'
@@ -17,6 +18,7 @@ const props = defineProps<{ kind: AtlasKind; entry?: string }>()
 const atlas = computed(() => cultureAtlas[props.kind])
 const selectedId = ref(props.entry || '')
 const selected = computed(() => atlas.value.entries.find(item => item.id === selectedId.value) || atlas.value.entries[0])
+const detailId = ref(atlas.value.entries.some(entry => entry.id === props.entry) ? props.entry : '')
 const art = computed(() => {
   // #ifdef H5
   return props.kind === 'palm' ? palmArt : faceArt
@@ -27,13 +29,18 @@ const art = computed(() => {
 })
 const other = computed(() => props.kind === 'palm' ? 'face' : 'palm')
 const photo = shallowRef<LocalPhoto>()
-const checkOpen = ref(false)
+const checkOpen = ref(props.entry === 'photo')
 const busy = ref(false)
 const status = ref('')
 const sample = ref(false)
 const rotation = ref(0)
 const cameraOpen = ref(false)
 const cameraReady = ref(false)
+const zoomOpen = ref(false)
+const enlarged = ref(false)
+const marking = ref(false)
+type Point = { x: number; y: number }
+const marks = shallowRef<Record<string, Point>>({})
 const videoHost = ref<HTMLElement | { $el: HTMLElement }>()
 const instance = getCurrentInstance()?.proxy
 let generation = 0
@@ -48,6 +55,41 @@ const dimensions = computed(() => {
     : { width: item.width, height: item.height }
 })
 const previewStyle = computed(() => ({ transform: 'rotate(' + rotation.value + 'deg)' }))
+const visibleMarks = computed(() => atlas.value.entries.flatMap(entry => {
+  const point = marks.value[entry.id]
+  if (!point) return []
+  const { x, y } = rotatePoint(point, rotation.value)
+  return [{ ...entry, style: { left: x + '%', top: y + '%' } }]
+}))
+
+function openPart(id: string) {
+  selectedId.value = id
+  detailId.value = id
+}
+
+function rotatePoint(point: Point, degrees: number) {
+  for (let turn = 0; turn < ((degrees + 360) % 360) / 90; turn++) point = { x: 100 - point.y, y: point.x }
+  return point
+}
+
+function placeMark(event: Event) {
+  const current = photo.value
+  const id = selected.value?.id
+  if (!marking.value || !current || !id) return
+  const pointer = (event as TouchEvent).changedTouches?.[0] || event as MouseEvent
+  const detail = (event as CustomEvent<{ x?: number; y?: number }>).detail
+  const x = pointer.clientX ?? detail?.x
+  const y = pointer.clientY ?? detail?.y
+  if (typeof x !== 'number' || typeof y !== 'number') return
+  uni.createSelectorQuery().in(instance).select('#culture-photo-frame').boundingClientRect(data => {
+    const rect = Array.isArray(data) ? data[0] : data
+    if (!rect?.width || !rect.height || photo.value !== current || !marking.value) return
+    const point = { x: (x - (rect.left || 0)) / rect.width * 100, y: (y - (rect.top || 0)) / rect.height * 100 }
+    if (point.x < 0 || point.x > 100 || point.y < 0 || point.y > 100) return
+    marks.value = { ...marks.value, [id]: rotatePoint(point, -rotation.value) }
+    marking.value = false
+  }).exec()
+}
 
 function copySource(url: string) {
   uni.setClipboardData({ data: url })
@@ -57,6 +99,10 @@ function discard() {
   photo.value?.release()
   photo.value = undefined
   rotation.value = 0
+  marks.value = {}
+  marking.value = false
+  zoomOpen.value = false
+  enlarged.value = false
 }
 
 function removePhoto() {
@@ -199,7 +245,7 @@ defineExpose({ leavePhotoPage })
 
 // #ifdef H5
 function stopIfHidden() {
-  if (document.hidden && cameraOpen.value) cancelCheck()
+  if (document.hidden && !dismissPicker) leavePhotoPage()
 }
 onMounted(() => document.addEventListener('visibilitychange', stopIfHidden))
 // #endif
@@ -286,6 +332,10 @@ onUnmounted(() => {
   document.removeEventListener('visibilitychange', stopIfHidden)
   // #endif
 })
+
+onMounted(() => {
+  if (props.entry === 'photo') void nextTick(() => uni.pageScrollTo({ selector: '#culture-photo', duration: 0 }))
+})
 </script>
 
 <template>
@@ -297,10 +347,12 @@ onUnmounted(() => {
     <view class="atlas-grid">
       <view class="panel stack atlas-visual">
         <view class="atlas-map">
-          <image class="atlas-art" :src="art" mode="aspectFit" :aria-label="atlas.subject + '原创位置示意'" />
+          <image class="atlas-art" :src="art" mode="aspectFit" role="img" :alt="atlas.subject + '位置示意'"
+            :aria-label="atlas.subject + '位置示意，下方可按部位名称查看'" lazy-load />
           <button v-for="entry in atlas.entries" :key="entry.id" class="atlas-marker"
             :class="{ selected: selected?.id === entry.id }" :style="{ left: entry.x + '%', top: entry.y + '%' }"
-            :aria-label="entry.name" :aria-pressed="selected?.id === entry.id" @tap="selectedId = entry.id">
+            :aria-label="entry.name" :aria-pressed="selected?.id === entry.id" aria-haspopup="dialog"
+            @tap="openPart(entry.id)" @keydown.enter.prevent="openPart(entry.id)" @keydown.space.prevent="openPart(entry.id)">
             <view class="atlas-dot" aria-hidden="true" />
           </button>
         </view>
@@ -308,28 +360,34 @@ onUnmounted(() => {
       </view>
 
       <view class="panel stack atlas-reading">
-        <view class="chips" aria-label="可见位置">
-          <button v-for="entry in atlas.entries" :key="entry.id" class="chip"
+        <text class="panel-head">按部位查术语</text>
+        <view class="atlas-parts" aria-label="可见位置">
+          <button v-for="entry in atlas.entries" :key="entry.id" class="row-link atlas-part"
             :class="{ selected: selected?.id === entry.id }" :aria-pressed="selected?.id === entry.id"
-            @tap="selectedId = entry.id">{{ entry.name }}</button>
-        </view>
-        <view v-if="selected" class="atlas-entry stack" aria-live="polite">
-          <text class="gold small">{{ selected.name }}</text>
-          <text class="atlas-term">{{ selected.term }}</text>
-          <text>{{ selected.place }}</text>
-          <text class="muted">{{ selected.detail }}</text>
-          <!-- #ifdef H5 -->
-          <a class="link" :href="selected.source.url" target="_blank" rel="noopener noreferrer">{{ selected.source.title }}</a>
-          <!-- #endif -->
-          <!-- #ifdef MP-WEIXIN -->
-          <text class="muted small">{{ selected.source.title }}</text>
-          <button class="link" @tap="copySource(selected.source.url)">复制出处链接</button>
-          <!-- #endif -->
+            aria-haspopup="dialog" @tap="openPart(entry.id)" @keydown.enter.prevent="openPart(entry.id)" @keydown.space.prevent="openPart(entry.id)">
+            <text>{{ entry.name }}</text><text class="gold small">{{ entry.term }}</text>
+          </button>
         </view>
       </view>
     </view>
 
-    <view class="panel stack photo-panel">
+    <DetailDialog v-if="detailId && selected" :title="selected.name" category="图鉴术语"
+      :return-label="'返回' + atlas.subject + '图鉴'" @close="detailId = ''">
+      <view class="stack atlas-entry">
+        <text class="atlas-term">{{ selected.term }}</text>
+        <text>{{ selected.place }}</text>
+        <text class="muted">{{ selected.detail }}</text>
+        <!-- #ifdef H5 -->
+        <a class="link" :href="selected.source.url" target="_blank" rel="noopener noreferrer">{{ selected.source.title }}</a>
+        <!-- #endif -->
+        <!-- #ifdef MP-WEIXIN -->
+        <text class="muted small">{{ selected.source.title }}</text>
+        <button class="link" @tap="copySource(selected.source.url)">复制出处链接</button>
+        <!-- #endif -->
+      </view>
+    </DetailDialog>
+
+    <view id="culture-photo" class="panel stack photo-panel">
       <view class="photo-header">
         <view class="stack photo-intro">
           <text class="panel-head">本机画面检查</text>
@@ -342,7 +400,8 @@ onUnmounted(() => {
       <view class="photo-header">
         <view class="stack photo-intro">
           <text class="muted">{{ atlas.framing }}</text>
-          <text class="small">临时照片仅用于本机检查。可随时删除，关闭页面时也会清除。</text>
+          <text class="small">支持 JPEG、PNG、WebP，15 MB 以内，最多 2400 万像素。请选择对焦清晰、主体完整的照片。</text>
+          <text class="muted small">照片和手动标记留在本机临时预览，删除、关闭检查或离开页面时会清除。</text>
         </view>
         <view class="actions photo-actions">
           <button class="btn primary" :disabled="busy || cameraOpen" @tap="choosePhoto('camera')">拍摄{{ atlas.subject }}</button>
@@ -376,14 +435,18 @@ onUnmounted(() => {
       <!-- #endif -->
       <view v-if="photo && !cameraOpen" class="photo-grid photo-result">
         <view class="stack">
-          <view class="photo-frame">
+          <view id="culture-photo-frame" class="photo-frame" :class="{ 'is-marking': marking }" @tap="placeMark">
             <image class="private-photo" :src="photo.src" :style="previewStyle" mode="aspectFit" aria-label="本机照片预览" />
             <view class="photo-guide" aria-hidden="true" />
+            <text v-for="mark in visibleMarks" :key="mark.id" class="photo-mark" :style="mark.style">{{ mark.name }}</text>
           </view>
           <view class="actions">
+            <button v-if="selected" class="btn" :aria-pressed="marking" @tap="marking = !marking">{{ marking ? '取消标记' : '标记' + selected.name }}</button>
+            <button class="link" @tap="zoomOpen = true">放大照片</button>
             <button class="btn" @tap="rotation = (rotation + 90) % 360">顺时针旋转</button>
             <button class="link" @tap="removePhoto">删除临时照片</button>
           </view>
+          <text v-if="marking && selected" class="muted small" role="status">请点照片上你要标记「{{ selected.name }}」的位置。</text>
         </view>
         <view class="stack photo-quality">
           <text class="panel-head">本次照片 · 画面检查</text>
@@ -400,6 +463,18 @@ onUnmounted(() => {
       <!-- #endif -->
       </template>
     </view>
+    <DetailDialog v-if="photo && zoomOpen" title="本机照片" :return-label="selected ? '返回' + selected.name : '返回图鉴'"
+      @close="zoomOpen = false; enlarged = false">
+      <view class="stack">
+        <button class="btn zoom-toggle" :aria-pressed="enlarged" @tap="enlarged = !enlarged">{{ enlarged ? '恢复原比例' : '继续放大' }}</button>
+        <scroll-view scroll-x scroll-y class="photo-zoom" :show-scrollbar="false">
+          <view class="photo-frame zoom-frame" :class="{ enlarged }">
+            <image :src="photo.src" :style="previewStyle" mode="aspectFit" aria-label="本机照片放大预览" />
+            <text v-for="mark in visibleMarks" :key="mark.id" class="photo-mark" :style="mark.style">{{ mark.name }}</text>
+          </view>
+        </scroll-view>
+      </view>
+    </DetailDialog>
   </view>
 </template>
 
@@ -416,7 +491,9 @@ onUnmounted(() => {
 .atlas-marker::after { border:0; }
 .atlas-dot { width:13px; height:13px; background:#422b4a; border:2px solid #f6d487; border-radius:100%; box-shadow:0 1px 6px #100b1c; }
 .atlas-marker.selected .atlas-dot { background:#ffe0a0; outline:2px solid #231629; }
-.atlas-entry { padding:18px 0 0; border-top:1px solid #ac8b574f; }
+.atlas-part { min-height:46px; text-align:left; margin:0; gap:8px; background:transparent; color:inherit; border-radius:0; }
+.atlas-part::after { border:0; }
+.atlas-part.selected { color:#ffe0a0; }
 .atlas-term { color:#faedda; font:700 clamp(25px,4vw,37px)/1.2 var(--serif); }
 .photo-header { display:flex; flex-wrap:wrap; gap:14px; justify-content:space-between; align-items:center; }
 .photo-intro { max-width:570px; gap:7px; }
@@ -425,6 +502,12 @@ onUnmounted(() => {
 .photo-frame image,.camera-host { width:100%; height:100%; display:block; }
 .camera-host :deep(video) { display:block; width:100%; height:100%; object-fit:contain; }
 .photo-guide { position:absolute; inset:11%; border:1px dashed #ffe0a4bb; border-radius:14px; pointer-events:none; }
+.photo-frame.is-marking { cursor:crosshair; border-color:#ffe0a0; }
+.photo-mark { position:absolute; transform:translate(-50%,-50%); padding:3px 6px; font-size:12px; color:#ffedbc; background:#271a30ed; border:1px solid #f6d487; border-radius:5px; pointer-events:none; white-space:nowrap; }
+.zoom-toggle { justify-self:start; }
+.photo-zoom { height:min(52vh,460px); }
+.zoom-frame { width:100%; max-width:none; }
+.zoom-frame.enlarged { width:180%; }
 .photo-example .photo-guide::before, .photo-example .photo-guide::after { content:''; position:absolute; opacity:.6; }
 .photo-example .photo-guide::before { inset:12% 50%; border-left:1px dashed #ffe0a4; }
 .photo-example .photo-guide::after { inset:50% 12%; border-top:1px dashed #ffe0a4; }

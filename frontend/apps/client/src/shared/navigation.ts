@@ -1,6 +1,5 @@
 // #ifdef H5
 import { dismissCurrentModal, releaseModalHistory } from './modalHistory'
-import { mobileArtworkMedia, scenes, type Scene } from './artwork'
 // #endif
 
 export type Section =

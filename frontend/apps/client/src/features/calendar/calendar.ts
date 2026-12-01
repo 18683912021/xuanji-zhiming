@@ -16,6 +16,7 @@ export function calendarDay(date: string) {
     yi: lunar.getDayYi().slice(0, 8),
     ji: lunar.getDayJi().slice(0, 8),
     zodiac: lunar.getDayShengXiao(),
+    duty: { name: lunar.getDayTianShen(), type: lunar.getDayTianShenType(), fortune: lunar.getDayTianShenLuck() },
     holiday: [...new Set([...lunar.getFestivals(), ...solar.getFestivals()])].join('、'),
     weekday: ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][parseDate(date).getDay()]!,
   }
@@ -31,11 +32,13 @@ export function monthDays(value: string) {
   const firstKey = dateKey(first)
   return Array.from({ length: Math.ceil((size + delta) / 7) * 7 }, (_, index) => {
     const day = offsetDate(firstKey, index - delta)
-    const lunar = Solar.fromDate(parseDate(day)).getLunar()
+    const solar = Solar.fromDate(parseDate(day))
+    const lunar = solar.getLunar()
     return {
       day,
       number: Number(day.slice(-2)),
       current: day.slice(0, 7) === value.slice(0, 7),
+      festival: [...new Set([...lunar.getFestivals(), ...solar.getFestivals()])].join('、'),
       description: lunar.getDay() === 1 ? lunar.getMonthInChinese() + '月' : lunar.getDayInChinese(),
     }
   })

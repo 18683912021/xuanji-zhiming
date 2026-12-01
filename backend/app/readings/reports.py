@@ -6,16 +6,18 @@ from functools import lru_cache
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Query, Request
-from pydantic import BaseModel, ConfigDict, Field
+from fastapi import APIRouter, Query, Request, Response
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from pydantic_ai import Agent, UsageLimits
-from sqlalchemy import select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.dialects.mysql import insert
 
 from app.accounts.auth import Member
+from app.accounts.models import Account
 from app.benefits.quota import lock_account, reserve, settle
 from app.core.db import DbSession, utc_now
 from app.core.errors import ApiError
+from app.core.participation import eligible_accounts
 from app.readings import rules
 from app.readings.astro import NATAL_VERSION, AstroInput, build_astro
 from app.readings.bazi import (
@@ -28,10 +30,18 @@ from app.readings.bazi import (
 )
 from app.readings.liuyao import VERSION as LIUYAO_VERSION
 from app.readings.liuyao import build_liuyao
-from app.readings.models import Reading, ReadingReport
-from app.readings.report_topics import TOPIC_REPORTS, report_sections
+from app.readings.models import Reading, ReadingReport, ReportFeedback
+from app.readings.report_topics import (
+    TOPIC_REPORTS,
+    fact,
+    planet_fact,
+    relationship_example,
+    report_sections,
+    tarot_fact,
+)
 from app.readings.router import RequestKey
 from app.readings.shares import TITLES, summary
+from app.readings.snapshots import make_snapshot
 
 router = APIRouter(prefix="/reports", tags=["基础报告"])
 logger = logging.getLogger(__name__)
@@ -39,7 +49,7 @@ type Template = Literal[
     "bazi", "match-bazi", "astro", "tarot", "liuyao", "review",
     "love-style", "career-direction", "social-boundary", "choice-clarity", "self-pattern", "today-focus",
 ]
-VERSION = "2"
+VERSION = "3"
 LABELS = {
     "bazi": ("四柱与五行报告", "八字"),
     "match-bazi": ("八字合盘报告", "八字"),
@@ -56,6 +66,14 @@ REQUIREMENTS = {
     "liuyao": ("六爻问事记录", "本卦、动变、纳甲与用神线索", "divination", "liuyao"),
     "review": ("任意已保存的体验记录", "回看记录、备注和下一步", "account", "history"),
 }
+NEXT_ACTION = {
+    "bazi": "选一条已确认的柱位或五行观察，用最近的一件事对照，记下吻合和有出入的地方。",
+    "match-bazi": "各举一次需要配合的经历，先商量一件能在下次合作时试的小改变。",
+    "astro": "挑一个已确认的星体位置，写下它让你想到的一次真实经历。",
+    "tarot": "选一个牌位，把它的提示改写成今天能试的一小步。",
+    "liuyao": "选一个与原问题有关、今天就能核实的条件，约一个时间回看。",
+    "review": "选一个自己可以观察或记录的变化，给它一个明确的回看时间。",
+}
 
 
 class ReportRequest(BaseModel):
@@ -68,6 +86,8 @@ class EvidenceItem(BaseModel):
     id: str
     label: str
     excerpt: str
+    path: str | None = None
+    insight_id: str | None = None
 
 
 class Section(BaseModel):
@@ -100,23 +120,41 @@ class ReportOut(BaseModel):
     polish: PolishedReport | None = None
 
 
+class ReportVote(BaseModel):
+    helpful: StrictBool
+
+
+class FeedbackCount(BaseModel):
+    respondents: int
+    helpful: int
+
+
+class ReportParticipation(BaseModel):
+    version: str
+    generated: dict[Template, int]
+    feedback: dict[Template, FeedbackCount]
+
+
 def base_sections(template: Template, reading: Reading) -> list[dict]:
     data = reading.result
     if reading.kind == "bazi-study" and template in ("bazi", "match-bazi"):
-        insights = [("", item) for item in data["cards"]]
-        for segment in data["segments"]:
-            insights += [(segment["stage"] + " · ", item) for item in segment["cards"]]
-        insights += [("", group["insight"]) for group in data["groups"] if group.get("insight")]
+        insights = [("", item, f"/cards/{index}") for index, item in enumerate(data["cards"])]
+        for index, segment in enumerate(data["segments"]):
+            insights += [(segment["stage"] + " · ", item, f"/segments/{index}/cards/{number}")
+                         for number, item in enumerate(segment["cards"])]
+        insights += [("", group["insight"], f"/groups/{index}/insight")
+                     for index, group in enumerate(data["groups"]) if group.get("insight")]
         sections = [
             {
                 "title": prefix + item["title"],
                 "content": item["text"] + "\n" + item["advice"],
                 "insight_id": item["id"],
                 "evidence": [
-                    {"label": fact["source"], "excerpt": fact["value"]} for fact in item["evidence"]
+                    {**fact(row["source"], row["value"], f"{path}/evidence/{index}"), "insight_id": item["id"]}
+                    for index, row in enumerate(item["evidence"])
                 ],
             }
-            for prefix, item in insights
+            for prefix, item, path in insights
         ]
         if len(data["members"]) > 2:
             sections.extend(
@@ -124,23 +162,30 @@ def base_sections(template: Template, reading: Reading) -> list[dict]:
                     "title": " × ".join(pair["names"]),
                     "content": pair["headline"],
                     "insight_id": "pair:" + ",".join(pair["ids"]),
+                    "evidence": [fact("这组配对的观察", pair["headline"], f"/pairs/{index}/headline")],
                 }
-                for pair in data["pairs"]
+                for index, pair in enumerate(data["pairs"])
             )
         return sections
     if template == "tarot":
         parts = [
-            ("牌阵概览", data["spread"]["name"] + " · " + summary(reading)),
+            ("牌阵概览", f"{data['spread']['name']}共 {len(data['cards'])} 张，先从{data['cards'][0]['position']}的{data['cards'][0]['name']}找一个可试的行动。"),
             *[(card["position"] + " · " + card["name"] + ("逆位" if card["reversed"] else "正位"),
                "\n".join(filter(None, (card["meaning"], card.get("position_note"))))) for card in data["cards"]],
         ]
         if thread := data.get("spread_reading") or rules.tarot_thread(data):
             parts.append(("串读与回看", thread))
+        cards = [tarot_fact(card, index) for index, card in enumerate(data["cards"])]
+        return [
+            {"title": title, "content": content, "evidence": [cards[index - 1]] if 0 < index <= len(cards) else cards}
+            for index, (title, content) in enumerate(parts)
+        ]
     elif template == "liuyao":
         analysis = data.get("analysis") or {}
         moving = set(data["moving_lines"])
+        question = (reading.request_data or {}).get("question")
         parts = [
-            ("本卦与动变", summary(reading) + "。"
+            ("本卦与动变", (f"这次问「{question}」。" if question else "") + summary(reading) + "。"
              + ("动爻：" + "、".join(line["name"] for line in data["lines"] if line["number"] in moving) if moving else "六爻皆静。")),
             ("六爻自下而上", "\n".join(f"{line['name']} · {line['label']}（{line['value']}）" for line in data["lines"])),
         ]
@@ -154,8 +199,9 @@ def base_sections(template: Template, reading: Reading) -> list[dict]:
             parts.append(("问事取用", focus["label"] + "。"
                           + (f"本卦候选：{candidates}。\n" if candidates else "\n") + focus["reason"]))
     elif template == "bazi":
+        known = sum(pillar is not None for pillar in data["pillars"].values())
         parts = [
-            ("命盘概览", "日主 " + (data["day_master"] or "待确定") + "，以当次四柱快照为准。"),
+            ("命盘概览", f"这份盘可确认 {known} 柱。回想一次顺利推进的任务，看看当时有哪些支持条件。"),
             (
                 "四柱结构",
                 "\n".join(
@@ -229,12 +275,18 @@ def base_sections(template: Template, reading: Reading) -> list[dict]:
         ]
     elif template == "astro":
         names = {body["id"]: body["name"] for body in data["planets"]}
+        axes = [fact(label, f"{data[key]:.2f}°", "/" + key) for key, label in (("ascendant", "上升点"), ("midheaven", "天顶"))
+                if data.get(key) is not None]
+        lead_bodies = [planet_fact(body, index) for index, body in enumerate(data["planets"]) if body["id"] in ("sun", "moon")]
+        lead = "。".join(f"{body['label']} {body['excerpt']}" for body in [*lead_bodies, *axes])
+        if not axes:
+            lead += "。此盘可核对地心星体和相位。宫位与四轴待确认出生地。"
         parts = [
-            ("盘面概览", f"上升点 {data['ascendant']:.2f}°，天顶 {data['midheaven']:.2f}°。"),
+            ("盘面概览", lead),
             (
                 "行星与宫位",
                 "\n".join(
-                    f"{body['name']} · {body['longitude']:.2f}° · 第 {body['house']} 宫"
+                    f"{body['name']} · {body['longitude']:.2f}°" + (f" · 第 {body['house']} 宫" if body.get("house") else "")
                     for body in data["planets"]
                 ),
             ),
@@ -247,13 +299,50 @@ def base_sections(template: Template, reading: Reading) -> list[dict]:
                 or "所设容许度内无主要相位。",
             ),
         ]
-    else:
-        parts = [
-            ("原始体验", TITLES[reading.kind] + " · " + summary(reading)),
-            ("回顾要点", reading.note or "回看当时的问题与原始依据，记下目前已经可以核实的信息。"),
-            ("下一步", "选一个自己可以观察或记录的变化，给它一个明确的回看时间。"),
+        return [
+            {"title": parts[0][0], "content": parts[0][1], "evidence": [*lead_bodies, *axes]},
+            {"title": parts[1][0], "content": parts[1][1],
+             "evidence": [planet_fact(body, index) for index, body in enumerate(data["planets"])]},
+            {"title": parts[2][0], "content": parts[2][1], "evidence": [
+                fact(f"{names[aspect['first']]} {aspect['name']} {names[aspect['second']]}", f"偏差 {aspect['orb']:.2f}°", f"/aspects/{index}")
+                for index, aspect in enumerate(data["aspects"])
+            ]},
         ]
-    return [{"title": title, "content": content} for title, content in parts]
+    else:
+        label = TITLES[reading.kind]
+        detail = (reading.snapshot or {}).get("summary") or summary(reading)
+        return [
+            {"title": "原始体验", "content": f"回看这次{label}，先核对当时留下的一条提示。",
+             "evidence": [fact("原始体验", detail), *([fact("原记录时间", reading.created_at.isoformat())] if reading.created_at else [])]},
+            {"title": "回顾要点", "content": reading.note or "回看当时的问题与原始依据，记下目前已经可以核实的信息。",
+             "evidence": [fact("原备注", reading.note)] if reading.note else [fact(label, detail)]},
+        ]
+    evidence_paths = {
+        "命盘概览": ("/pillars/day/",), "四柱结构": ("/pillars/",), "五行统计": ("/pillars/",), "大运": ("/major_cycles/",),
+        "甲方命盘": ("/first/",), "乙方命盘": ("/second/",), "双方干支对照": ("/relations/",),
+        "资料范围": ("/utc_start", "/utc_end"), "星体黄经范围": ("/planets/",), "补齐出生时刻": ("/utc_start", "/utc_end"),
+        "本卦与动变": ("/lines/",), "六爻自下而上": ("/lines/",), "纳甲、六亲与世应": ("/analysis/base/",),
+        "问事取用": ("/analysis/focus",),
+    }
+    snapshot = (reading.snapshot or {}).get("evidence") or []
+    sections = [{"title": title, "content": content, "evidence": [
+        fact(row["label"], row["value"], row["path"]) for row in snapshot
+        if row["path"].startswith(evidence_paths.get(title, ()))
+    ]} for title, content in parts]
+    if template == "match-bazi":
+        conclusion, evidence, insight = relationship_example(reading)
+        if evidence:
+            sections.insert(0, {"title": "先谈一件共同安排", "content": conclusion, "evidence": evidence, "insight_id": insight})
+    if template == "bazi":
+        day = data["pillars"]["day"]
+        sections[0]["evidence"] = [
+            fact("日柱", day["ganzhi"] if day else "待确定", "/pillars/day"),
+            fact("五行明字", "、".join(f"{key} {value}" for key, value in data["elements"].items()), "/elements"),
+            fact("换日口径", data["day_boundary"], "/day_boundary"),
+        ]
+        if periods := data.get("major_cycles", {}).get("periods"):
+            sections[0]["evidence"].append(fact("首段大运", periods[0]["start"] + " 起 · 北京时间", "/major_cycles/periods/0"))
+    return sections
 
 
 def render_report(template: Template, reading: Reading) -> list[dict]:
@@ -292,24 +381,39 @@ def describe(template: Template) -> dict:
     }
 
 
-def source_meta(reading: Reading) -> dict:
+def source_meta(reading: Reading, template: Template) -> dict:
+    topic = TOPIC_REPORTS.get(template)
+    next_action = topic.action if topic else NEXT_ACTION.get(template)
+    if template == "tarot":
+        next_action = reading.result.get("action") or next_action
     return {
-        "kind": reading.kind, "title": TITLES[reading.kind], "summary": summary(reading),
+        "kind": reading.kind, "title": TITLES[reading.kind], "summary": (reading.snapshot or {}).get("summary") or summary(reading),
         "version": reading.rules_version, "template_version": VERSION,
         "reading_id": str(reading.id) if reading.id else None,
         "reading_created_at": reading.created_at.isoformat() if reading.created_at else None,
+        "reading_day": (reading.request_data or {}).get("date") if reading.kind == "daily" else None,
+        "topic": topic.topic if topic else None,
+        "next_action": next_action,
     }
 
 
 @lru_cache(maxsize=len(LABELS) + len(TOPIC_REPORTS))
 def example_reading(template: Template) -> Reading:
+    reading = sample_reading(template)
+    if reading.snapshot is None and reading.kind != "astro":
+        reading.snapshot = make_snapshot(reading.kind, reading.request_data or {}, reading.result, reading.rules_version)
+    return reading
+
+
+def sample_reading(template: Template) -> Reading:
     if template == "choice-clarity":
         result = rules.draw_tarot("choices", [5, 26, 57], seed=b"report-example-choices")
+        result.update(choices=["试做新项目", "继续负责原项目"], choice_criterion="一周内的时间投入")
         return Reading(kind="tarot", result=result, rules_version=rules.tarot_catalog["version"])
     if template == "today-focus":
         result = rules.draw_tarot("single", [5], seed=b"report-example-daily", daily=True)
         result["daily_text"] = rules.daily_tarot_text(result["cards"][0])
-        return Reading(kind="daily", result=result, rules_version=rules.tarot_catalog["version"])
+        return Reading(kind="daily", result=result, request_data={"date": "2024-04-21"}, rules_version=rules.tarot_catalog["version"])
     if topic := TOPIC_REPORTS.get(template):
         return example_reading(topic.source_kind)
     birth = BirthInput(year=1995, month=9, day=24, birth_time="14:20")
@@ -318,11 +422,12 @@ def example_reading(template: Template) -> Reading:
         reading = Reading(kind="tarot", result=result, rules_version=rules.tarot_catalog["version"])
         if template == "review":
             reading.note = "回顾一项最近搁置的决定，记下需要补齐的信息。"
+            reading.created_at = datetime.fromisoformat("2024-04-21T04:00:00+00:00")
         return reading
     if template == "liuyao":
         clock = datetime.fromisoformat("2024-04-21T12:00:00+08:00")
         result = build_liuyao([7, 8, 7, 8, 9, 7], clock, validate_zone("Asia/Shanghai"), topic="money")
-        return Reading(kind="liuyao", result=result, rules_version=LIUYAO_VERSION)
+        return Reading(kind="liuyao", result=result, request_data={"question": "这周可以先核对哪笔预算？"}, rules_version=LIUYAO_VERSION)
     if template == "astro":
         result = build_astro(AstroInput(birth=birth, longitude=116.41, latitude=39.90))
         return Reading(kind="astro", result=result, rules_version=NATAL_VERSION)
@@ -346,16 +451,44 @@ def templates(request: Request) -> list[dict]:
 
 
 @lru_cache(maxsize=len(LABELS) + len(TOPIC_REPORTS))
-def topic_sample_summary(template: Template) -> str | None:
-    if template not in TOPIC_REPORTS:
-        return None
+def topic_sample_summary(template: Template) -> str:
     return render_report(template, example_reading(template))[0]["content"]
 
 
 @router.get("/templates/{template}/example")
 def example(template: Template) -> dict:
     reading = example_reading(template)
-    return {"source": source_meta(reading), "sections": render_report(template, reading)}
+    return {"source": source_meta(reading, template), "sections": render_report(template, reading)}
+
+
+@router.get("/participation")
+async def report_participation(request: Request, response: Response, db: DbSession) -> ReportParticipation:
+    settings = request.app.state.settings
+    accounts = eligible_accounts(settings)
+    minimum = settings.participation_min_accounts
+    known = (*TOPIC_REPORTS, *LABELS)
+    response.headers["Cache-Control"] = "no-store"
+    generated = await db.execute(
+        select(ReadingReport.template, func.count(ReadingReport.id))
+        .join(Account, Account.id == ReadingReport.account_id)
+        .where(ReadingReport.template.in_(known),
+               func.coalesce(ReadingReport.source["template_version"].as_string(), "1") == VERSION, *accounts)
+        .group_by(ReadingReport.template)
+        .having(func.count(ReadingReport.account_id.distinct()) >= minimum)
+    )
+    feedback = await db.execute(
+        select(ReportFeedback.template, func.count(), func.sum(case((ReportFeedback.helpful, 1), else_=0)))
+        .join(Account, Account.id == ReportFeedback.account_id)
+        .where(ReportFeedback.template.in_(known), ReportFeedback.template_version == VERSION, *accounts)
+        .group_by(ReportFeedback.template)
+        .having(func.count() >= minimum)
+    )
+    return ReportParticipation(
+        version=VERSION,
+        generated=dict(generated.all()),
+        feedback={template: FeedbackCount(respondents=total, helpful=helpful)
+                  for template, total, helpful in feedback},
+    )
 
 
 def replay(item: ReadingReport, payload: ReportRequest) -> ReportOut:
@@ -393,6 +526,8 @@ async def generate(
                   else (topic.source_kind if topic else payload.template) == source_template)
     if payload.template != "review" and not compatible:
         raise ApiError(422, "incompatible_report", "所选资料与报告模板不匹配。")
+    if payload.template == "review" and not reading.saved:
+        raise ApiError(422, "report_source_unsaved", "请先保存这条体验，再生成回顾报告。")
     now, attempt = utc_now(), uuid4()
     operation = "report:" + key
     await reserve(db, account.id, "report", operation, "report_base", attempt, now + timedelta(seconds=30), now=now)
@@ -410,7 +545,7 @@ async def generate(
             title=spec["name"],
             category=spec["category"],
             sections=sections,
-            source=source_meta(reading),
+            source=source_meta(reading, payload.template),
         )
         .on_duplicate_key_update(id=ReadingReport.id)
     )
@@ -425,23 +560,30 @@ async def generate(
 
 @router.get("")
 async def list_reports(
-    db: DbSession, account: Member, limit: Annotated[int, Query(ge=1, le=100)] = 30
+    db: DbSession, account: Member, limit: Annotated[int, Query(ge=1, le=100)] = 30,
+    offset: Annotated[int, Query(ge=0, le=10000)] = 0,
+    search: Annotated[str, Query(max_length=120)] = "",
+    category: Annotated[str, Query(max_length=16)] = "",
 ) -> list[ReportOut]:
-    values = await db.scalars(
-        select(ReadingReport)
-        .where(ReadingReport.account_id == account.id)
-        .order_by(ReadingReport.created_at.desc(), ReadingReport.id.desc())
-        .limit(limit)
-    )
+    query = select(ReadingReport).where(ReadingReport.account_id == account.id)
+    if category:
+        query = query.where(ReadingReport.category == category)
+    if term := search.strip():
+        query = query.where(or_(*(column.contains(term, autoescape=True) for column in (
+            ReadingReport.title, ReadingReport.category, ReadingReport.source["title"].as_string(),
+            ReadingReport.source["reading_day"].as_string(), ReadingReport.source["summary"].as_string(),
+            ReadingReport.sections[0, "content"].as_string(),
+            func.date_format(func.addtime(ReadingReport.created_at, "08:00:00"), "%Y-%m-%d"),
+        ))))
+    values = await db.scalars(query.order_by(ReadingReport.created_at.desc(), ReadingReport.id.desc()).offset(offset).limit(limit))
     return [ReportOut.model_validate(value) for value in values]
 
 
-async def own_report(report_id: UUID, db: DbSession, account: Member) -> ReadingReport:
-    value = await db.scalar(
-        select(ReadingReport).where(
-            ReadingReport.account_id == account.id, ReadingReport.id == report_id
-        )
+async def own_report(report_id: UUID, db: DbSession, account: Member, *, lock: bool = False) -> ReadingReport:
+    query = select(ReadingReport).where(
+        ReadingReport.account_id == account.id, ReadingReport.id == report_id
     )
+    value = await db.scalar(query.with_for_update(read=True) if lock else query)
     if value is None:
         raise ApiError(404, "report_not_found", "报告不存在。")
     return value
@@ -450,6 +592,26 @@ async def own_report(report_id: UUID, db: DbSession, account: Member) -> Reading
 @router.get("/{report_id}")
 async def get_report(report_id: UUID, db: DbSession, account: Member) -> ReportOut:
     return ReportOut.model_validate(await own_report(report_id, db, account))
+
+
+@router.get("/{report_id}/feedback")
+async def report_feedback(report_id: UUID, response: Response, db: DbSession, account: Member) -> ReportVote | None:
+    report = await own_report(report_id, db, account)
+    response.headers["Cache-Control"] = "private, no-store"
+    vote = await db.get(ReportFeedback, (account.id, report.template, report.source.get("template_version", "1")))
+    return ReportVote(helpful=vote.helpful) if vote else None
+
+
+@router.put("/{report_id}/feedback")
+async def put_report_feedback(report_id: UUID, vote: ReportVote, db: DbSession, account: Member) -> ReportVote:
+    report = await own_report(report_id, db, account, lock=True)
+    statement = insert(ReportFeedback).values(
+        account_id=account.id, template=report.template, template_version=report.source.get("template_version", "1"),
+        report_id=report.id, helpful=vote.helpful,
+    )
+    await db.execute(statement.on_duplicate_key_update(report_id=report.id, helpful=vote.helpful))
+    await db.commit()
+    return vote
 
 
 async def polish_text(request: Request, evidence: list[dict]) -> PolishedReport:

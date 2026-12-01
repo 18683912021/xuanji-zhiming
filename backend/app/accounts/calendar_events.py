@@ -9,6 +9,7 @@ from sqlalchemy.dialects.mysql import insert
 
 from app.accounts.auth import Member
 from app.accounts.models import AccountCalendarEvent, BirthProfile
+from app.benefits.quota import lock_account
 from app.core.db import DbSession, utc_now
 from app.core.errors import ApiError
 from app.readings.almanac import validate_date
@@ -66,10 +67,20 @@ async def events(db: DbSession, account: Member) -> list[EventOut]:
 async def put_event(event_id: UUID, payload: EventInput, db: DbSession, account: Member) -> EventOut:
     name = None
     address = (AccountCalendarEvent.account_id == account.id, AccountCalendarEvent.id == event_id)
+    if payload.source_profile_id is not None and payload.birthday:
+        await lock_account(db, account.id)
     previous = None
     if payload.source_profile_id is not None or "note" not in payload.model_fields_set:
         previous = await db.scalar(select(AccountCalendarEvent).where(*address).with_for_update())
     if payload.source_profile_id is not None:
+        if payload.birthday:
+            existing = await db.scalar(select(AccountCalendarEvent.id).where(
+                AccountCalendarEvent.account_id == account.id, AccountCalendarEvent.id != event_id,
+                AccountCalendarEvent.details["birthday"].as_boolean().is_(True),
+                AccountCalendarEvent.details["source_profile_id"].as_string() == str(payload.source_profile_id),
+            ).limit(1).with_for_update())
+            if existing is not None:
+                raise ApiError(409, "birthday_already_imported", "这份出生档案的生日已经导入，请编辑已有事件。")
         if previous is not None and previous.details.get("source_profile_id") == str(payload.source_profile_id):
             name = previous.details.get("source_profile_name")
         else:

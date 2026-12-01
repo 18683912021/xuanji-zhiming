@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import DetailDialog from '../../components/DetailDialog.vue'
-import { yaoNames, type LiuyaoAnalysis, type LiuyaoLine } from './liuyao'
+import { yaoNames, type CastCoins, type LiuyaoAnalysis, type LiuyaoLine } from './liuyao'
 
-const props = defineProps<{ chart: LiuyaoAnalysis; coins?: number[][] | null; expanded?: boolean }>()
+const props = defineProps<{ chart: LiuyaoAnalysis; coins?: CastCoins | null; expanded?: boolean }>()
 const detailed = ref(!!props.expanded)
 const showChanged = ref(false)
 const tab = computed(() => showChanged.value ? props.chart.changed || props.chart.base : props.chart.base)
@@ -49,22 +49,31 @@ function copySource(url: string) {
         <text v-else class="muted small">静卦</text>
       </view>
       <text v-if="showChanged" class="muted small">变卦归{{ tab.palace.name }}宫。爻表的六亲与世应沿用本卦口径，标「动」的为本次变爻。</text>
-      <view class="liuyao-grid">
-        <view class="liuyao-grid-head muted small">
-          <text>爻位</text><text>阴阳</text><text>纳甲</text><text>六亲</text><text>世应与日月</text>
+      <view class="liuyao-table" aria-label="六爻纳甲表">
+        <view class="liuyao-grid names">
+          <text class="liuyao-grid-head liuyao-name-cell">爻位</text>
+          <button v-for="line in rows" :key="line.position" class="liuyao-row liuyao-name-cell"
+            :class="{ moving: line.moving }" aria-haspopup="dialog" role="button" tabindex="0"
+            :aria-label="'查看' + line.name + '依据'" @tap="detail = line"
+            @keydown.enter.prevent="detail = line" @keydown.space.prevent="detail = line">{{ line.name }}</button>
         </view>
-        <button v-for="line in rows" :key="line.position" class="liuyao-row" :class="{ moving: line.moving }"
-          aria-haspopup="dialog" :aria-label="'查看' + line.name + '依据'" @tap="detail = line">
-          <text>{{ line.name }}</text>
-          <view class="liuyao-line" :class="{ yin: line.yin }" :aria-label="line.yin ? '阴爻' : '阳爻'"><view /><view v-if="line.yin" /></view>
-          <text>{{ line.stem }}{{ line.branch }}{{ line.element }}</text>
-          <text>{{ line.kin }}</text>
-          <view class="liuyao-tags">
-            <text v-if="line.role" class="mark role">{{ line.role }}</text>
-            <text v-if="line.moving" class="mark role">动</text>
-            <text v-for="mark in line.marks" :key="mark.label" class="mark">{{ mark.label }}</text>
+        <scroll-view scroll-x class="liuyao-table-scroll">
+          <view class="liuyao-grid details">
+            <view class="liuyao-grid-head">
+              <text>阴阳</text><text>纳甲</text><text>六亲</text><text>世应与日月</text>
+            </view>
+            <view v-for="line in rows" :key="line.position" class="liuyao-row" :class="{ moving: line.moving }" @tap="detail = line">
+              <view class="liuyao-line" :aria-label="line.yin ? '阴爻' : '阳爻'"><view /><view v-if="line.yin" /></view>
+              <text>{{ line.stem }}{{ line.branch }}{{ line.element }}</text>
+              <text>{{ line.kin }}</text>
+              <view class="liuyao-tags">
+                <text v-if="line.role" class="mark role">{{ line.role }}</text>
+                <text v-if="line.moving" class="mark role">动</text>
+                <text v-for="mark in line.marks" :key="mark.label" class="mark">{{ mark.label }}</text>
+              </view>
+            </view>
           </view>
-        </button>
+        </scroll-view>
       </view>
     </view>
     <DetailDialog v-if="detail" :title="detailTitle" category="六爻依据" return-label="返回卦象" @close="detail = undefined">
@@ -121,25 +130,34 @@ function copySource(url: string) {
 <style scoped>
 .liuyao-evidence { min-width: 0; margin: 8px 0; }
 .liuyao-overview { padding: 14px 16px; background: #24162f; border-left: 2px solid #b99154; }
-.liuyao-grid { display: grid; gap: 5px; }
-.liuyao-grid-head, .liuyao-row {
-  display: grid; grid-template-columns: .65fr .58fr .83fr .65fr 1.4fr; gap: 8px;
-  width: 100%; align-items: center; padding: 8px 10px; text-align: left; min-height: 42px;
+.liuyao-table {
+  --liuyao-line-height: 3.75em;
+  display: grid;
+  grid-template-columns: 4.1em minmax(0, 1fr);
+  gap: 4px;
+  font-size: 14px;
+  min-width: 0;
 }
+.liuyao-grid { display: grid; gap: 4px; }
+.liuyao-grid.details { min-width: 420px; }
+.liuyao-grid-head, .liuyao-row {
+  display: grid; grid-template-columns: .65fr .9fr .7fr 1.7fr; gap: 8px;
+  width: 100%; align-items: center; padding: 6px 10px; box-sizing: border-box;
+  text-align: left; font-size: inherit; line-height: 1.4;
+}
+.liuyao-grid-head { height: 2.4em; color: #d4c0dc; }
 .liuyao-row {
-  font-size: 14px; line-height: 1.4; margin: 0; color: #f6edf7;
+  height: var(--liuyao-line-height); margin: 0; color: #f6edf7;
   border: 1px solid #b28f544a; border-radius: 8px; background: #261b30;
 }
-.liuyao-row.moving { border-color: #cfac6a; }
+.liuyao-name-cell { display: grid; grid-template-columns: 1fr; justify-items: center; padding-inline: 3px; }
+.liuyao-row.moving, .liuyao-row:focus-visible { border-color: #cfac6a; }
 .liuyao-line { display: flex; align-items: center; gap: 5px; }
 .liuyao-line view { flex: 1; height: 4px; border-radius: 2px; background: #d4b576; }
 .liuyao-tags { display: flex; flex-wrap: wrap; gap: 4px; }
-.mark { font-size: 11px; color: #ebd8ec; }
+.mark { font-size: .8em; color: #ebd8ec; }
 .role { color: #f5d58e; font-weight: 700; }
-@media (max-width: 767px) {
-  .liuyao-grid-head { display: none; }
-  .liuyao-row { grid-template-columns: .7fr .8fr 1.1fr .8fr; min-height: 54px; }
-  .liuyao-tags:empty { display: none; }
-  .liuyao-tags { grid-column: 2 / -1; }
-}
+/* #ifdef H5 */
+.liuyao-table-scroll :deep(.uni-scroll-view) { overscroll-behavior-x: contain; }
+/* #endif */
 </style>

@@ -1,5 +1,6 @@
 import { ref, shallowRef } from 'vue'
 import { accountStore, api, identity, live } from '../../shared/api'
+import { decodeRouteValue, destination, type Query } from '../../shared/navigation'
 import { orders, productFavorites, products, type Product } from './state'
 
 export interface ShopAccess {
@@ -48,6 +49,29 @@ export function useShopAccess() {
 export const demoViews = ['demo', 'demo-addresses', 'demo-address', 'demo-checkout', 'demo-orders', 'demo-order'] as const
 export const catalogViews = ['shop', 'product'] as const
 
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+export function demoDraftId(value?: string) {
+  return value && uuid.test(value) ? value : undefined
+}
+
+export function checkoutContext(query: Query): Query {
+  const draft = demoDraftId(query.checkout)
+  if (draft && products.some(item => item.id === query.item)) return { checkout: draft, item: query.item }
+  return {}
+}
+
+export function paymentReturn(query: Query) {
+  const view = query.returnShop
+  if (view === 'index' || ['member', 'wallet', 'referral'].some(item => item === view)) return destination('commerce', view)
+  if (view === 'shop' || view === 'product') {
+    return destination('commerce', view, { id: query.returnItem, spec: decodeRouteValue(query.returnSpec), filter: query.filter === 'saved' ? 'saved' : undefined })
+  }
+  if (view === 'demo-checkout' && demoDraftId(query.returnDraft) && products.some(item => item.id === query.returnItem)) {
+    return destination('commerce', view, { id: query.returnItem, draft: query.returnDraft })
+  }
+  if (view === 'demo' || view === 'demo-orders') return destination('commerce', view)
+}
+
 export const sampleAddresses = [
   { id: 'north', name: '演示收件人甲', district: '样例北区', line: '虚构月影路 01 号' },
   { id: 'south', name: '演示收件人乙', district: '样例南区', line: '虚构星河路 02 号' },
@@ -68,11 +92,20 @@ export interface DemoOrder {
   unitAmount: number
   amount: number
   address: string | null
+  addressSnapshot?: string
+  artwork?: string
   createdAt: string
   status: DemoStatus
 }
 
-export const demoState = accountStore<{ addresses: DemoAddress[]; orders: DemoOrder[] }>('shop-simulation-v1', {
+export interface DemoDraft {
+  productId: string
+  spec: string
+  quantity: string
+  addressId: string
+}
+
+export const demoState = accountStore<{ addresses: DemoAddress[]; orders: DemoOrder[]; drafts?: Record<string, DemoDraft> }>('shop-simulation-v1', {
   addresses: [{ id: 'north', sample: 'north', isDefault: true }],
   orders: [],
 })
@@ -93,11 +126,11 @@ export function visibleOrders(): DemoOrder[] {
   const current = demoState.state.value.orders
   const previous = orders.state.value.flatMap((item): DemoOrder[] => {
     const product = products.find(row => row.title === item.product)
-    if (!product || !product.spec.includes(item.spec) || !Number.isInteger(item.qty) || item.qty < 1
+    if (!Number.isInteger(item.qty) || item.qty < 1 || !Number.isFinite(item.amount) || item.amount < 0
       || !Object.prototype.hasOwnProperty.call(orderTransitions, item.status)) return []
     return [{
-      id: item.id, productId: product.id, product: product.title, spec: item.spec, quantity: item.qty,
-      unitAmount: product.price, amount: product.price * item.qty, address: null, createdAt: item.createdAt, status: item.status,
+      id: item.id, productId: product?.id || '', product: item.product, spec: item.spec, quantity: item.qty,
+      unitAmount: item.amount / item.qty, amount: item.amount, address: null, createdAt: item.createdAt, status: item.status,
     }]
   })
   const known = new Set(current.map(item => item.id))
@@ -112,17 +145,17 @@ function favoriteKey(product: string, spec: string) {
 function favoriteKeys() {
   return [...new Set(productFavorites.state.value.map(value => {
     const previous = products.find(item => item.id === value)
-    return previous ? favoriteKey(previous.id, previous.spec[0]!) : value
+    return previous ? favoriteKey(previous.id, previous.variants[0]!.label) : value
   }))]
 }
 
 export function savedSpecs(product: Product) {
   const saved = favoriteKeys()
-  return product.spec.filter(spec => saved.includes(favoriteKey(product.id, spec)))
+  return product.variants.map(option => option.label).filter(spec => saved.includes(favoriteKey(product.id, spec)))
 }
 
 export function toggleSpec(product: Product, spec: string) {
-  if (!product.spec.includes(spec)) return false
+  if (!product.variants.some(option => option.label === spec)) return false
   const key = favoriteKey(product.id, spec)
   const saved = favoriteKeys()
   return productFavorites.write(saved.includes(key) ? saved.filter(item => item !== key) : [key, ...saved])

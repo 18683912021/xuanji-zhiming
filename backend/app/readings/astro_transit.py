@@ -22,7 +22,7 @@ from app.readings.astro import (
 )
 from app.readings.bazi import local_candidates, validate_zone
 
-VERSION = "ephemera-0.4.1-transit-v1"
+VERSION = "ephemera-0.4.1-transit-v2"
 EXACT_DEGREES = 0.00003
 
 
@@ -119,6 +119,22 @@ def crossing_times(read, target: float, points: list[float]):
             previous = exact
 
 
+def active_windows(read, target: float, points: list[float], limit: float = 3) -> list[tuple[float, float]]:
+    crossings = sorted({point for edge in (target - limit, target + limit)
+                        for point in crossing_times(read, edge, points)
+                        if points[0] < point < points[-1]})
+    windows = []
+    bounds = [points[0], *crossings, points[-1]]
+    for first, last in zip(bounds, bounds[1:]):
+        if abs(signed_delta(read((first + last) / 2)[0], target)) > limit:
+            continue
+        if windows and windows[-1][1] == first:
+            windows[-1] = (windows[-1][0], last)
+        else:
+            windows.append((first, last))
+    return windows
+
+
 def transit_tracks(start: float, end: float, zodiac: str, definitions):
     intervals = max(1, ceil((end - start) * 12))
     checkpoints = [start + (end - start) * step / intervals for step in range(intervals + 1)]
@@ -162,6 +178,33 @@ def upcoming_aspects(start: datetime, days: int, zodiac: str, definitions, natal
     return sorted(result, key=lambda item: (item["exact_at"], item["first"], item["second"], item["angle"]))
 
 
+def add_active_windows(instant, jd, zodiac, definitions, moving, natal, aspects, limit):
+    start, end = jd - 1, jd + 1
+    moving_longitude = {item["id"]: item["longitude"] for item in moving}
+    natal_longitude = {item["id"]: item["longitude"] for item in natal}
+    active_bodies = {item["first"] for item in aspects}
+    tracks = {key: name for key, name in definitions.items() if key.lower() in active_bodies}
+
+    def stamp(moment):
+        return (instant + timedelta(days=moment - jd)).isoformat(timespec="seconds")
+
+    for key, _, read, points in transit_tracks(start, end, zodiac, tracks):
+        for item in aspects:
+            if item["first"] != key.lower():
+                continue
+            first, base = moving_longitude[item["first"]], natal_longitude[item["second"]]
+            target = min((base + offset for offset in aspect_offsets(item["angle"])),
+                         key=lambda value: abs(signed_delta(first, value)))
+            window = next(((a, b) for a, b in active_windows(read, target, points, limit) if a <= jd <= b), None)
+            if window:
+                a, b = window
+                item["window"] = {
+                    "start": stamp(a) if a > start else None, "end": stamp(b) if b < end else None,
+                    "checked_from": stamp(start), "checked_until": stamp(end),
+                }
+            item.update(transit_longitude=display_degree(first), natal_longitude=display_degree(base))
+
+
 def build_transit(payload: TransitInput, natal: dict | None, natal_version: str | None = None) -> dict:
     local = payload.moment()
     instant = local.astimezone(UTC)
@@ -180,8 +223,10 @@ def build_transit(payload: TransitInput, natal: dict | None, natal_version: str 
             return {item["id"]: item["longitude"] for item in compute_positions(jd + offset, zodiac, extras, node_type)}
 
         active = active_aspects(moving, natal["planets"], payload.orb, positions(-1 / 240), positions(1 / 240))
+        definitions = body_definitions(extras, node_type)
+        add_active_windows(instant, jd, zodiac, definitions, moving, natal["planets"], active, payload.orb)
         if payload.days:
-            forthcoming = upcoming_aspects(instant, payload.days, zodiac, body_definitions(extras, node_type), natal["planets"])
+            forthcoming = upcoming_aspects(instant, payload.days, zodiac, definitions, natal["planets"])
     end = instant + timedelta(days=payload.days)
     return {
         "natal_id": str(payload.natal_id) if payload.natal_id else None, "natal": natal,

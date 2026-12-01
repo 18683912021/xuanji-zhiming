@@ -12,6 +12,7 @@ class Reading(Base):
     __table_args__ = (
         UniqueConstraint("account_id", "kind", "idempotency_key", name="uq_reading_request"),
         Index("ix_readings_account_created", "account_id", "created_at", "id"),
+        Index("ix_readings_kind_created_account", "kind", "created_at", "account_id"),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
@@ -44,6 +45,7 @@ class ReadingShare(Base):
     summary: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
 
 
 class ReadingReport(Base):
@@ -64,3 +66,14 @@ class ReadingReport(Base):
     sections: Mapped[list[dict]] = mapped_column(JSON)
     polish: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
+
+
+class ReportFeedback(Base):
+    __tablename__ = "report_feedback"
+    __table_args__ = (Index("ix_report_feedback_template_version", "template", "template_version"),)
+
+    account_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True)
+    template: Mapped[str] = mapped_column(String(16), primary_key=True)
+    template_version: Mapped[str] = mapped_column(String(16), primary_key=True)
+    report_id: Mapped[UUID] = mapped_column(ForeignKey("reading_reports.id", ondelete="CASCADE"), index=True)
+    helpful: Mapped[bool]

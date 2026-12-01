@@ -27,6 +27,8 @@ export interface PairResult extends PairSummary {
   scope: PairScope
   details: BaziPair['relations'] | null
   share_token: string | null
+  coverage?: { sender: string[]; recipient: string[] } | null
+  observation?: { rule: string | null; situation: string; question: string }
 }
 
 export const pairViews = ['invite', 'pair-invites', 'pair-result', 'pair-share'] as const
@@ -37,6 +39,15 @@ export const statuses: Record<PairStatus, string> = {
   withdrawn: '已撤回', revoked: '共享已撤销',
 }
 export const scopes: Record<PairScope, string> = { summary: '关系摘要', details: '摘要及关系明细' }
+
+export function pairDirection(value?: string) {
+  return value === 'received' || value === 'sent' ? value : 'all'
+}
+
+export function pairStateLabel(invite: PairInvitation) {
+  if (invite.status === 'pending') return invite.direction === 'received' ? '等你确认' : '等对方确认'
+  return statuses[invite.status]
+}
 
 export function pairId(value?: string) {
   return value && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value) ? value : undefined

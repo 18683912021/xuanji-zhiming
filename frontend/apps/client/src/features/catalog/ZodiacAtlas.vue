@@ -20,6 +20,7 @@ const open = ref(false)
 const lookupRequest = ref(0)
 const wide = ref(false)
 let returnTop: number | undefined
+let resumeDetail = false
 
 function measure() {
   wide.value = uni.getWindowInfo().windowWidth >= 900
@@ -50,21 +51,27 @@ async function lookup() {
 
 function leave() {
   returnTop = props.readScroll?.()
+  resumeDetail = open.value
   open.value = false
 }
 
 watch(() => props.appearance, async () => {
-  if (returnTop === undefined) return
   const scrollTop = returnTop
   returnTop = undefined
   await nextTick()
-  uni.pageScrollTo({ scrollTop, duration: 0 })
+  if (scrollTop !== undefined) uni.pageScrollTo({ scrollTop, duration: 0 })
+  if (resumeDetail && !wide.value) open.value = true
+  resumeDetail = false
 })
 </script>
 
 <template>
   <view class="atlas-layout">
-    <view class="panel stack atlas-list">
+    <view class="panel reading-panel stack atlas-list">
+      <view class="atlas-lookup">
+        <view id="zodiac-lookup" class="page-scroll-anchor" aria-hidden="true" />
+        <ZodiacBirthLookup :initial-open="initialLookup" :initial-date="initialDate" :open-request="lookupRequest" @inspect="inspect" />
+      </view>
       <input v-model="search" class="field" placeholder="搜索星座名称" aria-label="搜索星座" />
       <view class="chips" aria-label="按元素筛选">
         <button v-for="item in ['全部', '火', '土', '风', '水']" :key="item" class="chip"
@@ -75,12 +82,8 @@ watch(() => props.appearance, async () => {
       </view>
       <FortuneSignPicker v-if="filtered.length" :selected="selected" :items="filtered" :dialog="!wide" grid @select="inspect" />
       <text v-else class="muted" role="status">没有符合条件的星座。</text>
-      <view class="atlas-lookup">
-        <view id="zodiac-lookup" class="page-scroll-anchor" aria-hidden="true" />
-        <ZodiacBirthLookup :initial-open="initialLookup" :initial-date="initialDate" :open-request="lookupRequest" @inspect="inspect" />
-      </view>
     </view>
-    <view v-if="wide" class="panel atlas-detail">
+    <view v-if="wide" class="panel reading-panel atlas-detail">
       <SignEntry :id="selected" in-atlas @change="selected = $event" @lookup="lookup" @leave="leave" />
     </view>
     <DetailDialog v-else-if="open" :title="signById(selected).name" category="十二星座图鉴" return-label="返回星座图鉴" @close="open = false">

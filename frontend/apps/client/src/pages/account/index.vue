@@ -8,10 +8,10 @@ const query = ref<Query>()
 const scrollTop = ref(0)
 onPageScroll(event => { scrollTop.value = event.scrollTop })
 onLoad((value) => {
-  if (value?.view === 'login') {
+  if (value?.view === 'login' || value?.bind === 'email' || value?.bind === 'wechat') {
     const { view: _view, bind, ...redirect } = value
     query.value = {}
-    go(bind === 'email' ? destination('security', 'email') : destination('login', undefined, redirect), 'replace')
+    go(bind === 'email' || bind === 'wechat' ? destination('security', bind) : destination('login', undefined, redirect), 'replace')
     return
   }
   query.value = value || {}

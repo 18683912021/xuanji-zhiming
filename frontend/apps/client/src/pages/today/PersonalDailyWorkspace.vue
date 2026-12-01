@@ -10,24 +10,25 @@ import NavLink from '../../components/NavLink.vue'
 import BirthProfilePicker from '../../features/account/BirthProfilePicker.vue'
 import { openChartProfileEditor } from '../../features/account/profileFlow'
 import { defaultProfile, refreshBirthProfiles, savedProfiles } from '../../features/account/state'
-import { todayClock } from '../../features/calendar/todayClock'
+import { todayClock, zonedDay } from '../../features/calendar/todayClock'
 import { supportedCalendarDate } from '../../features/calendar/calendar'
-import { placePrecision } from '../../features/charts/chartBirth'
-import { degreeText } from '../../features/charts/astro'
+import DailyAspectEvidence from '../../features/charts/DailyAspectEvidence.vue'
+import NatalSourceFacts from '../../features/charts/NatalSourceFacts.vue'
+import { performReading } from '../../features/divination/records'
 import {
-  aspectTitle, clockText, leadMark, markLabels, personalDayTarget, phaseLabels, usePersonalDaily,
+  aspectTitle, clockText, leadMark, markLabels, personalDayTarget, usePersonalDaily,
   type DailyAspect, type PersonalDaily,
 } from '../../features/charts/personalDaily'
 import { periods, personalPeriodTarget } from '../../features/charts/personalPeriod'
 import exampleData from '../../features/charts/personalDailyExample.json'
-import { apiMessage, identity, live, restoreIdentity } from '../../shared/api'
-import { destination, type Query } from '../../shared/navigation'
+import { ApiError, apiMessage, identity, live, requestId, restoreIdentity } from '../../shared/api'
+import { destination, go, type Query } from '../../shared/navigation'
 import { displayDate, offsetDate } from '../../shared/storage'
 import { signById } from '../../features/catalog/zodiac'
 
 const props = defineProps<{ query: Query }>()
-const date = ref(supportedCalendarDate(props.query.date) ? props.query.date : todayClock.value.day)
 const timezone = ref(props.query.timezone || todayClock.value.timezone)
+const date = ref(supportedCalendarDate(props.query.date) ? props.query.date : zonedDay(new Date(), timezone.value))
 const zoneDraft = ref(timezone.value)
 const selected = ref(props.query.id || props.query.profile || '')
 const sample = ref(props.query.sample === '1')
@@ -43,11 +44,18 @@ const offlineExample = computed(() => enabled.value && !profile.value && !!issue
 const shown = computed(() => result.value || (offlineExample.value ? fixedExample : undefined))
 const first = computed(() => shown.value?.facts.events[0])
 const selection = ref<DailyAspect>()
+const sharing = ref(false)
+const shareIssue = ref('')
+let eventAttempt: { fingerprint: string; key: string } | undefined
 const natalOpen = ref(false)
 const fullEvidence = ref(false)
+const settingsOpen = ref(false)
 const isSample = computed(() => !profile.value)
 const dateRail = computed(() => [-1, 0, 1].map(step => ({ step, day: offsetDate(date.value, step) })))
-const target = computed(() => personalDayTarget(date.value, timezone.value, profile.value?.id))
+const target = computed(() => {
+  const target = personalDayTarget(date.value, timezone.value, profile.value?.id)
+  return { ...target, query: { ...target.query, event: props.query.event } }
+})
 const context = computed(() => ({ date: date.value, timezone: timezone.value, id: profile.value?.id }))
 const sourceTarget = computed(() => destination('charts', 'astro', {
   ...context.value, daily: '1', sample: isSample.value ? '1' : undefined,
@@ -75,47 +83,54 @@ watch(() => identity.value?.id, (next, before) => {
   if (before && next !== before) { selected.value = ''; if (live) void loadProfiles() }
 })
 watch([date, timezone, profile], () => { selection.value = undefined; natalOpen.value = false; fullEvidence.value = false })
+watch(selection, () => { shareIssue.value = '' })
 
 function chooseDate(value: string) {
   if (supportedCalendarDate(value)) date.value = value
 }
 
 function useProfile(id: string) {
-  sample.value = false
+  sample.value = !id
   selected.value = id
 }
 
 function editProfile(id?: string) {
   return openChartProfileEditor(target.value, 'first', useProfile, id)
 }
+
+async function askAboutEvent() {
+  const day = result.value
+  const event = selection.value
+  const account = identity.value
+  if (!day?.source_revision || !event || !profile.value || !account || account.is_guest || sharing.value) return
+  const payload = {
+    day: day.day, timezone: day.timezone, profile_id: profile.value.id,
+    event: props.query.event, selected_event: event.id, source_revision: day.source_revision,
+  }
+  const fingerprint = JSON.stringify([account.id, payload])
+  if (eventAttempt?.fingerprint !== fingerprint) eventAttempt = { fingerprint, key: requestId() }
+  sharing.value = true
+  shareIssue.value = ''
+  try {
+    const record = await performReading('astro-daily', payload, eventAttempt.key, undefined, undefined, account.id)
+    if (selection.value !== event || result.value !== day || identity.value?.id !== account.id) return
+    selection.value = undefined
+    await go(destination('ai', 'new', { role: 'astrologer', source: record.id }))
+  } catch (cause) {
+    if (selection.value !== event) return
+    shareIssue.value = apiMessage(cause)
+    if (cause instanceof ApiError && cause.code === 'daily_source_changed') {
+      await loadProfiles()
+      retry()
+    }
+  } finally {
+    sharing.value = false
+  }
+}
 </script>
 
 <template>
   <view class="daily-layout">
-    <view class="panel stack daily-panel daily-controls">
-      <BirthProfilePicker v-if="savedProfiles.length" :items="savedProfiles" :model-value="profile?.id || ''"
-        :clearable="isSample" :show-manage="false" compact @update:model-value="useProfile" />
-      <view v-else class="row daily-control-label">
-        <AppIcon name="user" class="daily-icon" /><text>{{ checking ? '正在读取档案' : '公开示例 · 伦敦' }}</text>
-      </view>
-      <view class="daily-dates" aria-label="行运周期">
-        <NavLink v-for="period in periods.slice(1)" :key="period.value" class="chip"
-          :to="personalPeriodTarget(period.value, date, timezone, profile?.id, isSample)">{{ period.label }}行运</NavLink>
-      </view>
-      <view class="daily-dates" aria-label="日期轨道">
-        <button v-for="item in dateRail" :key="item.step" class="chip" :class="{ selected: !item.step }"
-          :aria-pressed="!item.step" :disabled="!supportedCalendarDate(item.day)" @tap="chooseDate(item.day)">
-          {{ item.step < 0 ? '‹ ' : '' }}{{ item.day.slice(5).replace('-', '/') }}{{ item.step > 0 ? ' ›' : '' }}
-        </button>
-      </view>
-      <DateField :model-value="date" label="自选日期" start="1901-01-01" @update:model-value="chooseDate" />
-      <view class="daily-zone">
-        <view><text class="field-label">分析时区</text><input v-model="zoneDraft" class="field" maxlength="64" placeholder="Asia/Shanghai" /></view>
-        <button class="btn" :disabled="!zoneDraft.trim() || zoneDraft.trim() === timezone" @tap="timezone = zoneDraft.trim()">应用</button>
-      </view>
-      <button v-if="!profile && !checking" class="btn" @tap="editProfile()">添加出生档案</button>
-    </view>
-
     <view class="panel stack daily-panel daily-brief">
       <view class="daily-backdrop" aria-hidden="true">
         <!-- #ifdef H5 -->
@@ -129,13 +144,14 @@ function editProfile(id?: string) {
         <view class="daily-heading">
           <AppIcon name="chart" class="daily-icon" />
           <view class="stack daily-title">
-            <text class="gold small">西洋个人行运<text v-if="isSample"> · 公开示例</text></text>
-            <text class="panel-head">{{ profile?.name || (inaccessible ? '档案不可用' : '伦敦例盘') }} · 个人每日</text>
+            <text class="gold small">西洋个人行运<text v-if="shown?.sample"> · 公开示例</text></text>
+            <text class="panel-head">{{ profile?.name || (inaccessible ? '档案不可用' : checking ? '个人每日' : '伦敦例盘') }} · {{ displayDate(shown?.day || date) }}</text>
           </view>
         </view>
-        <text class="muted small">{{ displayDate(shown?.day || date) }} · {{ shown?.timezone || timezone }}</text>
+        <text class="muted small">{{ shown?.timezone || timezone }}</text>
         <view v-if="inaccessible && !checking" class="stack">
           <text class="notice">原链接的档案无法读取。可重新选择档案，或先查看公开示例。</text>
+          <button v-if="defaultProfile" class="btn" @tap="useProfile(defaultProfile.id)">使用默认档案</button>
           <button class="btn" @tap="sample = true">查看公开示例</button>
         </view>
         <text v-else-if="checking || (pending && !shown)" class="muted" role="status">{{ checking ? '正在读取出生档案…' : '正在计算这一天的相位…' }}</text>
@@ -153,16 +169,40 @@ function editProfile(id?: string) {
             <text v-if="leadMark(first)" class="small">{{ markLabels[leadMark(first).kind] }} {{ clockText(leadMark(first).local) }} · 查看依据</text>
           </button>
           <text v-else-if="shown.facts.natal.planets[0]?.sign" class="gold">可核对本命太阳 · {{ signById(shown.facts.natal.planets[0].sign).name }}</text>
-          <text v-if="shown.facts.missing.includes('time')" class="notice">缺出生时刻。可查看出生当日的黄经范围。精确行运、宫位及四轴隐藏。</text>
-          <text v-else-if="shown.facts.missing.includes('location')" class="notice">缺可用出生地坐标。可核对地心星体相位。宫位、四轴和依赖位置的主题隐藏。</text>
+          <text v-if="shown.facts.missing.includes('time')" class="notice">出生时刻待补，目前可查看出生当天的星体黄经范围。</text>
+          <text v-else-if="shown.facts.missing.includes('location')" class="notice">出生地待确认，目前可查地心星体相位。</text>
           <text v-else-if="shown.facts.natal.ascendant == null" class="notice">所在地无法用当前宫制核算宫位。可在星盘设置中选择其他宫制。</text>
           <view class="actions">
-            <button class="btn" @tap="natalOpen = true">打开来源本命盘</button>
+            <button class="link" @tap="natalOpen = true">{{ shown.facts.natal.mode === 'date' ? '查看星体黄经范围' : '查看来源本命盘' }}</button>
             <NavLink v-if="profile && shown.facts.missing.includes('time')" class="link"
               :to="{ ...sourceTarget, query: { ...sourceTarget.query, field: 'clock' } }">补出生时刻</NavLink>
             <NavLink v-else-if="profile && shown.facts.missing.includes('location')" class="link" :to="{ ...sourceTarget, query: { ...sourceTarget.query, field: 'place' } }">补出生地</NavLink>
           </view>
         </template>
+        <view class="daily-periods" aria-label="行运周期">
+          <text class="chip selected" aria-current="true">日</text>
+          <NavLink v-for="period in periods.slice(1)" :key="period.value" class="chip"
+            :to="personalPeriodTarget(period.value, date, timezone, profile?.id, isSample)">{{ period.label }}</NavLink>
+        </view>
+        <view class="daily-dates" aria-label="日期轨道">
+          <button v-for="item in dateRail" :key="item.step" class="chip" :class="{ selected: !item.step }"
+            :aria-pressed="!item.step" :disabled="!supportedCalendarDate(item.day)" @tap="chooseDate(item.day)">
+            {{ item.step < 0 ? '‹ ' : '' }}{{ item.day.slice(5).replace('-', '/') }}{{ item.step > 0 ? ' ›' : '' }}
+          </button>
+        </view>
+        <DateField :model-value="date" label="自选日期" start="1901-01-01" @update:model-value="chooseDate" />
+        <view class="actions">
+          <button v-if="!profile && !checking" class="btn" @tap="editProfile()">添加出生档案</button>
+          <button class="link" :aria-expanded="settingsOpen" @tap="settingsOpen = !settingsOpen">{{ settingsOpen ? '收起档案与时区' : '档案与时区' }}</button>
+        </view>
+        <view v-if="settingsOpen" class="stack daily-settings">
+          <BirthProfilePicker v-if="savedProfiles.length" :items="savedProfiles" :model-value="profile?.id || ''"
+            clearable empty-label="公开示例 · 伦敦" :show-manage="false" compact @update:model-value="useProfile" />
+          <view class="daily-zone">
+            <view><text class="field-label">分析时区</text><input v-model="zoneDraft" class="field" aria-label="分析时区" maxlength="64" placeholder="Asia/Shanghai" /></view>
+            <button class="btn" :disabled="!zoneDraft.trim() || zoneDraft.trim() === timezone" @tap="timezone = zoneDraft.trim()">应用</button>
+          </view>
+        </view>
       </view>
     </view>
 
@@ -179,7 +219,7 @@ function editProfile(id?: string) {
           </view>
         </button>
       </template>
-      <text v-else class="notice">{{ shown.facts.missing.includes('time') ? '补齐出生时刻后可查当天相位。' : '这一天暂无可用相位。可以查看自己的日程，或切换到其他日期。' }}</text>
+      <text v-else class="notice">{{ shown.facts.missing.includes('time') ? '补齐出生时刻后可查当天相位。' : '当天覆盖五种主要相位，暂无落在容许度内的相位。' }}</text>
       <button class="link" :aria-expanded="fullEvidence" @tap="fullEvidence = !fullEvidence">{{ fullEvidence ? '收起计算口径' : '查看计算口径' }}</button>
       <view v-if="fullEvidence" class="stack muted small">
         <text>UTC 日界 {{ shown.day_start }} 至 {{ shown.day_end }}，结束点不计入当天。</text>
@@ -196,54 +236,45 @@ function editProfile(id?: string) {
     </view>
   </view>
 
-  <DetailDialog v-if="selection && shown" :title="aspectTitle(selection)" category="当天相位依据"
-    return-label="返回当天相位" side @close="selection = undefined">
+  <DetailDialog v-if="selection && shown" :title="aspectTitle(selection)" :category="shown.sample ? '公开示例 · 当天相位依据' : '当天相位依据'"
+    return-label="返回当天相位" @close="selection = undefined">
     <view class="stack">
-      <text class="gold">标准角 {{ selection.angle }}° · 实测角距 {{ selection.separation?.toFixed(6) }}°</text>
-      <text>行运体黄经 {{ degreeText(selection.transit_longitude, 6) }} · 本命体黄经 {{ degreeText(selection.natal_longitude, 6) }}</text>
-      <text>偏差 {{ selection.orb.toFixed(6) }}° · 容许度 {{ shown.orb_limit }}°</text>
-      <text>取样 {{ clockText(selection.observed_local) }} · {{ phaseLabels[selection.phase] }} · {{ shown.timezone }}</text>
-      <text v-for="mark in selection.marks" :key="mark.kind + mark.utc" class="muted small">
-        {{ markLabels[mark.kind] }} {{ clockText(mark.local) }} · UTC {{ mark.utc.slice(0, 19).replace('T', ' ') }}
-      </text>
-      <text v-if="selection.id === first?.id && shown.editorial.note" class="notice">占星解读 · {{ shown.editorial.note }}</text>
+      <DailyAspectEvidence :event="selection" :scope="shown" :subject="shown.sample ? '伦敦例盘' : profile?.name || '当前档案'" />
+      <text v-if="selection.id === first?.id && shown.editorial.note" class="notice">编辑解读 · {{ shown.editorial.note }} · {{ shown.editorial_version }}</text>
+      <text v-if="shareIssue" class="error" role="alert">{{ shareIssue }}</text>
       <view class="actions">
+        <button v-if="profile && shown.source_revision" class="btn" :disabled="sharing" @tap="askAboutEvent">
+          {{ sharing ? '正在保存相位…' : '带这个相位问 AI' }}
+        </button>
         <button class="btn" @tap="selection = undefined; natalOpen = true">打开来源本命盘</button>
         <NavLink class="link" :to="destination('charts', 'transit', {
           date: shown.day, timezone: shown.timezone, id: profile?.id, daily: '1', personal: '1',
-          sample: shown.sample ? '1' : undefined, instant: selection.observed_at,
+          sample: shown.sample ? '1' : undefined, instant: selection.observed_at, event: props.query.event,
+          transitFirst: selection.first, transitSecond: selection.second,
+          transitAngle: String(selection.angle), transitOrb: String(shown.orb_limit),
         })">在行运盘核对这一刻</NavLink>
       </view>
     </view>
   </DetailDialog>
 
   <DetailDialog v-if="natalOpen && shown" title="来源本命盘" :category="shown.sample ? '公开示例 · 伦敦' : profile?.name || '出生档案'"
-    return-label="返回个人每日" side @close="natalOpen = false">
+    return-label="返回个人每日" @close="natalOpen = false">
     <view class="stack">
-      <text class="gold">{{ shown.facts.natal.local_date }} · {{ shown.facts.natal.timezone }} · 回归黄道</text>
-      <text v-if="shown.facts.natal.utc" class="muted small">出生 UTC {{ shown.facts.natal.utc }}</text>
-      <text v-else class="muted small">出生 UTC 范围 {{ shown.facts.natal.utc_start }} 至 {{ shown.facts.natal.utc_end }}</text>
-      <text v-if="shown.facts.natal.place_source" class="muted small">{{ placePrecision(shown.facts.natal.place_source) }}</text>
-      <text v-if="shown.facts.natal.ascendant != null && shown.facts.natal.midheaven != null" class="gold small">
-        上升 {{ degreeText(shown.facts.natal.ascendant, 4) }} · 天顶 {{ degreeText(shown.facts.natal.midheaven, 4) }}
-      </text>
-      <view v-for="body in shown.facts.natal.planets" :key="body.id" class="row daily-natal-row">
-        <text>{{ body.name }}</text>
-        <text v-if="body.longitude != null">{{ degreeText(body.longitude, 6) }}<text v-if="body.house"> · 第 {{ body.house }} 宫</text></text>
-        <text v-else-if="body.range">{{ degreeText(body.range.from, 4) }} 至 {{ degreeText(body.range.to, 4) }}{{ body.range.wraps_zero ? ' · 跨 0°' : '' }}</text>
-      </view>
+      <NatalSourceFacts :chart="shown.facts.natal" />
       <NavLink class="btn primary" :to="sourceTarget">在星盘工作区打开</NavLink>
     </view>
   </DetailDialog>
 </template>
 
 <style scoped>
-.daily-layout { display: grid; grid-template-columns: minmax(200px, .7fr) minmax(0, 1.35fr) minmax(240px, 1fr); gap: 16px; align-items: start; }
+.daily-layout { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 16px; align-items: start; }
 .daily-panel { min-width: 0; border-color: #c49a685c; background: radial-gradient(ellipse at 12% 0%, #5439527a, transparent 64%), #22172f; }
-.daily-control-label, .daily-heading { display: flex; justify-content: flex-start; align-items: center; gap: 9px; }
+.daily-heading { display: flex; justify-content: flex-start; align-items: center; gap: 9px; }
 .daily-icon { width: 31px; height: 31px; flex: none; }
 .daily-dates { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
 .daily-dates .chip { padding: 3px; white-space: nowrap; }
+.daily-periods { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; text-align: center; }
+.daily-settings { padding-top: 8px; border-top: 1px solid #ba946452; }
 .daily-zone { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 6px; }
 .daily-zone .btn { padding-inline: 8px; }
 .daily-brief { position: relative; overflow: hidden; }
@@ -259,23 +290,12 @@ function editProfile(id?: string) {
 .daily-mark { padding: 2px 5px; font-size: 12px; color: #edd9eb; background: #201729; border-radius: 4px; }
 .mark-exact { color: #ffe2a4; border: 1px solid #b9905e80; }
 .mark-ended { color: #cfbad5; }
-.daily-natal-row { border-bottom: 1px solid #b8925c40; padding-bottom: 5px; }
-.daily-annual { grid-column: 2 / -1; }
+.daily-annual { grid-column: 1 / -1; }
 @media (max-width: 950px) {
   .daily-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .daily-brief { grid-row: 1; }
   .daily-timeline { grid-row: 2; }
-  .daily-controls { grid-template-columns: 1fr 1fr; }
-  .daily-controls .daily-control-label, .daily-controls .daily-zone, .daily-controls > .btn { grid-column: 1 / -1; }
   .daily-annual { grid-column: auto; }
 }
 
-/* #ifdef H5 */
-@media (min-width: 768px) {
-  .daily-layout { grid-template-columns: minmax(225px, .8fr) minmax(0, 2fr); gap: 18px; }
-  .daily-controls { grid-column: 1; grid-row: 1 / span 3; grid-template-columns: minmax(0, 1fr); }
-  .daily-brief { grid-row: 1; }
-  .daily-brief { grid-column: 2; } .daily-timeline { grid-column: 2; } .daily-annual { grid-column: 2; }
-}
-/* #endif */
 </style>

@@ -21,6 +21,7 @@ FACT_FIELDS = {
     "separation": "实际角距", "max_deviation": "最大偏差", "deviation": "偏差", "orb": "容许度",
     "exact_at": "精确时刻（UTC）", "phase": "状态", "from": "起点", "to": "终点",
     "start": "起始", "end": "截止", "ruler": "主星", "title": "标题", "text": "解读",
+    "transit_longitude": "行运黄经", "natal_longitude": "本命黄经", "observed_local": "当地取样时刻",
 }
 
 
@@ -55,7 +56,8 @@ def evidence_excerpt(value) -> str:
                     item = f"{item['from']}° 至 {item['to']}°" + ("（跨 0°）" if item.get("wraps_zero") else "")
                 else:
                     continue
-            if key in ("longitude", "angle", "separation", "max_deviation", "deviation", "orb"):
+            if key in ("longitude", "angle", "separation", "max_deviation", "deviation", "orb",
+                       "transit_longitude", "natal_longitude"):
                 item = f"{item}°"
             if key == "phase":
                 item = {"exact": "精确", "applying": "入相", "separating": "出相", "stationary": "变化很小"}.get(item, item)
@@ -108,10 +110,15 @@ def reading_snapshot(reading, dream_context: dict | None = None) -> tuple[dict, 
 
     original_question = reading.request_data.get("question", "")
     if kind in ("tarot", "daily"):
-        clean = select(result, ("spread", "cards"))
-        listed(clean.get("cards"), "/cards",
-               lambda item: item["position"] + " · " + item["name"] + ("逆位" if item["reversed"] else "正位"))
+        clean = select(result, ("spread", "cards", "choices", "choice_criterion", "action"))
+        choices = result.get("choices", [])
+        for i, card in enumerate(clean.get("cards", [])):
+            position = choices[i] if i < len(choices) else card["position"]
+            direction = "逆位" if card["reversed"] else "正位"
+            fact(f"/cards/{i}", f"第 {i + 1} 牌位 · {position} · {card['name']} · {direction}", card)
         fact("/spread", "本次牌阵", clean.get("spread"))
+        fact("/choice_criterion", "共同标准", clean.get("choice_criterion"))
+        fact("/action", "可试的小行动", clean.get("action"))
         if daily_text := result.get("daily_text"):
             clean["daily_text"] = select(daily_text, ("version", "insight", "action"))
             fact("/daily_text/insight", "今日启发", daily_text.get("insight"))
@@ -154,6 +161,13 @@ def reading_snapshot(reading, dream_context: dict | None = None) -> tuple[dict, 
         overlays = result.get("overlays", [])
         listed(overlays, "/overlays", lambda item: f"{item['from']} · {BODIES.get(item['planet'], item['planet'])}落{item['to']}第 {item['house']} 宫")
         clean["overlays"] = overlays[:10]
+    elif kind == "astro-daily":
+        clean = select(result, ("day", "timezone", "day_start", "day_end", "orb_limit", "ephemeris_version", "event"))
+        event = clean["event"]
+        fact("/event", event["transit_name"] + "与本命" + event["natal_name"] + " · " + event["name"], event)
+        fact("/timezone", "当日分析时区", result["timezone"])
+        fact("/day_start", "当日起点（UTC）", result["day_start"])
+        fact("/day_end", "次日起点（UTC）", result["day_end"])
     elif kind == "astro-transit":
         clean = select(result, ("zodiac", "orb", "local", "window_end", "timezone", "moving", "natal_version"))
         if result.get("natal"):

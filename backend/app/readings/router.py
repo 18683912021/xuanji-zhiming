@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from anyio import CapacityLimiter, to_thread
-from fastapi import APIRouter, Header, Query, Response
+from fastapi import APIRouter, Header, Query, Request, Response
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.dialects.mysql import insert
@@ -16,6 +16,7 @@ from app.accounts.auth import AccountOut, Actor, Member, account_out
 from app.accounts.models import Account, BirthProfile
 from app.core.db import DbSession, utc_now
 from app.core.errors import ApiError
+from app.core.participation import eligible_accounts
 from app.readings import dream as dream_rules
 from app.readings import personality, rules
 from app.readings.advanced_astro import VERSION as ADVANCED_ASTRO_VERSION
@@ -42,8 +43,12 @@ from app.readings.liuyao import Topic, build_liuyao
 from app.readings.models import Reading
 from app.readings.oracle import VERSION as ORACLE_VERSION
 from app.readings.oracle import OracleTopic, draw_oracle
+from app.readings.personal_daily import VERSION as DAILY_ASTRO_VERSION
 from app.readings.personal_daily import (
+    PersonalDayEventInput,
     PersonalDayInput,
+    daily_event_snapshot,
+    daily_source_revision,
     example_day,
     profile_day,
     profile_natal_input,
@@ -74,12 +79,13 @@ type Sign = Literal[
     "pisces",
 ]
 type ReadingKind = Literal[
-    "bazi", "match-bazi", "bazi-study", "astro", "astro-transit", "astro-period", "match-astro", "advanced-astro",
+    "bazi", "match-bazi", "bazi-study", "astro", "astro-transit", "astro-period", "astro-daily", "match-astro", "advanced-astro",
     "tarot", "daily", "oracle", "liuyao", "dice", "book", "dream", "ziwei", "mbti"
 ]
 type TarotSpread = Literal["single", "timeline", "relationship", "choices", "review"]
 type TarotSlot = Annotated[int, Field(ge=0, le=len(rules.cards) - 1)]
 type TarotPositions = Annotated[list[TarotSlot], Field(min_length=1, max_length=3)]
+type TarotChoice = Annotated[str, StringConstraints(strip_whitespace=True, max_length=24)]
 READING_TITLES = {
     "tarot": "塔罗占卜", "daily": "今日塔罗", "oracle": "占卜问签", "liuyao": "六爻问事",
     "bazi": "八字命盘", "bazi-study": "八字解读", "match-bazi": "八字合盘", "astro": "西洋本命盘",
@@ -87,6 +93,7 @@ READING_TITLES = {
     "match-astro": "西洋比较盘",
     "astro-transit": "星盘行运",
     "astro-period": "西洋个人行运",
+    "astro-daily": "个人每日行运相位",
     "ziwei": "紫微斗数",
     "mbti": "四维性格测验",
     "advanced-astro": "进阶星盘",
@@ -129,9 +136,13 @@ class TarotInput(BaseModel):
     question: Question = ""
     positions: TarotPositions | None = None
     draw_id: UUID | None = None
+    choices: tuple[TarotChoice, TarotChoice] | None = None
+    choice_criterion: Annotated[str, StringConstraints(strip_whitespace=True, max_length=36)] | None = None
 
     @model_validator(mode="after")
     def validate_positions(self) -> "TarotInput":
+        if (self.choices is not None or self.choice_criterion is not None) and self.spread_id != "choices":
+            raise ValueError("选项名称与比较标准用于两难选择牌阵。")
         if self.draw_id is not None and self.positions is None:
             raise ValueError("请选择牌组中的牌。")
         if self.positions is not None and (
@@ -180,8 +191,10 @@ class DreamInput(BaseModel):
 class LiuyaoInput(BaseModel):
     question: Question = ""
     lines: Annotated[list[Literal[6, 7, 8, 9]], Field(min_length=6, max_length=6)] | None = None
-    method: Literal["coins", "manual"] | None = None
-    coins: Annotated[list[tuple[Literal[2, 3], Literal[2, 3], Literal[2, 3]]], Field(min_length=6, max_length=6)] | None = None
+    method: Literal["coins", "manual", "mixed"] | None = None
+    coins: Annotated[
+        list[tuple[Literal[2, 3], Literal[2, 3], Literal[2, 3]] | None], Field(min_length=6, max_length=6)
+    ] | None = None
     cast_at: AwareDatetime | None = None
     timezone: Annotated[str, Field(max_length=64)] | None = None
     day_boundary: Literal["midnight", "late_zi"] | None = None
@@ -195,8 +208,15 @@ class LiuyaoInput(BaseModel):
         if self.method == "manual" and self.lines is None:
             raise ValueError("手动录爻需要从初爻到上爻录入六个爻值。")
         if self.coins is not None:
-            if self.method != "coins" or self.lines != [sum(group) for group in self.coins]:
+            count = sum(group is not None for group in self.coins)
+            expected_method = "coins" if count == 6 else "mixed"
+            if (
+                not count or self.method != expected_method or self.lines is None
+                or any(group is not None and sum(group) != value for group, value in zip(self.coins, self.lines))
+            ):
                 raise ValueError("请核对三枚铜钱的取值和对应爻值。")
+        elif self.method == "mixed":
+            raise ValueError("混合起卦需要保留投钱爻的三枚铜钱和手录爻的位置。")
         return self
 
 
@@ -240,11 +260,15 @@ class BaziPairInput(BaseModel):
         return self
 
 
-def local_date(timezone: str) -> date:
+def reading_timezone(timezone: str):
     try:
-        return utc_now().astimezone(validate_zone(timezone)).date()
+        return validate_zone(timezone)
     except ValueError as error:
         raise ApiError(422, "invalid_timezone", "请输入有效的 IANA 时区。") from error
+
+
+def local_date(timezone: str) -> date:
+    return utc_now().astimezone(reading_timezone(timezone)).date()
 
 
 async def owned_reading(db: DbSession, account: Account, reading_id: UUID) -> Reading:
@@ -438,7 +462,12 @@ async def tarot(payload: TarotInput, key: RequestKey, db: DbSession, account: Ac
 
     def calculate():
         result = rules.draw_tarot(payload.spread_id, payload.positions, seed=seed)
-        return {**result, "spread_reading": rules.tarot_thread(result)}
+        if payload.spread_id == "choices":
+            result["choices"] = [label or default for label, default in zip(
+                payload.choices or ("", ""), ("选项 A", "选项 B"), strict=True,
+            )]
+            result["choice_criterion"] = payload.choice_criterion or "一周内的时间投入"
+        return {**result, "spread_reading": rules.tarot_thread(result), "action": rules.tarot_action(result)}
 
     return await save_reading(
         db,
@@ -449,6 +478,34 @@ async def tarot(payload: TarotInput, key: RequestKey, db: DbSession, account: Ac
         rules.tarot_catalog["version"],
         calculate,
     )
+
+
+class DailyParticipation(BaseModel):
+    day: date
+    timezone: str
+    accounts: int
+
+
+@router.get("/daily-tarot/participation")
+async def daily_participation(
+    request: Request, response: Response, db: DbSession,
+    timezone: Annotated[str, Query(max_length=64)] = "Asia/Shanghai",
+) -> DailyParticipation | None:
+    zone = reading_timezone(timezone)
+    day = utc_now().astimezone(zone).date()
+    start = datetime.combine(day, time.min, zone)
+    end = datetime.combine(day + timedelta(days=1), time.min, zone)
+    settings = request.app.state.settings
+    response.headers["Cache-Control"] = "no-store"
+    total = await db.scalar(
+        select(func.count(Reading.account_id.distinct()))
+        .join(Account, Account.id == Reading.account_id)
+        .where(Reading.kind == "daily", Reading.created_at >= start, Reading.created_at < end,
+               *eligible_accounts(settings))
+    )
+    if total < settings.participation_min_accounts:
+        return None
+    return DailyParticipation(day=day, timezone=timezone, accounts=total)
 
 
 @router.get("/daily-tarot")
@@ -521,7 +578,7 @@ async def liuyao(
         lambda: build_liuyao(
             payload.lines, payload.cast_at or utc_now(), validate_zone(payload.timezone or "Asia/Shanghai"),
             day_boundary=payload.day_boundary or "midnight", topic=payload.topic or "general",
-            coins=[list(group) for group in payload.coins] if payload.coins else None,
+            coins=[list(group) if group is not None else None for group in payload.coins] if payload.coins else None,
         ),
     )
 
@@ -757,12 +814,36 @@ def personal_day_example(payload: PersonalDayInput) -> dict:
 @router.post("/personal-daily/{profile_id}/preview")
 async def personal_day_preview(payload: PersonalDayInput, profile_id: UUID, db: DbSession,
                                account: Member) -> dict:
+    profile = await daily_profile(profile_id, db, account)
+    day = await run_in_threadpool(profile_day, payload, profile.birth, profile.details or {})
+    return {**day, "source_revision": daily_source_revision(profile.name, profile.birth, profile.details or {})}
+
+
+async def daily_profile(profile_id: UUID, db: DbSession, account: Account) -> BirthProfile:
     profile = await db.scalar(select(BirthProfile).where(
         BirthProfile.id == profile_id, BirthProfile.account_id == account.id,
     ))
     if profile is None:
         raise ApiError(404, "profile_not_found", "出生档案不存在或已删除。")
-    return await run_in_threadpool(profile_day, payload, profile.birth, profile.details or {})
+    return profile
+
+
+@router.post("/astro-daily")
+async def save_daily_event(payload: PersonalDayEventInput, key: RequestKey, db: DbSession,
+                           account: Member) -> ReadingOut:
+    source = payload.model_dump(mode="json")
+    existing = await db.scalar(select(Reading).where(
+        Reading.account_id == account.id, Reading.kind == "astro-daily", Reading.idempotency_key == key,
+    ))
+    if existing is not None:
+        return check_replay(existing, source)
+    profile = await daily_profile(payload.profile_id, db, account)
+    details = profile.details or {}
+    if daily_source_revision(profile.name, profile.birth, details) != payload.source_revision:
+        raise ApiError(409, "daily_source_changed", "出生档案已更新，请重新读取当天相位。")
+    day = await run_in_threadpool(profile_day, payload, profile.birth, details)
+    result = daily_event_snapshot(day, payload.selected_event, profile.name)
+    return await save_reading(db, account, "astro-daily", key, source, DAILY_ASTRO_VERSION, lambda: result)
 
 
 period_slots = CapacityLimiter(2)
@@ -774,8 +855,9 @@ async def period_subject(payload: PeriodInput, db: DbSession, account: Account) 
         if reading.kind != "astro":
             raise ApiError(422, "natal_reference_required", "请选择一份西洋本命盘。")
         config = (reading.snapshot or {}).get("configuration", {})
+        revision = sha256(f"{PERIOD_VERSION}:{reading.id}".encode()).hexdigest()
         return reading.result, {"kind": "natal", "id": str(reading.id), "name": reading.result.get("place") or "本命盘",
-                                "revision": str(reading.id), "profile_id": config.get("profile_id")}
+                                "revision": revision, "profile_id": config.get("profile_id")}
     if not payload.profile_id:
         return natal_example(), {"kind": "sample", "name": "伦敦示例", "revision": ASTRO_VERSION}
     profile = await db.scalar(select(BirthProfile).where(
@@ -784,7 +866,7 @@ async def period_subject(payload: PeriodInput, db: DbSession, account: Account) 
     if not profile:
         raise ApiError(404, "profile_not_found", "出生档案不存在。")
     config, location_basis = profile_natal_input(profile.birth, profile.details)
-    revision = sha256(repr((config.model_dump_json(), location_basis, profile.name)).encode()).hexdigest()
+    revision = sha256(repr((PERIOD_VERSION, config.model_dump_json(), location_basis, profile.name)).encode()).hexdigest()
     try:
         natal = build_astro(config)
     except ApiError as error:
@@ -972,6 +1054,7 @@ async def reading_summaries(
     db: DbSession,
     account: Actor,
     kind: ReadingKind | None = None,
+    study_chapter: Literal["relations"] | None = None,
     saved: bool | None = None,
     day: date | None = None,
     timezone: Annotated[str, Query(max_length=64)] = "Asia/Shanghai",
@@ -994,6 +1077,9 @@ async def reading_summaries(
         (Reading.kind == "liuyao", Reading.result["hexagram"].as_string()),
         (Reading.kind == "book", Reading.result["answer"].as_string()),
         (Reading.kind == "bazi-study", Reading.result["members", 0, "name"].as_string()),
+        (Reading.kind == "match-astro", func.concat(
+            Reading.result["members", 0, "name"].as_string(), " × ", Reading.result["members", 1, "name"].as_string()
+        )),
         (Reading.kind == "match-bazi", func.concat(
             Reading.result["first", "name"].as_string(), " × ", Reading.result["second", "name"].as_string()
         )),
@@ -1001,6 +1087,9 @@ async def reading_summaries(
     )
     title = func.coalesce(title, base_title)
     summary = func.coalesce(Reading.snapshot["summary"].as_string(), old_summary, "")
+    summary = case((Reading.kind == "match-astro", func.concat_ws(
+        " · ", func.nullif(summary, ""), Reading.result["topic", "label"].as_string()
+    )), else_=summary)
     daily_date = Reading.request_data["date"].as_string()
     query = select(
         Reading.id, Reading.kind, title.label("title"), summary.label("summary"),
@@ -1009,6 +1098,8 @@ async def reading_summaries(
     ).where(Reading.account_id == account.id)
     if kind is not None:
         query = query.where(Reading.kind == kind)
+    if study_chapter is not None:
+        query = query.where(Reading.kind == "bazi-study", Reading.result["chapter"].as_string() == study_chapter)
     if saved is not None:
         query = query.where(Reading.saved == saved)
     if day is not None:

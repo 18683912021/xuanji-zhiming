@@ -1,5 +1,6 @@
 import { destination } from '../../shared/navigation'
 import type { NatalResult } from './astro'
+import type { DailyMark } from './personalDaily'
 
 export const periods = [
   { value: 'day', label: '日' }, { value: 'week', label: '周' },
@@ -15,6 +16,8 @@ export interface PeriodEvent {
   first: string; second: string; angle: number; name: string; transit_name: string; natal_name: string
   exact_at: string; local: string; date: string; separation: number; orb: number; transit_longitude: number
   retrograde: boolean
+  day_marks?: DailyMark[]
+  window_orb?: number
 }
 export interface PeriodSection { start: string; end: string; count: number; events: PeriodEvent[] }
 export interface PersonalPeriod {

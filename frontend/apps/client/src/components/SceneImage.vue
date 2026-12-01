@@ -1,24 +1,26 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { mobileArtworkMedia, scenes, type Scene } from '../shared/artwork'
 
 defineOptions({ options: { virtualHost: true } })
-defineProps<{ scene: Scene }>()
+const props = defineProps<{ scene: Scene; priority?: boolean; lazy?: boolean }>()
 const failed = ref(false)
+watch(() => props.scene, () => { failed.value = false })
 </script>
 
 <template>
   <view class="scene-image" aria-hidden="true">
     <!-- #ifdef H5 -->
-    <picture class="scene-image-fill">
+    <picture :key="scene" class="scene-image-fill">
       <source :media="mobileArtworkMedia(scene)" :srcset="scenes[scene].mobile" />
       <img class="scene-image-fill" :class="{ 'image-unavailable': failed }" :src="scenes[scene].desktop" alt=""
+        :loading="lazy ? 'lazy' : 'eager'" :fetchpriority="priority ? 'high' : 'low'" decoding="async"
         @load="failed = false" @error="failed = true" />
     </picture>
     <!-- #endif -->
     <!-- #ifdef MP-WEIXIN -->
-    <image v-if="!failed" class="scene-image-fill" :src="scenes[scene].miniProgram" mode="aspectFill"
-      :webp="scenes[scene].miniProgram.endsWith('.webp')" @error="failed = true" />
+    <image v-if="!failed" :key="scene" class="scene-image-fill" :src="scenes[scene].miniProgram" mode="aspectFill"
+      :lazy-load="lazy" :webp="scenes[scene].miniProgram.endsWith('.webp')" @error="failed = true" />
     <!-- #endif -->
   </view>
 </template>

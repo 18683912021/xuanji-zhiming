@@ -1,16 +1,18 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AppIcon from '../../components/AppIcon.vue'
 import AppSwitch from '../../components/AppSwitch.vue'
 import NavLink from '../../components/NavLink.vue'
+import DetailDialog from '../../components/DetailDialog.vue'
 import BirthProfilePicker from '../../features/account/BirthProfilePicker.vue'
 import BaziPairRelations from '../../features/charts/BaziPairRelations.vue'
 import CommunityAvatar from '../../features/social/CommunityAvatar.vue'
 import { refreshBirthProfiles, savedProfiles } from '../../features/account/state'
 import { api, ApiError, apiMessage, identity, live, requestId, restoreIdentity } from '../../shared/api'
 import { confirmAction, destination, go, urlFor, type Query } from '../../shared/navigation'
+import { restorePageViewport } from '../../shared/listViewport'
 import {
-  pairEndpoint, pairId, pairInbox, pairShare, scopes, statuses,
+  pairDirection, pairEndpoint, pairId, pairInbox, pairShare, pairStateLabel, scopes,
   type PairInvitation, type PairResult, type PairScope, type PairSummary,
 } from './pairInvites'
 
@@ -32,10 +34,14 @@ const error = ref('')
 const actionError = ref('')
 const entries = ref<PairInvitation[]>([])
 const more = ref(false)
-const direction = ref<'all' | 'received' | 'sent'>('all')
+const direction = ref(pairDirection(props.query.direction))
 const invitation = ref<PairInvitation>()
 const result = ref<PairResult>()
 const summary = ref<PairSummary>()
+const preview = ref<PairSummary>()
+const previewOpen = ref(false)
+const previewError = ref('')
+const detailsOpen = ref(false)
 const current = computed(() => result.value?.invitation || invitation.value)
 const username = ref('')
 const purpose = ref('')
@@ -44,14 +50,16 @@ const selectedProfile = computed(() => savedProfiles.value.find(item => item.id 
 const scope = ref<PairScope>('summary')
 const publicLink = ref(false)
 const editable = computed(() => compose.value || Boolean(invitation.value?.status === 'pending'))
-const canShare = computed(() => Boolean(result.value?.share_token || (shared.value && summary.value && pairId(props.query.token))))
-const resultDestination = computed(() => destination('social', 'pair-result', { invite: inviteKey.value }))
+const canShare = computed(() => Boolean(result.value?.share_token))
+const resultDestination = computed(() => destination('social', 'pair-result', { invite: inviteKey.value, direction: direction.value }))
+const returnInbox = computed(() => destination('social', 'pair-invites', { direction: direction.value }))
 const scopeOptions = computed<PairScope[]>(() => (compose.value || invitation.value?.scope === 'details') ? ['summary', 'details'] : ['summary'])
-const infoTitle = computed(() => current.value ? statuses[current.value.status] : '确认共享范围')
+const infoTitle = computed(() => current.value ? pairStateLabel(current.value) : '确认共享范围')
 const profilesLink = destination('account', 'profile-edit')
 const pageSize = 20
 let epoch = 0
 let lastCreation: { key: string; content: string } | undefined
+let pageTop = 0
 
 function dateTime(value: string) {
   const local = new Date(value)
@@ -74,12 +82,14 @@ async function readList(offset: number) {
   return api<PairInvitation[]>(pairEndpoint + '?direction=' + direction.value + '&limit=' + pageSize + '&offset=' + offset)
 }
 
-async function refresh() {
+async function refresh(retain = false) {
   const phase = ++epoch
   loading.value = true
   error.value = ''
   result.value = undefined
   summary.value = undefined
+  preview.value = undefined
+  previewOpen.value = false
   try {
     if (!live) return
     if (shared.value) {
@@ -91,10 +101,23 @@ async function refresh() {
     }
     await restoreIdentity()
     if (phase !== epoch || !member.value) return
-    if (compose.value) { await refreshBirthProfiles(); return }
+    if (compose.value) {
+      await refreshBirthProfiles()
+      if (phase === epoch && !profile.value) profile.value = savedProfiles.value[0]?.id || ''
+      return
+    }
     if (list.value) {
-      const data = await readList(0)
-      if (phase === epoch) { entries.value = data; more.value = data.length === pageSize }
+      const kept = retain ? entries.value.length : 0
+      const items: PairInvitation[] = []
+      let next: boolean
+      do {
+        const data = await readList(items.length)
+        if (phase !== epoch) return
+        items.push(...data)
+        next = data.length === pageSize
+      } while (next && items.length < kept)
+      entries.value = items
+      more.value = next
       return
     }
     if (!inviteKey.value) throw new ApiError(404, 'pair_invitation_unavailable', '这份合盘邀请当前不可访问。')
@@ -106,7 +129,10 @@ async function refresh() {
       const detail = await api<PairInvitation>(endpoint)
       if (phase !== epoch) return
       setInvitation(detail)
-      if (detail.status === 'pending') await refreshBirthProfiles()
+      if (detail.status === 'pending') {
+        await refreshBirthProfiles()
+        if (phase === epoch && detail.direction === 'received' && !profile.value) profile.value = savedProfiles.value[0]?.id || ''
+      }
     }
   } catch (cause) {
     if (phase === epoch) error.value = apiMessage(cause)
@@ -133,6 +159,8 @@ async function loadMore() {
 function newDirection(value: typeof direction.value) {
   if (value === direction.value || busy.value) return
   direction.value = value
+  pageTop = 0
+  entries.value = []
   actionError.value = ''
   void refresh()
 }
@@ -140,6 +168,7 @@ function newDirection(value: typeof direction.value) {
 async function submit(action: 'send' | 'accept' | 'decline' | 'withdraw' | 'profile' | 'revoke') {
   if (busy.value) return
   busy.value = true
+  const owner = identity.value?.id
   actionError.value = ''
   try {
     if (action === 'send') {
@@ -150,7 +179,8 @@ async function submit(action: 'send' | 'accept' | 'decline' | 'withdraw' | 'prof
       const content = JSON.stringify(body)
       if (lastCreation?.content !== content) lastCreation = { key: requestId(), content }
       const item = await api<PairInvitation>(pairEndpoint, { method: 'POST', body, key: lastCreation.key })
-      return await go(destination('social', 'invite', { invite: item.id }), 'replace')
+      if (owner === identity.value?.id) await go(destination('social', 'invite', { invite: item.id, direction: direction.value }), 'replace')
+      return
     }
     const item = current.value
     if (!item) return
@@ -160,19 +190,27 @@ async function submit(action: 'send' | 'accept' | 'decline' | 'withdraw' | 'prof
     const changed = await api<PairInvitation>(pairEndpoint + '/' + item.id + '/' + action, {
       method: action === 'profile' ? 'PUT' : 'POST', body,
     })
+    if (owner !== identity.value?.id) return
     setInvitation(changed)
     if (action === 'profile') actionError.value = '邀请档案已确认。'
     if (action === 'revoke') {
       result.value = undefined
-      if (isResult.value) await go(destination('social', 'invite', { invite: item.id }), 'replace')
+      if (isResult.value) await go(destination('social', 'invite', { invite: item.id, direction: direction.value }), 'replace')
     }
   } catch (cause) {
+    if (owner !== identity.value?.id) return
     const message = apiMessage(cause)
     if (cause instanceof ApiError && [409, 410].includes(cause.status)) await refresh()
     actionError.value = message
   } finally {
-    busy.value = false
+    if (owner === identity.value?.id) busy.value = false
   }
+}
+
+function confirmInvitation() {
+  if (!selectedProfile.value || busy.value) return
+  const link = publicLink.value ? '双方都同意后可生成匿名摘要链接。' : '结果仅供邀请双方查看。'
+  confirmAction('核对后发送邀请', '你的档案为「' + selectedProfile.value.name + '」。拟共享' + scopes[scope.value] + '。' + link, () => { void submit('send') })
 }
 
 function confirmConsent() {
@@ -188,8 +226,21 @@ function confirmRevoke() {
 }
 
 function shareTarget() {
-  const token = result.value?.share_token || (shared.value && summary.value ? pairId(props.query.token) : undefined)
+  const token = preview.value && result.value?.share_token
   return token ? pairShare(token) : undefined
+}
+
+async function previewShare() {
+  const token = result.value?.share_token
+  if (!token) return
+  const phase = epoch
+  previewOpen.value = true
+  previewError.value = ''
+  preview.value = undefined
+  try {
+    const value = await api<PairSummary>(pairEndpoint + '/shared/' + token)
+    if (epoch === phase) preview.value = value
+  } catch (cause) { if (epoch === phase) previewError.value = apiMessage(cause) }
 }
 
 function copyShare() {
@@ -200,8 +251,28 @@ function copyShare() {
   // #endif
 }
 
-defineExpose({ refresh, shareTarget })
+async function resume() {
+  const top = pageTop
+  await refresh(true)
+  if (list.value && top > 0) void restorePageViewport(top)
+}
+function rememberScroll(top: number) { if (list.value) pageTop = top }
+defineExpose({ resume, rememberScroll, shareTarget })
 onMounted(() => { void refresh() })
+watch(() => identity.value?.id, (_current, before) => {
+  if (!before || shared.value) return
+  invitation.value = undefined
+  result.value = undefined
+  entries.value = []
+  profile.value = ''
+  purpose.value = ''
+  username.value = ''
+  scope.value = 'summary'
+  publicLink.value = false
+  busy.value = false
+  lastCreation = undefined
+  void refresh()
+}, { flush: 'sync' })
 onBeforeUnmount(() => { epoch++ })
 </script>
 
@@ -216,7 +287,7 @@ onBeforeUnmount(() => { epoch++ })
       <view class="actions">
         <NavLink v-if="live && !member && !shared" class="btn primary" :to="login">登录</NavLink>
         <NavLink v-if="isResult && inviteKey" class="btn" :to="destination('social', 'invite', { invite: inviteKey })">查看邀请状态</NavLink>
-        <NavLink v-if="!embedded && !list && !shared" class="btn" :to="pairInbox">返回邀请列表</NavLink>
+        <NavLink v-if="!embedded && !list && !shared" class="btn" :to="returnInbox">返回邀请列表</NavLink>
         <NavLink v-else-if="shared" class="btn" :to="destination('social')">返回关系与社区</NavLink>
         <button v-if="error && !isResult" class="btn" @tap="refresh">重试</button>
       </view>
@@ -234,12 +305,12 @@ onBeforeUnmount(() => { epoch++ })
         </button>
       </view>
       <text v-if="!entries.length" class="muted">这里会显示你的合盘邀请和状态。</text>
-      <NavLink v-for="item in entries" :key="item.id" class="row-link pair-list-row" :to="destination('social', 'invite', { invite: item.id })">
+      <NavLink v-for="item in entries" :key="item.id" class="row-link pair-list-row" :to="destination('social', 'invite', { invite: item.id, direction })">
         <view class="pair-list-name">
           <text class="block">{{ item.direction === 'sent' ? '发给 ' + item.recipient : '来自 ' + item.sender }}</text>
           <text class="muted small">{{ dateTime(item.created_at) }}</text>
         </view>
-        <text class="gold">{{ statuses[item.status] }}</text>
+        <text class="gold">{{ pairStateLabel(item) }}</text>
       </NavLink>
       <button v-if="more" class="btn" :disabled="busy" @tap="loadMore">加载更多</button>
       <text v-if="actionError" class="notice" role="status">{{ actionError }}</text>
@@ -278,7 +349,7 @@ onBeforeUnmount(() => { epoch++ })
       </view>
       <text v-if="actionError" class="notice" role="status">{{ actionError }}</text>
       <view class="actions">
-        <button class="btn primary" :disabled="busy || !selectedProfile || !purpose.trim() || (!recipientKey && !username.trim())" @tap="submit('send')">发送邀请</button>
+        <button class="btn primary" :disabled="busy || !selectedProfile || !purpose.trim() || (!recipientKey && !username.trim())" @tap="confirmInvitation">核对并发送邀请</button>
       </view>
     </view>
 
@@ -316,7 +387,7 @@ onBeforeUnmount(() => { epoch++ })
             </view>
           </template>
           <template v-else>
-            <text class="small muted">修改出生资料后，在这里重新确认自己提供的档案。</text>
+            <text class="small muted">现在等对方选择档案。若你修改了出生资料，可重新确认邀请使用的档案。</text>
             <view class="actions">
               <button class="btn" :disabled="busy || !selectedProfile" @tap="submit('profile')">更新邀请档案</button>
               <button class="btn" :disabled="busy" @tap="submit('withdraw')">撤回邀请</button>
@@ -329,6 +400,7 @@ onBeforeUnmount(() => { epoch++ })
         </view>
         <text v-else-if="current.status === 'revoked'" class="notice">共享已撤销，此结果已关闭。</text>
         <text v-else-if="current.status === 'expired'" class="notice">邀请已过期，可返回列表重新发起。</text>
+        <text v-else-if="current.status === 'declined' || current.status === 'withdrawn'" class="notice">本次邀请已结束。</text>
         <text v-if="actionError" class="notice" role="status">{{ actionError }}</text>
       </view>
 
@@ -337,28 +409,48 @@ onBeforeUnmount(() => { epoch++ })
           <text class="panel-head">八字关系摘要</text>
           <text class="small muted">{{ result ? scopes[result.scope] : '匿名共享摘要' }}</text>
         </view>
-        <view class="pair-counts">
-          <view v-for="item in (result || summary)?.counts" :key="item.name" class="pair-count">
-            <text class="muted small">{{ item.name }}</text><text class="gold">{{ item.count }}</text>
+        <view v-if="result?.observation" class="stack pair-observation">
+          <text>{{ result.observation.situation }}</text>
+          <text class="gold">可以问对方「{{ result.observation.question }}」</text>
+        </view>
+        <button v-if="result" class="link pair-details-toggle" :aria-expanded="detailsOpen" @tap="detailsOpen = !detailsOpen">{{ detailsOpen ? '收起关系依据' : '查看关系依据' }}</button>
+        <template v-if="!result || detailsOpen">
+          <view class="pair-counts">
+            <view v-for="item in (result || summary)?.counts" :key="item.name" class="pair-count">
+              <text class="muted small">{{ item.name }}</text><text class="gold">{{ item.count }}</text>
+            </view>
           </view>
-        </view>
-        <text class="muted small">按双方可确定的柱位计算，数量表示规则匹配次数。</text>
-        <BaziPairRelations v-if="result?.details" :relations="result.details" title="关系明细"
-          first-label="邀请方" second-label="被邀请方" />
-        <view v-if="canShare" class="actions">
-          <!-- #ifdef H5 -->
-          <button class="btn" @tap="copyShare">复制匿名摘要链接</button>
-          <!-- #endif -->
-          <!-- #ifdef MP-WEIXIN -->
-          <button class="btn" open-type="share">分享匿名摘要</button>
-          <!-- #endif -->
-        </view>
+          <text v-if="result?.observation?.rule" class="muted small">这条相处观察取自{{ result.observation.rule }}。</text>
+          <text class="muted small">按双方可确定的柱位计算，数量表示规则匹配次数。</text>
+          <view v-if="result?.coverage" class="stack pair-coverage">
+            <text>{{ current?.sender }}可确认 {{ result.coverage.sender.length }}/4 柱 · {{ result.coverage.sender.join('、') || '待确认' }}</text>
+            <text>{{ current?.recipient }}可确认 {{ result.coverage.recipient.length }}/4 柱 · {{ result.coverage.recipient.join('、') || '待确认' }}</text>
+          </view>
+          <BaziPairRelations v-if="result?.details" :relations="result.details" title="关系明细"
+            :first-label="current?.sender || '邀请方'" :second-label="current?.recipient || '被邀请方'" />
+        </template>
+        <button v-if="canShare" class="btn pair-details-toggle" @tap="previewShare">预览匿名摘要</button>
       </view>
       <view class="actions">
-        <NavLink v-if="!shared" class="btn" :to="pairInbox">返回邀请列表</NavLink>
+        <NavLink v-if="!shared" class="btn" :to="returnInbox">返回邀请列表</NavLink>
         <NavLink v-else class="btn" :to="destination('social')">返回关系与社区</NavLink>
       </view>
     </template>
+    <DetailDialog v-if="previewOpen" title="匿名摘要预览" category="持链接者可见" return-label="返回合盘" @close="previewOpen = false">
+      <view class="stack">
+        <text v-if="previewError" class="notice" role="alert">{{ previewError }}</text>
+        <template v-else-if="preview">
+          <view v-for="item in preview.counts" :key="item.name" class="pair-count"><text>{{ item.name }}</text><text>{{ item.count }}</text></view>
+          <!-- #ifdef H5 -->
+          <button class="btn primary" @tap="copyShare">复制匿名摘要链接</button>
+          <!-- #endif -->
+          <!-- #ifdef MP-WEIXIN -->
+          <button class="btn primary" open-type="share">分享匿名摘要</button>
+          <!-- #endif -->
+        </template>
+        <text v-else class="muted" role="status">正在核对链接权限…</text>
+      </view>
+    </DetailDialog>
   </view>
 </template>
 
@@ -373,6 +465,9 @@ onBeforeUnmount(() => { epoch++ })
 .pair-list-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .pair-list-row > .gold { flex: 0 0 auto; }
 .pair-toggle { display: flex; align-items: center; justify-content: space-between; gap: .6rem; text-align: left; }
+.pair-observation { padding:12px; border-left:2px solid #bd9a62; background:#251932; }
+.pair-details-toggle { justify-self:start; }
+.pair-coverage { font-size:14px; color:#d6c5dd; }
 @media (min-width: 680px) {
   .pair-counts { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }

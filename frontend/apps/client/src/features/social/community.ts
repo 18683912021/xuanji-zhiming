@@ -38,6 +38,18 @@ export interface PublicProfile extends ProfileCard {
   followers_count: number
 }
 
+export function publicPreview(settings: ProfileSettings, suspended: boolean): Omit<ProfileCard, 'id'> | undefined {
+  if (!settings.enabled || suspended) return
+  return {
+    nickname: settings.show_nickname ? settings.nickname.trim() || undefined : undefined,
+    avatar: settings.show_avatar ? settings.avatar : undefined,
+    bio: settings.show_bio ? settings.bio.trim() || undefined : undefined,
+    sign: settings.show_sign ? settings.sign || undefined : undefined,
+    birthday: settings.show_birthday ? settings.birthday || undefined : undefined,
+    personality: settings.show_personality ? settings.personality || undefined : undefined,
+  }
+}
+
 export interface CommunityPost {
   id: string
   author: ProfileCard
@@ -52,20 +64,25 @@ export interface CommunityPost {
 
 export interface ReportReceipt {
   id: string
-  target_kind: 'profile' | 'post'
+  target_kind: 'profile' | 'post' | 'chat'
   reason: string
   status: 'received' | 'reviewing' | 'resolved' | 'dismissed'
   created_at: string
   updated_at: string
+  decision?: 'hide' | 'no_action' | 'recorded'
 }
 
+export type ReviewAction = 'review' | 'hide' | 'dismiss' | 'resolve'
 export interface ReviewRow extends ReportReceipt {
-  evidence: { body?: string; nickname?: string; bio?: string }
+  target_id: string
+  evidence: Partial<ProfileCard> & { body?: string; author?: { nickname?: string }; message_kind?: string }
   details: string
+  review_log?: { operator_id: string; action: ReviewAction; reason: string; result: string; status: ReportReceipt['status']; at: string }[]
 }
 
 export const reasonLabels = ['骚扰攻击', '广告或垃圾信息', '泄露隐私', '其他']
-export const reviewLabels = { received: '已收到', reviewing: '审核中', resolved: '已处理', dismissed: '已结案' }
+export const reviewLabels = { received: '待处理', reviewing: '处理中', resolved: '已处理', dismissed: '已结案' }
+export const reportTypes = { profile: '主页举报', post: '动态举报', chat: '私聊举报' }
 export const postLabels = { published: '已发布', withdrawn: '已撤回', removed: '审核已隐藏' }
 export const avatarOptions = [
   { id: 'star', title: '星光', icon: 'ai' },
@@ -94,9 +111,11 @@ export const listCommunityRelations = (kind: string, offset = 0) =>
 export const changeCommunityRelation = (id: string, kind: 'follow' | 'block', add: boolean) =>
   api(root + '/me/relations/' + id + '/' + kind, { method: add ? 'PUT' : 'DELETE' })
 export const listCommunityReports = (offset = 0) => api<ReportReceipt[]>(root + '/me/reports?' + page(offset))
+export const getCommunityReceipt = (id: string) => api<ReportReceipt>(root + '/me/reports/' + encodeURIComponent(id))
 export const sendCommunityReport = (kind: 'profile' | 'post', id: string, reason: string, details: string) =>
   api<ReportReceipt>(root + '/me/reports', { method: 'POST', body: { target_kind: kind, target_id: id, reason, details } })
-export const listCommunityReview = (status: string, offset = 0) =>
-  api<ReviewRow[]>(root + '/moderation/reports?' + page(offset) + (status ? '&status=' + status : ''))
-export const reviewCommunityReport = (id: string, action: 'review' | 'hide' | 'dismiss') =>
-  api<ReportReceipt>(root + '/moderation/reports/' + id, { method: 'PUT', body: { action } })
+export const listCommunityReview = (status: string, kind: string, offset: number) =>
+  api<ReviewRow[]>(root + '/moderation/reports?' + page(offset) + '&include_evidence=false' + (status ? '&status=' + status : '') + (kind ? '&target_kind=' + kind : ''))
+export const getCommunityReview = (id: string) => api<ReviewRow>(root + '/moderation/reports/' + encodeURIComponent(id))
+export const reviewCommunityReport = (id: string, action: ReviewAction, reason: string) =>
+  api<ReportReceipt>(root + '/moderation/reports/' + id, { method: 'PUT', body: { action, reason } })

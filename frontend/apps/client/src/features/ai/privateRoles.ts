@@ -1,4 +1,4 @@
-import { api, identity, live } from '../../shared/api'
+import { accountStore, api, identity, live } from '../../shared/api'
 import { officialRoles, privateRoles, syncedRoles, type Role } from './state'
 
 export interface RoleProfile {
@@ -14,6 +14,10 @@ export interface RoleSnapshot extends RoleProfile {
   id: string
   version: number
 }
+
+export const privateRoleDrafts = accountStore<Record<string, {
+  profile: RoleProfile; questions: string; step: number; version?: number; key: string
+}>>('private-role-drafts', {})
 
 export function projectRole(item: RoleSnapshot): Role {
   const domain = officialRoles.find(role => role.id === item.domain)!
@@ -40,10 +44,10 @@ export async function refreshPrivateRoles() {
   if (identity.value?.id === owner.id) syncedRoles.write(rows.map(projectRole))
 }
 
-export async function savePrivateRole(profile: RoleProfile, id: string | undefined, key: string) {
+export async function savePrivateRole(profile: RoleProfile, id: string | undefined, key: string, version?: number) {
   const owner = identity.value?.id
   const updated = live
-    ? projectRole(await api<RoleSnapshot>('/ai/private-roles' + (id ? '/' + id : ''), {
+    ? projectRole(await api<RoleSnapshot>('/ai/private-roles' + (id ? '/' + id + (version ? '?version=' + version : '') : ''), {
       method: id ? 'PUT' : 'POST', body: profile, key,
     }))
     : projectRole({ ...profile, id: id || key, version: 1 })

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import PersonalityResult from '../divination/PersonalityResult.vue'
 import DreamReview from '../divination/DreamReview.vue'
-import { useListViewport } from '../../shared/listViewport'
+import { restorePageViewport, useListViewport } from '../../shared/listViewport'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import AppIcon from '../../components/AppIcon.vue'
 import NavLink from '../../components/NavLink.vue'
@@ -14,18 +14,19 @@ import { account } from './state'
 import { sessions, reports, roleForReading } from '../ai/state'
 import { roleKinds } from '../ai/remote'
 import { refreshConversations } from '../ai/remote'
-import { reportNames } from '../ai/reportThemes'
+import { reportNames, reportPreviewContext, reportReturn } from '../ai/reportThemes'
 import { refreshReports, templateForReading } from '../ai/reports'
-import { ApiError, api, apiMessage, identity, live, restoreIdentity } from '../../shared/api'
+import { accountStore, ApiError, api, apiMessage, identity, live, restoreIdentity } from '../../shared/api'
 import { fetchReading, loadReadingSummaries, readings, removeReading, updateReading, type Reading } from '../divination/records'
 import { readingAttempts, setAttempt } from '../divination/readingAttempts'
 import { continuableDrafts, freshLiuyaoDraft, liuyaoCast, readLiuyaoDraft } from '../divination/draft'
 import ReadingEvidence from '../divination/ReadingEvidence.vue'
+import DailyAspectEvidence from '../charts/DailyAspectEvidence.vue'
 import TarotReading from '../divination/TarotReading.vue'
 import { holdLoginDraft, takeLoginDraft } from './authFlow'
 import CastReading from '../divination/CastReading.vue'
 import { basicLiuyao } from '../divination/liuyao'
-import { back, confirmAction, destination, go, toast, type Query } from '../../shared/navigation'
+import { back, confirmAction, decodeRouteValue, destination, go, toast, type Query } from '../../shared/navigation'
 import { displayDate } from '../../shared/storage'
 import { favoriteCategory, favorites, isFavorited, refreshFavorites, toggleFavorite } from './favorites'
 import { deviceTimezone } from './birth'
@@ -33,29 +34,24 @@ import { rememberRecordReturn, takeRecordReturn } from './recordReturn'
 import { benefitDestination } from '../commerce/benefitFlow'
 import ReadingSummaryCard from '../divination/ReadingSummaryCard.vue'
 import ResultLinks from '../divination/ResultLinks.vue'
-import { natalSummary, resultExample, resultOrigin, resultReturn, tarotSummary } from '../divination/resultSummary'
+import { natalSummary, resultExample, resultOrigin, resultReturn, savedResultSummary, tarotSummary } from '../divination/resultSummary'
 import type { NatalResult } from '../charts/astro'
 
 const props = defineProps<{ view: string; query: Query; scrollTop?: number }>()
 const { listViewport, rememberViewport, restoreViewport, viewportTop } = useListViewport()
 const search = ref('')
+const relationHistory = props.query.kind === 'bazi-study' && props.query.chapter === 'relations'
 const selectedKind = ref(props.query.kind || '')
-const recordMode = ref<'recent' | 'saved' | 'drafts'>(props.query.mode === 'saved' || props.query.mode === 'drafts' ? props.query.mode : 'recent')
+const recordMode = ref<'recent' | 'saved' | 'drafts'>(props.query.mode === 'saved' || (!relationHistory && props.query.mode === 'drafts') ? props.query.mode : 'recent')
 const recordDate = ref('')
 const showFilters = ref(false)
+const selectedRecord = ref('')
 const listReady = ref(!live)
 const listLoading = ref(false)
 const listError = ref('')
 const example = computed(() => resultExample(props.query))
 const exampleChart = shallowRef<NatalResult>()
-const evidencePage = computed(() => {
-  // #ifdef MP-WEIXIN
-  return props.query.evidence === '1'
-  // #endif
-  // #ifndef MP-WEIXIN
-  return false
-  // #endif
-})
+const evidencePage = computed(() => props.query.evidence === '1')
 let miniResult = false
 // #ifdef MP-WEIXIN
 miniResult = true
@@ -71,12 +67,42 @@ let listRequest = 0
 let restoringList = false
 const cachedRecord = computed(() => readings.state.value.find((item) => item.id === props.query.id && !item.summaryOnly))
 const record = computed(() => !live || detailState.value === 'ready' || detailState.value === 'offline' ? cachedRecord.value : undefined)
+const reportOrigin = computed(() => reportPreviewContext(props.query))
+const reportTarget = computed(() => {
+  const reading = record.value
+  if (reading?.online && (reportOrigin.value?.reportTemplate !== 'review' || reading.saved)) {
+    return reportReturn(props.query, reading.id)
+  }
+})
+const reportFact = computed(() => {
+  const reading = record.value
+  const path = decodeRouteValue(props.query.fact)
+  if (!path || !reading) return
+  const evidence = reading.snapshot?.evidence || []
+  const saved = evidence.find(row => row.path === path) || evidence.find(row => row.path.startsWith(path + '/'))
+  if (saved) return saved
+  if (path === '/elements' && reading.bazi?.elements) {
+    return { label: '五行明字', value: Object.entries(reading.bazi.elements).map(([element, count]) => element + ' ' + count).join('、') }
+  }
+  if (path === '/day_boundary' && reading.bazi) {
+    return { label: '换日口径', value: reading.bazi.lateZi ? '子初换日' : reading.bazi.splitZi ? '早晚子时' : '子正换日' }
+  }
+  if (path === '/midheaven' && reading.natal?.midheaven != null) return { label: '天顶', value: reading.natal.midheaven + '°' }
+  const aspect = /^\/aspects\/(\d+)$/.exec(path)
+  if (aspect && reading.natal) {
+    const item = reading.natal.aspects[Number(aspect[1])]
+    if (!item) return
+    const name = (id: string) => reading.natal?.planets.find(planet => planet.id === id)?.name || id
+    return { label: name(item.first) + ' · ' + item.name + ' · ' + name(item.second), value: '偏差 ' + item.orb.toFixed(2) + '°' }
+  }
+})
 const summary = computed(() => {
   const current = record.value
   if (current?.natal) return natalSummary(current.natal, current)
   if (current?.cards) return tarotSummary(current)
   if (example.value === 'tarot') return tarotSummary()
   if (exampleChart.value) return natalSummary(exampleChart.value)
+  if (current) return savedResultSummary(current)
 })
 const castReading = computed(() => !!record.value && ['liuyao', 'dice', 'book', 'oracle'].includes(record.value.kind))
 const liuyao = computed(() => record.value?.liuyao || (record.value?.lines ? basicLiuyao(record.value.lines) : undefined))
@@ -101,6 +127,7 @@ const labels: Record<string, string> = {
   astro: '星盘',
   'astro-transit': '星盘行运',
   'astro-period': '西洋个人行运',
+  'astro-daily': '个人每日行运相位',
   ziwei: '紫微斗数',
   'match-astro': '西洋比较盘',
   'advanced-astro': '进阶星盘',
@@ -114,36 +141,53 @@ const matching = computed(() => {
     (!remoteItems.value || !item.online) &&
     (recordMode.value !== 'saved' || item.saved) &&
     (!selectedKind.value || item.kind === selectedKind.value) &&
+    (!relationHistory || item.studyChapter === 'relations') &&
     (!recordDate.value || item.date === recordDate.value) &&
     (item.title + item.topic + item.summary).includes(search.value.trim()),
   )
   const remoteMatches = (remoteItems.value || []).flatMap(item => {
     const current = indexed.value.get(item.id)
-    return current && (recordMode.value !== 'saved' || current.saved) ? [{ ...item, saved: current.saved }] : []
+    return current && (!relationHistory || item.studyChapter === 'relations') && (recordMode.value !== 'saved' || current.saved)
+      ? [{ ...item, saved: current.saved }] : []
   })
   return [...localMatches, ...remoteMatches].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 })
 const draftLinks = computed(() => continuableDrafts())
-const favoriteType = ref('all')
+const favoriteFilter = accountStore('favorite-filter', 'all')
+const favoriteType = computed({ get: () => favoriteFilter.state.value, set: (value: string) => favoriteFilter.write(value) })
 const favoriteTypes = [
   { value: 'all', label: '全部' }, { value: 'catalog', label: '图鉴' }, { value: 'fortune', label: '运势' },
   { value: 'calendar', label: '日历' }, { value: 'reading', label: '结果' },
 ]
 const favoriteItems = computed(() => favorites.state.value.filter(item => favoriteType.value === 'all' || favoriteCategory(item.to) === favoriteType.value))
+function favoriteSource(to: Parameters<typeof favoriteCategory>[0]) {
+  const category = favoriteCategory(to)
+  const reading = category === 'reading' ? indexed.value.get(to.query?.id || '') : undefined
+  return [favoriteTypes.find(item => item.value === category)?.label, reading?.summary || to.query?.date, reading ? displayDate(reading.date) : ''].filter(Boolean).join(' · ')
+}
 const favoriteError = ref('')
 const dreamReview = ref<InstanceType<typeof DreamReview>>()
-watch(dreamReview, detail => { if (detail && props.query.resume === 'dream-review') void detail.preview() })
+watch(dreamReview, detail => {
+  if (!detail || props.query.resume !== 'dream-review') return
+  const draft = takeLoginDraft(props.query.draft)
+  detail.preview(draft?.kind === 'ai-first' ? draft.text : '', props.query.role)
+})
 const reopen = computed(() => {
   const current = record.value
-  if (!current?.source) return
-  if (current.synastry) return
+  if (!current) return
   if (current.kind === 'mbti') return destination('divination', 'mbti', { restart: '1' })
   if (current.study) return destination('charts', 'bazi', {
     restart: '1', members: current.study.members.map(member => member.id).join('~'),
     chapter: current.study.chapter, year: current.study.year?.toString(), scene: current.study.scene,
     cycle: current.study.period?.start,
   })
-  return { ...current.source, query: { ...current.source.query, restart: '1' } }
+  if (current.source) {
+    return { ...current.source, query: { ...current.source.query, snapshot: undefined, restart: '1' } }
+  }
+  if (current.kind === 'ziwei') return destination('charts', 'ziwei')
+  if (current.kind === 'bazi' || current.kind === 'bazi-study') return destination('charts', 'bazi', { restart: '1' })
+  if (current.kind === 'match-bazi' || current.kind === 'match-astro') return destination('charts', current.kind)
+  if (current.kind === 'astro') return destination('charts', 'astro')
 })
 
 function openNewLiuyao() {
@@ -175,6 +219,7 @@ async function loadRecords(more = false) {
   try {
     const rows = await loadReadingSummaries({
       kind: selectedKind.value || undefined, search: search.value.trim(), day: recordDate.value || undefined,
+      study_chapter: relationHistory ? 'relations' : undefined,
       timezone: deviceTimezone(), saved: recordMode.value === 'saved' ? true : undefined, offset: offset.value ?? 0,
     })
     if (request !== listRequest) return
@@ -240,11 +285,17 @@ watch(() => identity.value?.id, () => {
 onBeforeUnmount(() => { detailRequest++; listRequest++; mounted = false })
 
 function closeEvidence() {
-  void back(destination('account', 'result', { id: props.query.id, sample: example.value, from: resultOrigin(props.query.from) }))
+  const target = destination('account', 'result', { ...props.query, evidence: undefined })
+  // #ifdef H5
+  void go(target, 'replace')
+  // #endif
+  // #ifdef MP-WEIXIN
+  void back(target)
+  // #endif
 }
 
 function openEvidence() {
-  void go(destination('account', 'result', { id: props.query.id, sample: example.value, from: resultOrigin(props.query.from), evidence: '1' }))
+  void go(destination('account', 'result', { ...props.query, evidence: '1' }))
 }
 
 async function loadFavorites() {
@@ -257,7 +308,7 @@ onMounted(async () => {
   if (live) await restoreIdentity()
   mounted = true
   if (props.view === 'records') {
-    const previous = takeRecordReturn(identity.value?.id || '', props.query.kind, props.query.mode)
+    const previous = takeRecordReturn(identity.value?.id || '', props.query.kind, props.query.mode, props.query.chapter)
     if (previous) {
       restoringList = true
       search.value = previous.search
@@ -265,12 +316,13 @@ onMounted(async () => {
       recordDate.value = previous.day
       recordMode.value = previous.mode
       showFilters.value = previous.filtersOpen
+      selectedRecord.value = previous.item || ''
       remoteItems.value = previous.itemIds?.flatMap(id => indexed.value.get(id) || []) ?? null
       offset.value = previous.offset
       listReady.value = true
       await nextTick()
       restoreViewport(previous.listTop)
-      if (previous.pageTop) uni.pageScrollTo({ scrollTop: previous.pageTop, duration: 0 })
+      await restorePageViewport(previous.pageTop)
       restoringList = false
       return
     }
@@ -305,7 +357,7 @@ function options(values: string[]) {
 }
 
 function promptLogin(view: string, resume?: string) {
-  void go(destination('login', undefined, { nextView: view, id: props.query.id, source: props.query.source, date: props.query.date, resume, from: resultOrigin(props.query.from) }), 'replace')
+  void go(destination('login', undefined, { ...reportPreviewContext(props.query), nextView: view, id: props.query.id, source: props.query.source, date: props.query.date, resume, from: resultOrigin(props.query.from) }), 'replace')
 }
 async function saveReading() {
   if (!record.value || actionPending.value) return
@@ -342,7 +394,8 @@ function favoriteReading() {
     })
 }
 
-function rememberRecords() {
+function rememberRecords(item?: string) {
+  selectedRecord.value = item || ''
   rememberViewport()
   let pageTop = props.scrollTop || 0
   // #ifdef H5
@@ -350,9 +403,10 @@ function rememberRecords() {
   // #endif
   rememberRecordReturn({
     owner: identity.value?.id || '', routeKind: props.query.kind, routeMode: props.query.mode,
+    routeChapter: props.query.chapter,
     search: search.value, kind: selectedKind.value, day: recordDate.value, mode: recordMode.value,
     filtersOpen: showFilters.value, itemIds: remoteItems.value?.map(item => item.id) ?? null, offset: offset.value,
-    listTop: viewportTop(), pageTop,
+    listTop: viewportTop(), pageTop, item,
   })
 }
 function deleteReading() {
@@ -366,7 +420,7 @@ function deleteReading() {
       if (await removeReading(id)) {
         void loadFavorites()
         const parent = props.query.from === 'favorites' ? 'favorites' : 'records'
-        if (props.query.from) void back(destination('account', parent))
+        if (props.query.from) void back(destination('account', parent, parent === 'records' && props.query.chapter === 'relations' ? { kind: 'bazi-study', chapter: 'relations' } : undefined))
         else void go(destination('account', parent), 'replace')
       }
     } catch (cause) {
@@ -382,26 +436,27 @@ function deleteReading() {
       <view class="chips">
         <button class="chip" :class="{ selected: recordMode === 'recent' }" @tap="recordMode = 'recent'">最近体验</button>
         <button class="chip" :class="{ selected: recordMode === 'saved' }" @tap="recordMode = 'saved'">已保存</button>
-        <button class="chip" :class="{ selected: recordMode === 'drafts' }" @tap="recordMode = 'drafts'">继续未完成</button>
+        <button v-if="!relationHistory" class="chip" :class="{ selected: recordMode === 'drafts' }" @tap="recordMode = 'drafts'">继续未完成</button>
       </view>
-      <ResultLinks from="records" @leaving="rememberRecords" />
       <view v-if="recordMode === 'drafts'" class="panel">
         <NavLink v-for="item in draftLinks" :key="item.kind" :to="item.to" class="row-link record-row">
           <AppIcon :name="icons[item.kind] || item.kind" />
           <view class="record-copy"><text>{{ item.title }}</text><text class="muted small">{{ item.status }}</text></view>
         </NavLink>
         <text v-if="!draftLinks.length" class="muted">当前设备没有可继续的体验。</text>
+        <ResultLinks v-if="!draftLinks.length && !relationHistory" from="records" @leaving="rememberRecords()" />
       </view>
       <view v-else class="records-layout">
         <view class="panel stack record-filters">
           <input v-model="search" class="field" maxlength="120" placeholder="搜索问题、名称或结论" aria-label="搜索体验记录" />
           <button class="btn filter-toggle" :aria-expanded="showFilters" @tap="showFilters = !showFilters">
-            {{ showFilters ? '收起筛选' : '按类型和日期筛选' }}
+            {{ showFilters ? '收起筛选' : relationHistory ? '按日期筛选' : '按类型和日期筛选' }}
           </button>
           <view class="stack filter-fields" :class="{ expanded: showFilters }">
-            <SelectField v-model="selectedKind" label="体验类型" :options="recordOptions.map(value => ({ value, label: labels[value] || value || '全部类型' }))" />
+            <SelectField v-if="!relationHistory" v-model="selectedKind" label="体验类型" :options="recordOptions.map(value => ({ value, label: labels[value] || value || '全部类型' }))" />
             <DateField v-model="recordDate" label="体验日期" />
-            <button v-if="selectedKind || recordDate" class="link" @tap="selectedKind = ''; recordDate = ''">清除筛选</button>
+            <button v-if="(!relationHistory && selectedKind) || recordDate" class="link"
+              @tap="selectedKind = relationHistory ? 'bazi-study' : ''; recordDate = ''">清除筛选</button>
           </view>
         </view>
         <view class="panel desktop-list-scroll" ref="listViewport" tabindex="0" aria-label="体验记录列表">
@@ -410,19 +465,21 @@ function deleteReading() {
             <button class="link" @tap="loadRecords()">重新加载</button>
           </view>
           <NavLink v-for="item in matching" :key="item.id" class="row-link record-row"
-            :to="destination('account', 'result', { id: item.id, from: 'records' })" @click="rememberRecords" @tap="rememberRecords">
-            <AppIcon :name="icons[item.kind] || (labels[item.kind] ? item.kind : 'note')" />
+            :class="{ 'record-picked': selectedRecord === item.id }"
+            :to="destination('account', 'result', { ...reportPreviewContext(query), id: item.id, from: 'records', chapter: relationHistory ? 'relations' : undefined })"
+            @click="rememberRecords(item.id)" @tap="rememberRecords(item.id)">
             <view class="record-copy">
-              <text>{{ item.title }}</text>
-              <text v-if="item.summary" class="muted small">{{ item.summary }}</text>
-              <text class="muted small">{{ displayDate(item.date) }}{{ item.saved ? ' · 已保存' : '' }}</text>
+              <text>{{ item.topic || item.summary || item.title }}</text>
+              <text class="muted small">{{ displayDate(item.date) }} · {{ item.title }}{{ item.saved ? ' · 已保存' : '' }}</text>
             </view>
+            <AppIcon :name="icons[item.kind] || (labels[item.kind] ? item.kind : 'note')" />
           </NavLink>
           <text v-if="listLoading || !listReady" class="muted" aria-live="polite">正在读取体验记录…</text>
           <button v-else-if="offset !== null" class="btn more-records" @tap="loadRecords(true)">加载更多</button>
           <text v-else-if="!matching.length && !listError" class="muted">
-            {{ search || selectedKind || recordDate ? '没有符合筛选条件的记录。' : recordMode === 'saved' ? '还没有已保存的体验。' : '还没有体验记录。' }}
+            {{ search || (!relationHistory && selectedKind) || recordDate ? '没有符合筛选条件的记录。' : recordMode === 'saved' ? '还没有已保存的体验。' : relationHistory ? '还没有合盘记录。' : '还没有体验记录。' }}
           </text>
+          <ResultLinks v-if="!listLoading && listReady && !matching.length && !relationHistory" from="records" @leaving="rememberRecords()" />
         </view>
       </view>
     </template>
@@ -430,6 +487,10 @@ function deleteReading() {
       <view v-if="detailState === 'offline'" class="notice" role="status">
         <text>连接暂不可用，正在显示本次会话已读的结果。{{ detailError }}</text>
         <button class="link" @tap="loadDetail">重新读取</button>
+      </view>
+      <view v-if="reportFact && record" class="panel stack report-source-fact">
+        <text class="gold small">报告引用的原始依据 · {{ record.version }}</text>
+        <text class="panel-head">{{ reportFact.label }}</text><text selectable>{{ reportFact.value }}</text>
       </view>
       <ReadingSummaryCard v-if="summary" :result="summary" :compact="miniResult" :evidence-page="evidencePage"
         @open="openEvidence" @close="closeEvidence">
@@ -447,13 +508,17 @@ function deleteReading() {
           </template>
           <text v-if="!summary && !castReading" class="gold">{{ record.summary }}</text>
           <view v-if="record.topic && !summary && !castReading" class="notice stack"><text class="muted small">{{ record.synastry ? '关系议题' : record.kind === 'dream' ? '本次梦境' : '原问题' }}</text><text :class="{ 'dream-original-copy': record.kind === 'dream' }">{{ record.topic }}</text></view>
-          <TarotReading v-if="record.cards" :drawn="record.cards" :spread="record.source?.query?.spread" :version="record.version" :meanings="record.sections.map(s=>s.content)" :spread-reading="record.spreadReading" :daily-text="record.dailyText" />
+          <TarotReading v-if="record.cards" :drawn="record.cards" :spread="record.source?.query?.spread" :version="record.version" :meanings="record.sections.map(s=>s.content)"
+            :spread-reading="record.spreadReading" :daily-text="record.dailyText" :choices="record.tarotChoices"
+            :criterion="record.tarotCriterion" :action="record.tarotAction" />
           <NavLink v-if="record.kind==='bazi-study' && record.source" class="btn primary" :to="record.source">打开这份八字解读与依据</NavLink>
           <NavLink v-if="record.synastry && record.source" class="btn primary" :to="record.source">打开这份比较盘与依据</NavLink>
           <NavLink v-if="record.advanced && record.source" class="btn primary" :to="record.source">打开进阶盘快照</NavLink>
           <NavLink v-if="record.personalPeriod && record.source" class="btn primary" :to="record.source">打开个人行运快照</NavLink>
           <NavLink v-if="record.transit" class="btn primary" :to="destination('charts', 'transit', { snapshot: record.id })">打开行运快照</NavLink>
+          <DailyAspectEvidence v-if="record.dailyEvent" :event="record.dailyEvent.event" :scope="record.dailyEvent" :subject="record.dailyEvent.name" />
           <NavLink v-if="record.ziwei" class="btn primary" :to="destination('charts', 'ziwei', { snapshot: record.id })">打开紫微命盘</NavLink>
+          <text v-if="record.online && !record.snapshot" class="muted small">这条历史记录保留了当时的结果，部分输入和规则依据未随旧版本保存。</text>
           <text v-if="record.kind === 'ziwei' && !record.ziwei" class="muted small">历史示例 · 可重新用出生档案排盘。</text>
           <BaziBoard v-if="record.bazi" :key="record.id" :reading="record.bazi" />
           <BaziPairBoard v-if="record.baziPair" :key="record.id" :pair="record.baziPair" />
@@ -477,9 +542,11 @@ function deleteReading() {
               >向 AI 追问</NavLink
             >
             <button v-if="liuyao" class="btn" @tap="openNewLiuyao">重起一卦</button>
-            <NavLink v-else-if="reopen" class="btn" :to="reopen">{{ record.kind === 'daily' ? '查看今日日签' : record.kind === 'dice' ? '返回星骰' : record.kind === 'book' ? '返回答案之书' : record.kind === 'mbti' ? '重新测验' : '开始新体验' }}</NavLink>
+            <NavLink v-else-if="reopen" class="btn" :to="reopen">{{ record.kind === 'daily' ? '查看今日日签' : record.kind === 'dice' ? '返回星骰' : record.kind === 'book' ? '返回答案之书' : record.kind === 'mbti' ? '重新测验' : reopen.section === 'charts' ? '按当前资料重做' : '开始新体验' }}</NavLink>
             <button class="btn" @tap="favoriteReading">{{ isFavorite ? '取消收藏' : '收藏结果' }}</button>
-            <NavLink v-if="record.online && record.kind !== 'dream'" class="btn"
+            <NavLink v-if="reportTarget" class="btn" :to="reportTarget" mode="redirect">用这份记录看报告</NavLink>
+            <text v-else-if="reportOrigin?.reportTemplate === 'review' && !record.saved" class="muted small">保存结果后可用于近期自我观察报告。</text>
+            <NavLink v-else-if="record.online && record.kind !== 'dream'" class="btn"
               :to="destination('ai', 'preview', { id: templateForReading(record), source: record.id })"
             >{{ reportNames[templateForReading(record)] }}</NavLink>
             <NavLink v-if="record.online" class="link" :to="benefitDestination('result', record.id)">查看体验权益</NavLink>
@@ -540,8 +607,10 @@ function deleteReading() {
         <view v-if="favoriteError" class="notice error"><text>{{ favoriteError }}</text><button class="link" @tap="loadFavorites">重试同步</button></view>
         <text v-if="!favoriteItems.length" class="muted">这个分类还没有收藏。</text>
         <view v-for="item in favoriteItems" :key="item.id" class="row">
-          <view v-if="item.available === false" class="stack"><text>{{ item.title }}</text><text class="muted small">原内容已失效</text></view>
-          <NavLink v-else :to="item.to.view === 'result' ? { ...item.to, query: { ...item.to.query, from: 'favorites' } } : item.to">{{ item.title }}</NavLink>
+          <view v-if="item.available === false" class="stack"><text>{{ item.title }}</text><text class="muted small">{{ favoriteSource(item.to) }} · 原内容已失效</text></view>
+          <NavLink v-else class="stack" :to="item.to.view === 'result' ? { ...item.to, query: { ...item.to.query, from: 'favorites' } } : item.to">
+            <text>{{ item.title }}</text><text class="muted small">{{ favoriteSource(item.to) }}</text>
+          </NavLink>
           <button class="link" @tap="toggleFavorite(item)">取消收藏</button>
         </view>
       </view>
@@ -550,6 +619,7 @@ function deleteReading() {
   </view>
 </template>
 <style scoped>
+.record-picked { outline:1px solid #bd986b; }
 .dream-original-copy { white-space: pre-wrap; overflow-wrap: anywhere; }
 .records-layout { display: grid; grid-template-columns: minmax(215px, .65fr) minmax(0, 1.7fr); gap: 16px; align-items: start; }
 .record-filters { min-width: 0; }

@@ -8,7 +8,8 @@ import { refreshSocialStats, socialStats } from '../../features/social/remote'
 import { pairViews } from './pairInvites'
 import CommunityWorkspace from './CommunityWorkspace.vue'
 import MatchingWorkspace from './MatchingWorkspace.vue'
-import { identity, live, restoreIdentity } from '../../shared/api'
+import { identity, live, restoreIdentity, api } from '../../shared/api'
+import AppIcon from '../../components/AppIcon.vue'
 import { communityPermissions } from '../../features/social/community'
 import { silkTexture } from '../../shared/artwork'
 import AppShell from '../../components/AppShell.vue'
@@ -52,23 +53,44 @@ const view = computed(() => (query.value.view && Object.prototype.hasOwnProperty
 const messagesView = computed(() => view.value === 'messages' || view.value === 'chat' || view.value === 'blocks' ? view.value : undefined)
 const inbox = ref<{ resume: () => void; pause: () => void; rememberScroll: (scrollTop: number) => void }>()
 const noticeCount = computed(() => Object.values(socialStats.value?.unread || {}).some(Boolean))
-onHide(() => inbox.value?.pause())
-onPageScroll(({ scrollTop }) => inbox.value?.rememberScroll(scrollTop))
+onHide(() => { inbox.value?.pause(); community.value?.rememberPosition() })
+onPageScroll(({ scrollTop }) => { inbox.value?.rememberScroll(scrollTop); community.value?.rememberScroll(scrollTop); pairing.value?.rememberScroll(scrollTop) })
 const tab = ref('私聊')
 const matching = ref<{ refresh: () => void }>()
 const matchingView = computed(() => view.value === 'matching' || view.value === 'birthday' ? view.value : undefined)
-const community = ref<{ refresh: () => void }>()
+const community = ref<{ resume: () => void; rememberPosition: () => void; rememberScroll: (top: number) => void }>()
 const communityView = computed(() => ['feed', 'person', 'publish', 'post', 'profile-edit', 'following', 'blocks', 'reports', 'moderation'].includes(view.value))
-const pairing = ref<{ refresh: () => void; shareTarget: () => Destination | undefined }>()
+const pairing = ref<{ resume: () => void; rememberScroll: (top: number) => void; shareTarget: () => Destination | undefined }>()
 const pairView = computed(() => pairViews.some(item => item === view.value))
 const matchingReturn = computed(() => {
   const from = query.value.from
   if (from !== 'birthday' && from !== 'matching') return undefined
   if (!['chat', 'person', 'profile-edit', 'invite'].includes(view.value)) return undefined
-  return destination('social', from, { matchTab: query.value.matchTab === 'saved' ? 'saved' : undefined })
+  return destination('social', from, { matchTab: query.value.matchTab === 'saved' ? 'saved' : undefined, matchPeer: query.value.matchPeer })
+})
+const communityReturn = computed(() => {
+  const { from, scope, post, tab, author } = query.value
+  if (view.value === 'blocks' && from === 'settings') return destination('account', 'settings')
+  if (view.value === 'person' && from === 'following') return destination('social', 'following', { tab })
+  if (view.value === 'publish' && post) return destination('social', 'post', { id: post, from: 'feed', scope })
+  if (view.value === 'post' && from === 'person' && author) return destination('social', 'person', { id: author })
+  if (view.value === 'post' || view.value === 'publish') return destination('social', 'feed', { scope })
 })
 const reviewer = ref<string>()
 const canReview = computed(() => Boolean(reviewer.value && reviewer.value === identity.value?.id))
+const invitationOwner = ref<string>()
+const nextCommunityAction = computed(() => {
+  const member = identity.value && !identity.value.is_guest
+  const unread = socialStats.value?.enabled ? socialStats.value.unread : {}
+  if (member && unread.chat) return { title: '有 ' + unread.chat + ' 个未读私聊', to: destination('social', 'messages', { category: 'chat' }), action: '查看私聊' }
+  if (member && invitationOwner.value === identity.value?.id) return { title: '有合盘邀请等你确认', to: destination('social', 'pair-invites', { direction: 'received' }), action: '查看收到的邀请' }
+  if (member && socialStats.value?.enabled && noticeCount.value) {
+    const category = unread.invitation ? 'invitation' : unread.interaction ? 'interaction' : 'activity'
+    return { title: '有新的社区消息', to: destination('social', 'messages', { category }), action: '查看消息' }
+  }
+  if (member && matchingAvailable.value) return { title: '看看今天可以认识谁', to: destination('social', 'matching'), action: '打开心动匹配' }
+  return { title: '看看星友公开分享的内容', to: destination('social', 'feed'), action: '浏览公开动态' }
+})
 
 async function refreshReviewAccess() {
   if (view.value !== 'index' || !live) return
@@ -76,10 +98,16 @@ async function refreshReviewAccess() {
   const member = identity.value
   if (!member || member.is_guest) return
   reviewer.value = undefined
-  const permission = await communityPermissions().catch(() => undefined)
+  const [permission, incoming] = await Promise.all([
+    communityPermissions().catch(() => undefined),
+    api<{ id: string; status: string }[]>('/pair-invitations?direction=received&status=pending&limit=1').catch(() => undefined),
+    refreshSocialStats().catch(() => undefined),
+  ])
+  if (identity.value?.id !== member.id) return
   if (permission?.can_review && identity.value?.id === member.id) reviewer.value = member.id
+  invitationOwner.value = incoming?.some(item => item.status === 'pending') ? member.id : undefined
 }
-onShow(() => { community.value?.refresh(); matching.value?.refresh(); pairing.value?.refresh(); inbox.value?.resume(); void refreshSocialStats().catch(() => undefined); void refreshReviewAccess(); if (view.value === 'index') void refreshMatchingAvailability() })
+onShow(() => { community.value?.resume(); matching.value?.refresh(); pairing.value?.resume(); inbox.value?.resume(); void refreshSocialStats().catch(() => undefined); void refreshReviewAccess(); if (view.value === 'index') void refreshMatchingAvailability() })
 // #ifdef MP-WEIXIN
 onShareAppMessage(() => {
   const share = pairing.value?.shareTarget()
@@ -175,21 +203,28 @@ function shareCard() {
   <AppShell
     section="social"
     :title="titles[view]"
-    :back-to="matchingReturn || destination('social', pairView && view !== 'pair-share' && view !== 'pair-invites'
-      ? 'pair-invites' : view === 'chat' ? 'messages' : view === 'post' || view === 'publish' ? 'feed' : undefined)"
-    :back-label="matchingReturn ? '返回匹配' : pairView && view !== 'pair-share' && view !== 'pair-invites' ? '返回邀请列表' : undefined"
+    :conversation="live && view === 'chat'"
+    :back-to="matchingReturn || communityReturn || destination('social', pairView && view !== 'pair-share' && view !== 'pair-invites'
+      ? 'pair-invites' : view === 'chat' || view === 'blocks' ? 'messages' : view === 'post' || view === 'publish' ? 'feed' : undefined,
+      pairView ? { direction: query.direction } : undefined)"
+    :back-label="matchingReturn ? '返回匹配' : pairView && view !== 'pair-share' && view !== 'pair-invites' ? '返回邀请列表'
+      : view === 'blocks' && query.from === 'settings' ? '返回设置与隐私' : view === 'chat' || view === 'blocks' ? '返回消息中心' : undefined"
     :detail="view !== 'index'"
   >
     <template v-if="communityView || matchingView" #backdrop><view class="community-mist">
       <image :src="silkTexture" class="community-silk" mode="aspectFill" aria-hidden="true" />
     </view></template>
-    <view class="content-width stack">
+    <view class="content-width stack" :class="{ 'conversation-content': live && view === 'chat' }">
       <MessagesWorkspace v-if="live && messagesView" :key="messagesView + (query.id || query.peer || '')" ref="inbox" :view="messagesView" :query="query" />
       <CommunityWorkspace v-else-if="communityView" :key="view + (query.id || '') + (query.post || '')" ref="community" :view="view" :query="query" />
 
       <PairInvitations v-else-if="pairView" :key="view + (query.invite || query.token || '')" ref="pairing" :view="view" :query="query" />
 
       <template v-else-if="view === 'index'">
+        <view class="panel stack community-start">
+          <view class="community-start-title"><AppIcon name="match" /><text class="panel-head">{{ nextCommunityAction.title }}</text></view>
+          <NavLink class="btn primary" :to="nextCommunityAction.to">{{ nextCommunityAction.action }}</NavLink>
+        </view>
         <view class="cols-3">
           <template v-if="matchingAvailable">
             <NavLink class="panel" :to="destination('social', 'matching')">心动匹配</NavLink>
@@ -200,14 +235,14 @@ function shareCard() {
             <text>消息中心</text>
             <text v-if="(live && socialStats?.enabled && noticeCount) || (!live && preferences.state.value.messages && notices.state.value.some(item => item.unread))" class="gold small"> · 有未读消息</text>
           </NavLink>
-          <NavLink class="panel" :to="destination('social', 'person', { id: 'self' })"
+          <NavLink v-if="!live || identity && !identity.is_guest" class="panel" :to="destination('social', 'person', { id: 'self' })"
             >我的公开主页</NavLink>
           <NavLink class="panel" :to="destination('social', 'pair-invites')">合盘邀请</NavLink>
-          <NavLink class="panel" :to="destination('social', 'reports')">我的举报</NavLink>
+          <NavLink v-if="!live || identity && !identity.is_guest" class="panel" :to="destination('social', 'reports')">我的举报</NavLink>
           <NavLink v-if="canReview" class="panel" :to="destination('social', 'moderation')">社区审核</NavLink>
         </view>
       </template>
-      <MatchingWorkspace v-else-if="matchingView" :key="matchingView" ref="matching" :view="matchingView" :initial-tab="query.matchTab" />
+      <MatchingWorkspace v-else-if="matchingView" :key="matchingView" ref="matching" :view="matchingView" :initial-tab="query.matchTab" :initial-peer="query.matchPeer" />
       <template v-else-if="view === 'messages'">
         <view class="chips"
           ><button
@@ -310,6 +345,9 @@ function shareCard() {
   </AppShell>
 </template>
 <style scoped>
+.community-start { align-items:start; border-color:#a6825f70; background:linear-gradient(135deg,#362343,#1b1229); }
+.community-start-title { display:flex; align-items:center; gap:10px; }
+.community-start-title :deep(.app-icon) { width:32px; height:32px; }
 .community-mist { position:absolute; inset:0; overflow:hidden; background:radial-gradient(ellipse at 74% 20%,#4b32566a,#140d20 76%); }
 .community-silk { position:absolute; inset:0; width:100%; height:100%; opacity:.19; }
 

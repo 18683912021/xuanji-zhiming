@@ -72,6 +72,8 @@ def fortune_for(sign: str, base: dict, base_version: str, period: FortunePeriod,
             "source": catalog["source"], "content_version": f"{start.isoformat()}-r{latest['revision']}",
             "published_at": latest["published_at"], "revision": latest["revision"],
             "summary": fields["general"], "relationship": fields.get("love", ""),
+            "action": latest.get("action") or fields["general"],
+            "review_points": latest.get("review_points", []),
             "primary_topic": latest.get("primary_topic"),
             "basis": f"以太阳星座在占星文化中常见的「{SIGN_LENSES[sign]}」为切入点，围绕{CYCLE_LENSES[cycle]}组织建议。",
             "sections": [{"id": key, "title": title, "content": fields[key]}

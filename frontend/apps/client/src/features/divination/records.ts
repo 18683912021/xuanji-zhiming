@@ -4,11 +4,13 @@ import { dateKey, makeId, readPreviousWebData } from '../../shared/storage'
 import { accountStore, ApiError, api, identity, live, requireVisitor } from '../../shared/api'
 import { degreeText, type NatalResult, type TransitResult } from '../charts/astro'
 import type { PersonalPeriod } from '../charts/personalPeriod'
+import { aspectTitle, type DailyEventSnapshot } from '../charts/personalDaily'
 import type { AdvancedResult } from '../charts/advancedAstro'
-import { cards, type DailyTarotText, type DrawnCard } from './tarot'
+import { cards, choicePosition, type DailyTarotText, type DrawnCard, type TarotChoices } from './tarot'
+import { readComparison } from './choiceComparison'
 import { type OracleResult } from './oracle'
 import { type ZiweiResult } from '../charts/ziwei'
-import { hexagram, type CastMethod, type LiuyaoResult, type LiuyaoWireResult, type Yao } from './liuyao'
+import { hexagram, type RecordedMethod, type LiuyaoResult, type LiuyaoWireResult, type Yao } from './liuyao'
 import { diceSections, type BookReading, type DiceFace, type DiceReading } from './lightDraw'
 import { baziClockConvention, projectBazi, type BaziReading, type BaziWireResult } from '../charts/bazi'
 import { projectBaziPair, type BaziPair, type BaziWirePair } from '../charts/baziPair'
@@ -33,6 +35,8 @@ export interface ReadingSnapshot {
     method?: 'coins' | 'manual'
     date?: string
     spread?: string
+    choices?: TarotChoices
+    choice_criterion?: string
     chart?: ChartConfiguration
     profile_id?: string | null
     members?: ChartConfiguration[]
@@ -99,6 +103,10 @@ export interface Reading {
   advanced?: AdvancedResult
   transit?: TransitResult
   personalPeriod?: PersonalPeriod
+  dailyEvent?: DailyEventSnapshot
+  tarotChoices?: TarotChoices
+  tarotAction?: string
+  tarotCriterion?: string
   ziwei?: ZiweiResult
   dice?: DiceReading
   book?: BookReading
@@ -244,7 +252,7 @@ export async function removeReading(id: string) {
 }
 
 type WireResult =
-  | { kind: 'tarot' | 'daily'; result: { spread: { id: string; name: string }; cards: (DrawnCard & { name: string; meaning: string })[]; spread_reading?: string; daily_text?: DailyTarotText } }
+  | { kind: 'tarot' | 'daily'; result: { spread: { id: string; name: string }; cards: (DrawnCard & { name: string; meaning: string })[]; spread_reading?: string; daily_text?: DailyTarotText; choices?: TarotChoices; action?: string; choice_criterion?: string } }
   | { kind: 'oracle'; result: OracleResult }
   | { kind: 'liuyao'; result: LiuyaoWireResult }
   | { kind: 'bazi-study'; result: Study }
@@ -254,6 +262,7 @@ type WireResult =
   | { kind: 'advanced-astro'; result: AdvancedResult }
   | { kind: 'astro-transit'; result: TransitResult }
   | { kind: 'astro-period'; result: PersonalPeriod }
+  | { kind: 'astro-daily'; result: DailyEventSnapshot }
   | { kind: 'ziwei'; result: ZiweiResult }
   | { kind: 'match-astro'; result: SynastryResult }
   | { kind: 'dice'; result: { planet_index: number; planet: string; sign: string; sign_name: string; house: number; mapping_version?: string; faces?: DiceFace[] } }
@@ -268,7 +277,7 @@ type ApiReading = WireResult & {
   rules_version: string
   snapshot?: ReadingSnapshot | null
   created_at: string
-  request_data: { question?: string; date?: string; text?: string; method?: CastMethod; birth?: BirthSnapshot }
+  request_data: { question?: string; date?: string; text?: string; method?: RecordedMethod; birth?: BirthSnapshot; profile_id?: string | null }
 }
 
 function project(value: ApiReading): Reading {
@@ -283,13 +292,16 @@ function project(value: ApiReading): Reading {
     case 'tarot':
     case 'daily': {
       const daily = value.kind === 'daily'
+      const legacy = value.result.spread.id === 'choices' ? readComparison(value.request_data.question) : undefined
+      const choices: TarotChoices | undefined = value.result.choices ?? (legacy && [legacy.first, legacy.second])
       return {
         ...common, title: daily ? '今日塔罗' : '塔罗 · ' + value.result.spread.name,
         summary: value.snapshot?.summary ?? value.result.cards.map((card) => card.name + ' · ' + (card.reversed ? '逆位' : '正位')).join(' / '),
         cards: value.result.cards.map((card) => ({ ...card, position: daily ? '今日' : card.position })),
         spreadReading: value.result.spread_reading, dailyText: value.result.daily_text,
-        sections: value.result.cards.map((card) => ({
-          title: (daily ? '今日' : card.position) + ' · ' + card.name,
+        tarotChoices: choices, tarotAction: value.result.action, tarotCriterion: value.result.choice_criterion || legacy?.criterion,
+        sections: value.result.cards.map((card, index) => ({
+          title: (daily ? '今日' : choicePosition(card.position, index, choices)) + ' · ' + card.name,
           content: card.meaning,
         })),
         source: destination('divination', value.kind, { spread: value.result.spread.id }),
@@ -336,7 +348,7 @@ function project(value: ApiReading): Reading {
           { title: '排盘口径', content: (bazi.solarTime ? '真太阳时（近似）' : '当地钟表时间') + ' · ' + baziClockConvention(bazi.lateZi, bazi.splitZi) },
         ],
         bazi,
-        source: destination('charts', 'bazi'),
+        source: destination('charts', 'bazi', { id: value.request_data.profile_id || undefined }),
       }
     }
     case 'match-bazi': {
@@ -348,8 +360,12 @@ function project(value: ApiReading): Reading {
     }
     case 'dice': {
       const result = value.result
-      const dice = { planet: result.planet_index, sign: result.sign, house: result.house - 1,
-        faces: result.faces, mappingVersion: result.mapping_version }
+      const dice: DiceReading = {
+        planet: result.planet_index, sign: result.sign, house: result.house - 1,
+        faces: result.faces, mappingVersion: result.mapping_version,
+        savedLabels: !result.faces && result.planet && result.sign_name
+          ? [result.planet, result.sign_name, '第' + result.house + '宫'] : undefined,
+      }
       return {
         ...common, title: '星座骰子',
         summary: result.planet + ' · ' + result.sign_name + ' · 第' + result.house + '宫',
@@ -394,6 +410,12 @@ function project(value: ApiReading): Reading {
         sections: [{ title: '计算口径', content: value.result.convention }],
         source: destination('charts', 'advanced', { snapshot: value.id }),
       }
+    case 'astro-daily':
+      return {
+        ...common, title: '个人每日行运相位', summary: aspectTitle(value.result.event), dailyEvent: value.result,
+        sections: [{ title: '取样日期与时区', content: value.result.day + ' · ' + value.result.timezone }],
+        source: destination('today', 'personal', { date: value.result.day, timezone: value.result.timezone }),
+      }
     case 'astro-period':
       return {
         ...common, title: '西洋个人行运', summary: value.result.summary,
@@ -437,7 +459,7 @@ function remember(item: Reading) {
 }
 
 export async function performReading(
-  kind: WireResult['kind'], payload: object, key: string, timezone?: string, day?: string, expectedAccount?: string,
+  kind: WireResult['kind'], payload: object, key: string | undefined, timezone?: string, day?: string, expectedAccount?: string,
 ) {
   const user = await requireVisitor()
   if (expectedAccount && user.id !== expectedAccount) throw new ApiError(409, 'reading_account_changed', '账号已切换，请回到当前账号的体验。')
@@ -466,7 +488,7 @@ export async function refreshReadings() {
   await loadReadingSummaries({ limit: 100 })
 }
 
-type SummaryFilters = { kind?: string; saved?: boolean; search?: string; day?: string; timezone?: string; offset?: number; limit?: number }
+type SummaryFilters = { kind?: string; study_chapter?: 'relations'; saved?: boolean; search?: string; day?: string; timezone?: string; offset?: number; limit?: number }
 interface WireSummary {
   id: string; kind: string; title: string; summary: string; saved: boolean; date: string | null
   created_at: string; rules_version: string; study_chapter: Chapter | null

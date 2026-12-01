@@ -1,6 +1,7 @@
-import type { PlaceSource } from './chartBirth'
-import { destination } from '../../shared/navigation'
-import type { NatalResult } from './astro'
+import type { ChartBirth, ChartSite, PlaceSource } from './chartBirth'
+import { destination, type Query } from '../../shared/navigation'
+import { angularDistance, type NatalResult } from './astro'
+import { signById } from '../catalog/zodiac'
 
 export const advancedMethods = [
   { value: 'composite', label: '组合盘', description: '短弧中点，精确对冲取较小的候选黄经。四轴和宫头使用同法。' },
@@ -15,14 +16,38 @@ export const advancedMethods = [
 ] as const
 
 export type AdvancedMethod = typeof advancedMethods[number]['value']
-export const advancedGroups: { label: string; icon: string; methods: AdvancedMethod[] }[] = [
-  { label: '关系组合盘', icon: 'match', methods: ['composite'] },
-  { label: '人生阶段与年度主题', icon: 'chart', methods: ['secondary', 'tertiary', 'solar-arc', 'firdaria', 'profection'] },
-  { label: '查看日月返照', icon: 'today', methods: ['solar-return', 'lunar-return'] },
-  { label: '换地点看星盘', icon: 'explore', methods: ['relocation'] },
+export const advancedGroups: { label: string; methods: AdvancedMethod[] }[] = [
+  { label: '两人共同氛围', methods: ['composite'] },
+  { label: '生日与月度周期', methods: ['solar-return', 'lunar-return'] },
+  { label: '近期与长期阶段', methods: ['firdaria', 'profection', 'tertiary', 'secondary', 'solar-arc'] },
+  { label: '异地变化', methods: ['relocation'] },
 ]
 export const advancedDestination = (method?: AdvancedMethod, id?: string, second?: string) =>
   destination('charts', 'advanced', { method, id, second })
+
+export function advancedRouteQuery(query: Query): Query {
+  const { snapshot, method, id, second, date, house, zodiac, orb, extras, node, resume } = query
+  if (snapshot) return { snapshot, method, resume }
+  return { method, id, second, date, house, zodiac, orb, extras, node, resume }
+}
+
+export function advancedUnavailable(method?: string) {
+  const name = method?.trim().toLowerCase().replace(/[\s_/-]+/g, '')
+  return name === 'methods' || name === 'davison' || name === 'davisonchart' || name === '时空盘'
+    || !!name && /^(?:marks?|马克盘|马盘)(?:a|b|ab)?$/.test(name)
+}
+
+export type ReturnMethod = 'solar-return' | 'lunar-return'
+
+export interface AdvancedDraft {
+  owner: string
+  first?: { id: string; birth: ChartBirth }
+  second?: { id: string; birth: ChartBirth }
+  returnLocation?: ChartSite
+  relocationLocation?: ChartSite
+  returnWindows: Record<ReturnMethod, string>
+  node: string
+}
 
 export interface AdvancedPeriod {
   ruler: string
@@ -46,7 +71,7 @@ export interface AdvancedResult {
   chart: NatalResult | null
   settings: {
     target_date: string | null; house_system: string; zodiac: string; orb: number; node_type: string
-    extras: boolean
+    extras: boolean; window_days?: number | null
     location: { place: string; latitude: number; longitude: number; timezone: string; place_source?: PlaceSource } | null
   }
   details: {
@@ -58,6 +83,7 @@ export interface AdvancedResult {
     residual?: number
     window_start?: string
     window_end?: string
+    window_days?: number
     elapsed_days?: number
     mapped_days?: number
     ephemeris_utc?: string
@@ -66,6 +92,97 @@ export interface AdvancedResult {
     sect?: string
     solar_altitude?: number
     observation?: string
+    age?: number
+    ascendant_sign?: string
     periods?: AdvancedPeriod[]
+  }
+}
+
+
+export function advancedTime(value?: string | null) {
+  return value?.replace('T', ' ').replace(/\.(\d{3})\d+/, '.$1') || '—'
+}
+
+export function advancedDegree(value?: number | null, precision = 6) {
+  return value == null ? '—' : value.toFixed(precision) + '°'
+}
+
+export function advancedPlace(chart?: NatalResult | null) {
+  return chart?.place || (chart?.latitude != null && chart.longitude != null
+    ? chart.latitude.toFixed(4) + '° / ' + chart.longitude.toFixed(4) + '°' : '—')
+}
+
+export function advancedPlanetChanges(result: AdvancedResult) {
+  const native = result.members[0]?.chart.planets || []
+  return (result.chart?.planets || []).flatMap(after => {
+    const before = native.find(point => point.id === after.id)
+    if (before?.longitude == null || after.longitude == null) return []
+    return [{ id: after.id, name: after.name, before: before.longitude, after: after.longitude,
+      distance: angularDistance(after.longitude, before.longitude) }]
+  })
+}
+
+export function advancedReadingHeadline(result: AdvancedResult) {
+  const { chart, details, method } = result
+  if (method === 'firdaria' || method === 'profection') {
+    const active = details.periods?.find(period => period.active)
+    if (!active) return {
+      conclusion: '所选日已超出首个 75 年周期', context: '可展开时间轴核对起止',
+      action: '可换一个日期查看当时主限。',
+    }
+    const subperiod = active.subperiods?.find(period => period.active)
+    return {
+      conclusion: method === 'profection'
+        ? active.age + ' 周岁 · 第 ' + active.house + ' 宫 · ' + active.ruler + ' 守护'
+        : active.ruler + ' 主限' + (subperiod ? ' · ' + subperiod.ruler + ' 小限' : ''),
+      context: method === 'firdaria'
+        ? '主限 ' + active.start.slice(0, 10) + ' 至 ' + active.end.slice(0, 10) + ' · UTC'
+        : advancedTime(active.start) + ' 至 ' + advancedTime(active.end),
+      secondaryContext: subperiod && method === 'firdaria'
+        ? '小限 ' + subperiod.start.slice(0, 10) + ' 至 ' + subperiod.end.slice(0, 10) + ' · UTC' : undefined,
+      action: method === 'profection' && active.sign
+        ? '按' + signById(active.sign).name + '所在的整宫，选一项今年想观察的生活议题。'
+        : '对照这段起止日期，记下一件你想回顾的事。',
+    }
+  }
+  if (method === 'solar-return' || method === 'lunar-return') {
+    return {
+      conclusion: (details.body || (method === 'solar-return' ? '太阳' : '月亮')) + '返回本命黄经',
+      context: advancedTime(chart?.local_time) + ' · ' + (chart?.timezone || '') + ' · ' + advancedPlace(chart),
+      action: method === 'solar-return' ? '以这次返照日期为起点，记下一件想在接下来一年回顾的事。'
+        : '从这次返照日期开始，给自己留一条本月的观察记录。',
+    }
+  }
+  if (method === 'composite') {
+    const sun = chart?.planets.find(point => point.id === 'sun')
+    return {
+      conclusion: '两人的太阳中点 ' + advancedDegree(sun?.longitude, 3),
+      context: sun?.sign ? signById(sun.sign).name + ' · 黄经短弧中点' : '黄经短弧中点',
+      action: '选一件共同做过的决定，分别说说当时最重视什么。',
+    }
+  }
+  if (method === 'relocation') {
+    const native = result.members[0]?.chart
+    return {
+      conclusion: '换地点后，上升 ' + advancedDegree(chart?.ascendant, 3),
+      context: advancedPlace(native) + ' → ' + advancedPlace(chart) + ' · 原上升 ' + advancedDegree(native?.ascendant, 3),
+      action: '观察两地宫位变化时，先选一个与你实际迁移有关的生活议题。',
+    }
+  }
+  if (method === 'solar-arc') {
+    return {
+      conclusion: '星体与四轴统一推移 +' + advancedDegree(details.solar_arc, 3),
+      context: '目标日 ' + (result.settings.target_date || '—'),
+      action: '先选一颗原盘星体，对照它加上太阳弧前后的黄经。',
+    }
+  }
+  const largest = advancedPlanetChanges(result).sort((left, right) => right.distance - left.distance)[0]
+  return {
+    conclusion: !largest || largest.distance < 0.000001 ? '此次映射的星体黄经与本命一致'
+      : largest.name + '的黄经变化最大 · ' + advancedDegree(largest.distance, 3),
+    context: '目标日 ' + (result.settings.target_date || '—') +
+      (largest && largest.distance >= 0.000001
+        ? ' · ' + advancedDegree(largest.before, 3) + ' → ' + advancedDegree(largest.after, 3) : ''),
+    action: '选一颗星体，对照它在目标日所用星历与本命盘上的位置。',
   }
 }

@@ -29,12 +29,13 @@ class PrivateRoleProfile(BaseModel):
 
 class PrivateRoleSnapshot(PrivateRoleProfile):
     id: UUID
-    version: int
+    version: int = Field(ge=1)
 
 
 class ConversationInput(BaseModel):
     role: Role
     private_role_id: UUID | None = None
+    private_role_version: int | None = Field(default=None, ge=1)
     title: (
         Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=96)] | None
     ) = None
@@ -54,6 +55,7 @@ class ConversationOut(BaseModel):
     created_at: datetime
     updated_at: datetime
     archived: bool = False
+    latest_message: str | None = None
 
 
 class ConversationUpdate(BaseModel):
@@ -68,6 +70,7 @@ class TurnInput(BaseModel):
     client_message_id: UUID
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1500)]
     task: Task = "general"
+    reference_reading_id: UUID | None = None
     retry: bool = False
 
 

@@ -14,7 +14,7 @@ from app.accounts.models import Account
 from app.community.access import profile_card
 from app.community.match_access import mutual_peers
 from app.community.match_models import MatchingPreference
-from app.community.models import CommunityProfile, CommunityRelation
+from app.community.models import CommunityProfile, CommunityRelation, CommunityReport
 from app.core.db import DbSession, utc_now
 from app.core.errors import ApiError
 from app.readings.models import Reading, ReadingShare
@@ -138,7 +138,7 @@ async def message_shares(db: DbSession, messages: list[ChatMessage]) -> dict:
     if not keys:
         return {}
     return {item.id: item for item in await db.scalars(select(ReadingShare).where(
-        ReadingShare.id.in_(keys), ReadingShare.expires_at > utc_now(),
+        ReadingShare.id.in_(keys), ReadingShare.expires_at > utc_now(), ReadingShare.revoked_at.is_(None),
     ))}
 
 
@@ -157,7 +157,7 @@ def message_projection(message: ChatMessage, owner: UUID, share: ReadingShare | 
 
 def share_grants(owner: UUID):
     return select(ReadingShare).outerjoin(Reading, Reading.id == ReadingShare.reading_id).where(
-        ReadingShare.account_id == owner, ReadingShare.expires_at > utc_now(),
+        ReadingShare.account_id == owner, ReadingShare.expires_at > utc_now(), ReadingShare.revoked_at.is_(None),
         or_(ReadingShare.report_id.is_not(None), Reading.kind.in_(CARD_KINDS)),
     )
 
@@ -203,9 +203,10 @@ async def open_room(payload: RoomInput, request: Request, db: DbSession, account
 
 @router.get("/rooms")
 async def rooms(
-    request: Request, db: DbSession, account: Member, limit: Limit = 20, unread: bool = False,
+    request: Request, db: DbSession, account: Member, response: Response, limit: Limit = 20, unread: bool = False,
     before_at: AwareDatetime | None = None, before_id: UUID | None = None,
 ) -> dict:
+    response.headers["Cache-Control"] = "private, no-store"
     query = select(ChatRoom).where(member_rooms(account.id), ChatRoom.tail > 0)
     if unread:
         query = query.where(unread_room(account.id))
@@ -231,7 +232,8 @@ async def rooms(
 
 
 @router.get("/rooms/{room_id}")
-async def room_state(room_id: UUID, request: Request, db: DbSession, account: Member) -> dict:
+async def room_state(room_id: UUID, request: Request, db: DbSession, account: Member, response: Response) -> dict:
+    response.headers["Cache-Control"] = "private, no-store"
     item = await owned_room(db, account.id, room_id)
     other = peer_id(item, account.id)
     paused = await room_unavailable(request, db, item, account.id)
@@ -240,9 +242,10 @@ async def room_state(room_id: UUID, request: Request, db: DbSession, account: Me
 
 @router.get("/rooms/{room_id}/messages")
 async def messages(
-    room_id: UUID, request: Request, db: DbSession, account: Member, limit: Limit = 30,
+    room_id: UUID, request: Request, db: DbSession, account: Member, response: Response, limit: Limit = 30,
     before: Annotated[int | None, Query(ge=1)] = None, after: Annotated[int | None, Query(ge=0)] = None,
 ) -> dict:
+    response.headers["Cache-Control"] = "private, no-store"
     room = await owned_room(db, account.id, room_id)
     if before is not None and after is not None:
         raise ApiError(422, "invalid_page_cursor", "请选择向前或向后读取消息。")
@@ -321,7 +324,8 @@ async def mark_room_read(room_id: UUID, payload: CursorInput, db: DbSession, acc
 
 
 @router.get("/rooms/{room_id}/messages/{message_id}/card")
-async def read_card(room_id: UUID, message_id: UUID, request: Request, db: DbSession, account: Member) -> dict:
+async def read_card(room_id: UUID, message_id: UUID, request: Request, db: DbSession, account: Member, response: Response) -> dict:
+    response.headers["Cache-Control"] = "private, no-store"
     room = await owned_room(db, account.id, room_id)
     if not await room_unavailable(request, db, room, account.id):
         item = await db.scalar(select(ChatMessage).where(
@@ -363,10 +367,14 @@ async def report_message(room_id: UUID, payload: ReportInput, db: DbSession, acc
     room = await owned_room(db, account.id, room_id)
     peer = peer_id(room, account.id)
     await lock_participants(db, account.id, peer)
-    if payload.message_id and not await db.scalar(select(ChatMessage.id).where(
-        ChatMessage.id == payload.message_id, ChatMessage.room_id == room_id, ChatMessage.sender_id == peer,
-    )):
-        raise ApiError(404, "social_report_missing", "该消息不可举报。")
+    evidence = {}
+    if payload.message_id:
+        message = await db.scalar(select(ChatMessage).where(
+            ChatMessage.id == payload.message_id, ChatMessage.room_id == room_id, ChatMessage.sender_id == peer,
+        ))
+        if message is None:
+            raise ApiError(404, "social_report_missing", "该消息不可举报。")
+        evidence = {"body": message.text, "message_kind": message.kind}
     subject = str(payload.message_id) if payload.message_id else "account"
     stmt = insert(ChatReport).values(
         reporter_id=account.id, target_id=peer, room_id=room_id, message_id=payload.message_id, subject=subject,
@@ -376,7 +384,15 @@ async def report_message(room_id: UUID, payload: ReportInput, db: DbSession, acc
     item = await db.scalar(select(ChatReport).where(
         ChatReport.reporter_id == account.id, ChatReport.room_id == room_id, ChatReport.subject == subject,
     ).with_for_update())
-    result = {"id": item.id, "status": item.status}
+    labels = {"harassment": "骚扰攻击", "spam": "广告或垃圾信息", "inappropriate": "不当内容", "other": "其他"}
+    receipt = insert(CommunityReport).values(
+        id=item.id, reporter_id=account.id, target_account=peer, target_kind="chat", target_id=item.id,
+        reason=labels[item.reason], details="", evidence=evidence, status="received",
+        created_at=item.created_at, updated_at=item.created_at,
+    )
+    await db.execute(receipt.on_duplicate_key_update(id=CommunityReport.id))
+    status = await db.scalar(select(CommunityReport.status).where(CommunityReport.id == item.id))
+    result = {"id": item.id, "status": status}
     await db.commit()
     return result
 
@@ -401,9 +417,10 @@ async def notifications(payload: NotificationInput, db: DbSession, account: Memb
 
 @router.get("/notices")
 async def notices(
-    category: NoticeCategory, db: DbSession, account: Member, unread: bool = False, limit: Limit = 20,
+    category: NoticeCategory, db: DbSession, account: Member, response: Response, unread: bool = False, limit: Limit = 20,
     before_at: AwareDatetime | None = None, before_id: UUID | None = None,
 ) -> dict:
+    response.headers["Cache-Control"] = "private, no-store"
     query = select(InboxEvent).where(
         *visible_notices(account.id, await hidden_actors(db, account.id)), InboxEvent.category == category,
     )

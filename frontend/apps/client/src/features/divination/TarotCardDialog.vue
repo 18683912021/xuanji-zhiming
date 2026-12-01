@@ -1,25 +1,42 @@
 <script setup lang="ts">
+import { computed, ref, watch } from 'vue'
 import DetailDialog from '../../components/DetailDialog.vue'
 import TarotCardArt from './TarotCardArt.vue'
-import { cards, tarotFamilies, tarotFamily, tarotVersion } from './tarot'
+import { cards, dailyTarotText, tarotFamilies, tarotFamily, tarotVersion, type DrawnCard } from './tarot'
 
-defineProps<{ index: number; orientation?: string; returnLabel: string; localDeck?: boolean }>()
+const props = defineProps<{
+  index: number; orientation?: string; returnLabel: string; localDeck?: boolean
+  drawn?: DrawnCard; version?: string; positionLabel?: string
+}>()
 defineEmits<{ close: [] }>()
-const directions = [{ id: 'upright', name: '正位', field: 1 }, { id: 'reversed', name: '逆位', field: 2 }]
+const directions = [{ id: 'upright', name: '正位' }, { id: 'reversed', name: '逆位' }]
+const selected = ref('upright')
+watch(() => [props.index, props.orientation], () => {
+  selected.value = props.orientation === 'reversed' ? 'reversed' : 'upright'
+}, { immediate: true })
+const reversed = computed(() => selected.value === 'reversed')
+const fromRecord = computed(() => !!props.drawn && reversed.value === props.drawn.reversed)
+const meaning = computed(() => (fromRecord.value && props.drawn?.meaning) || cards[props.index]?.[reversed.value ? 2 : 1])
+const application = computed(() => cards[props.index] && dailyTarotText({ index: props.index, reversed: reversed.value, position: '' }).action)
 </script>
 
 <template>
-  <DetailDialog v-if="cards[index]" :title="cards[index]![0]!" :category="'塔罗牌义 · ' + tarotFamilies[tarotFamily(index)]" :return-label="returnLabel" @close="$emit('close')">
+  <DetailDialog v-if="cards[index]" :title="drawn?.name || cards[index]![0]!" :category="positionLabel || '塔罗牌义 · ' + tarotFamilies[tarotFamily(index)]" :return-label="returnLabel" @close="$emit('close')">
     <view class="meaning-layout">
       <view class="meaning-art">
-        <TarotCardArt :index="index" :reversed="orientation === 'reversed'" :local-deck="localDeck" />
+        <TarotCardArt :index="index" :reversed="reversed" :local-deck="localDeck" />
       </view>
       <view class="meaning-copy">
-        <view v-for="d in directions" :key="d.id" class="meaning-row" :class="{ 'drawn-direction': orientation === d.id }">
-          <text class="meaning-label">{{ d.name }}{{ orientation === d.id ? ' · 本次抽到' : '' }}</text>
-          <text>{{ cards[index]![d.field] }}</text>
+        <view class="chips" aria-label="解读方向">
+          <button v-for="d in directions" :key="d.id" class="chip" :class="{ selected: selected === d.id }"
+            :aria-pressed="selected === d.id" @tap="selected = d.id">{{ d.name }}{{ orientation === d.id ? ' · 本次抽到' : '' }}</button>
         </view>
-        <text class="meaning-version">玄机知命牌义库 · {{ tarotVersion }}</text>
+        <view class="meaning-row" :class="{ 'drawn-direction': fromRecord }">
+          <text v-if="fromRecord && drawn?.position_note" class="meaning-label">{{ drawn.position_note }}</text>
+          <text>{{ meaning }}</text>
+          <text v-if="!fromRecord" class="muted small">可试的小行动 · {{ application }}</text>
+        </view>
+        <text class="meaning-version">{{ fromRecord ? '本次抽取' : '玄机知命牌义库' }} · {{ fromRecord ? version || tarotVersion : tarotVersion }}</text>
       </view>
     </view>
   </DetailDialog>

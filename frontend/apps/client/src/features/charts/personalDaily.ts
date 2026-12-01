@@ -13,11 +13,17 @@ export interface DailyAspect extends AstroAspect {
 export interface PersonalDaily {
   day: string; timezone: string; sample: boolean; day_start: string; day_end: string
   orb_limit: number; rules_version: string; ephemeris_version: string; editorial_version: string
+  source_revision?: string
   editorial: { theme: string; focus: string; note: string | null }
   facts: {
     natal: NatalResult; events: DailyAspect[]; total: number; missing: ('time' | 'location')[]
     location_basis: 'geonames' | 'manual' | 'coordinates' | 'example' | null
   }
+}
+
+export type DailyEventSnapshot = Pick<PersonalDaily, 'day' | 'timezone' | 'day_start' | 'day_end' | 'orb_limit' | 'rules_version' | 'ephemeris_version'> & {
+  name: string
+  event: DailyAspect
 }
 
 export const markLabels = { start: '开始', ongoing: '进行中', exact: '精确', ended: '已过' }

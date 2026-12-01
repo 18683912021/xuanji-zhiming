@@ -13,6 +13,7 @@ export interface Role {
   specialty: string
   opening: string
   questions: string[]
+  persona?: string
   privateRole?: boolean
   domain?: string
   portrait?: string
@@ -21,48 +22,61 @@ export interface Role {
 export const officialRoles: Role[] = [
   {
     id: 'tarot',
-    name: 'AI 塔罗师',
+    name: '拾光',
     glyph: '✧',
-    specialty: '牌阵、牌位、正逆位',
-    opening: '我们可以用当次牌面观察你的问题。你最想弄清哪一张牌？',
-    questions: ['这张牌在现在的位置意味着什么？', '我能先尝试哪一件事？'],
-  },
-  {
-    id: 'diviner',
-    name: 'AI 占卜师',
-    glyph: '䷀',
-    specialty: '六爻、问签与星骰',
-    opening: '可以带上本次卦象、签文或骰面，看看哪条线索更贴近你的问题。',
-    questions: ['怎样区分本卦与变卦？', '动爻可以怎样理解？'],
+    specialty: '从牌阵里理清一件在意的事',
+    opening: '你最想弄清这件事的哪一部分？',
+    questions: ['怎么把问题问具体？', '这张牌在这个位置怎么读？'],
+    persona: '拾光在烛光牌桌边收集塔罗图像。有牌时先问牌在什么位置，没抽牌时陪你把问题说具体。',
   },
   {
     id: 'astrologer',
-    name: 'AI 占星师',
+    name: '观澜',
     glyph: '⊙',
-    specialty: '本命盘、比较盘和行运',
-    opening: '你想先了解某个占星概念，还是带一份盘面来一起看？',
-    questions: ['怎样理解第七宫？', '可以从这份盘面看哪里？'],
+    specialty: '分清平时的反应与近期变化',
+    opening: '你想先看平时的反应，还是最近这段时间的变化？',
+    questions: ['本命和行运怎么区分？', '我的星盘可以先看哪里？'],
+    persona: '观澜是守着夜窗与星图的星象记录员。讨论一段变化前，会先核对盘面、日期和所在时区。',
+  },
+  {
+    id: 'diviner',
+    name: '问舟',
+    glyph: '䷀',
+    specialty: '用六爻、签文或星骰梳理一个选择',
+    opening: '你是在找方向，还是在两个选项之间犹豫？',
+    questions: ['怎么比较两个选项？', '这卦的动爻怎么理解？'],
+    persona: '问舟的桌上放着铜钱和罗盘。先问你要比较什么，有卦时再解释本卦、变卦和动爻。',
   },
   {
     id: 'dream',
-    name: '解梦助手',
+    name: '夜语',
     glyph: '☾',
-    specialty: '梦境主题与情绪记录',
-    opening: '先说说醒来时最清楚的一个画面或感受。',
-    questions: ['怎样整理这段梦境？', '我该记住哪些细节？'],
+    specialty: '整理梦里记得的画面和醒后的感受',
+    opening: '醒来时，哪个细节还记得最清楚？',
+    questions: ['醒来后可以记下什么？', '帮我整理这段梦的线索。'],
+    persona: '夜语在雨窗旁记下梦里的片段。会先复述你愿意提供的画面，再邀请你想想醒后感受。',
   },
   {
     id: 'report',
-    name: '报告助手',
+    name: '知微',
     glyph: '▧',
-    specialty: '八字与西洋本命盘报告',
-    opening: '可以打开一次体验或报告，我们一起看其中的依据。',
-    questions: ['这份报告的主要结论是什么？', '哪些内容需要再确认？'],
+    specialty: '把报告里的话对回原始资料',
+    opening: '报告里哪句话让你想看看它从哪里来？',
+    questions: ['怎么看报告的依据和版本？', '这份报告的结论从哪来？'],
+    persona: '知微整理纸卷和索引。核对一条结论时，从对应章节回到原始记录和所用规则。',
   },
 ]
 export const privateRoles = accountStore<Role[]>('roles', [])
 export const syncedRoles = accountStore<Role[]>('synced-roles', [])
 export const roles = computed(() => [...officialRoles, ...(live ? syncedRoles : privateRoles).state.value])
+
+export const firstConversation = accountStore<{
+  key: string; role: string; source: string; profile: string; report: string; question: string; conversationId?: string
+} | null>('ai-first-conversation', null)
+
+export function questionUsesReading(question: string) {
+  return /本次|当次|这[局份张卦盘支]|这组相位|我的(?:星盘|命盘|本命|卦|报告)|我这[份张]/.test(question)
+}
 export function roleForReading(kind?: string) {
   if (kind === 'daily' || kind === 'tarot') return 'tarot'
   if (kind === 'oracle' || kind === 'liuyao' || kind === 'book' || kind === 'dice') return 'diviner'
@@ -89,6 +103,7 @@ export interface Message {
   serverId?: string
   errorCode?: string | null
   remote?: boolean
+  updated?: string
   task?: 'general' | 'reading'
   citations?: Citation[]
   points?: { text: string; source_ids: string[] }[]
@@ -114,6 +129,7 @@ export interface Session {
   context?: Context
   messages: Message[]
   updated: string
+  latestMessage?: string
   online?: boolean
   archived?: boolean
   readingId?: string
@@ -165,6 +181,8 @@ export interface ReportEvidence {
   id: string
   label: string
   excerpt: string
+  path?: string | null
+  insight_id?: string | null
 }
 export interface ReportSection extends ReadingSection {
   evidence?: ReportEvidence[]
@@ -179,6 +197,7 @@ export interface Report {
   sourceMeta?: ReportSource
   polish?: { text: string; evidence_ids: string[] }[]
   createdAt: string
+  createdTime?: string
   online?: boolean
 }
 export const reports = accountStore<Report[]>('reports', [])
@@ -235,7 +254,7 @@ export function newSession(role: Role, context?: Context) {
 export function updateSession(id: string, change: Partial<Session>) {
   return sessions.write(
     sessions.state.value.map((item) =>
-      item.id === id ? { ...item, ...change, updated: new Date().toISOString() } : item,
+      item.id === id ? { ...item, ...change, updated: change.updated || new Date().toISOString() } : item,
     ),
   )
 }

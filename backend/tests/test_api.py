@@ -2,6 +2,8 @@ import json
 import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
+from itertools import combinations
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import httpx2
@@ -11,17 +13,18 @@ from openai import AsyncOpenAI
 from pydantic import SecretStr
 from pydantic_ai.messages import ModelResponse, ToolCallPart, ToolReturnPart
 from pydantic_ai.models.function import FunctionModel
-from sqlalchemy import update
+from sqlalchemy import select, update
 
-from app.accounts.models import EmailChallenge
+from app.accounts.models import Account, EmailChallenge
 from app.agent import knowledge
+from app.agent.evidence import reading_snapshot
 from app.agent.models import EMBEDDING_DIMENSIONS, KnowledgeChunk
 from app.agent.workflow import build_agent
 from app.core.config import Settings
 from app.core.db import utc_now
 from app.main import create_app
 from app.readings import rules
-from app.readings.models import Reading
+from app.readings.models import Reading, ReadingShare
 
 API = "/api/v1"
 ORIGIN = "http://127.0.0.1:5173"
@@ -75,6 +78,14 @@ def execute_in_test_db(client, statement):
             await db.execute(statement)
 
     client.portal.call(execute)
+
+
+def existing_account_ids(client):
+    async def fetch():
+        async with client.app.state.sessions() as db:
+            return tuple(await db.scalars(select(Account.id)))
+
+    return client.portal.call(fetch)
 
 
 def test_knowledge_retrieval_keeps_alias_and_vector_matches(client, monkeypatch):
@@ -640,7 +651,7 @@ def test_core_endpoints_and_concurrent_idempotency(client, monkeypatch):
     assert len(calls) == 1
     saved = first.json()
     assert saved["snapshot"]["input_source"] == "自动抽牌"
-    assert {entry["path"] for entry in saved["snapshot"]["evidence"]} == {"/cards/0", "/cards/1", "/cards/2"}
+    assert {entry["path"] for entry in saved["snapshot"]["evidence"]} == {"/action", "/cards/0", "/cards/1", "/cards/2"}
     assert saved["result"]["spread_reading"]
     assert client.get(f"{API}/readings/{saved['id']}", headers=owner).json() == saved
     assert create_reading(client, "tarot", {}, owner, key).status_code == 409
@@ -763,17 +774,44 @@ def test_fortune_period_boundaries_and_published_editions(client, monkeypatch):
 def test_fortune_rollout_covers_each_sign_and_period(client, monkeypatch):
     from app.readings import router
 
-    time = datetime.fromisoformat("2026-12-01T12:00:00+08:00")
+    time = datetime.fromisoformat("2026-12-02T12:00:00+08:00")
     monkeypatch.setattr(router, "utc_now", lambda: time)
     signs = [item["id"] for item in client.get(f"{API}/zodiac").json()]
     summaries = set()
     for sign in signs:
         for period in ("today", "tomorrow", "week", "month", "year"):
             result = client.get(f"{API}/fortune/{sign}", params={"period": period}).json()
-            assert result["availability"] == "published" and result["basis"]
+            assert result["availability"] == "published" and result["basis"] and result["action"]
             assert {part["id"] for part in result["sections"]} == {"general", "love", "social", "work", "wealth"}
+            if period in ("week", "month", "year"):
+                assert len(result["review_points"]) == (2 if period == "year" else 1)
+                assert all(point["label"] and point["content"] for point in result["review_points"])
             summaries.add(result["summary"])
     assert len(signs) == 12 and len(summaries) == 60
+
+
+def test_fortune_new_edition_and_zone_rollover(client, monkeypatch):
+    from app.readings import router
+
+    path = f"{API}/fortune/aries"
+    before = datetime.fromisoformat("2026-12-01T15:59:59+00:00")
+    monkeypatch.setattr(router, "utc_now", lambda: before)
+    params = {"period": "tomorrow", "timezone": "Asia/Shanghai"}
+    shanghai = client.get(path, params=params).json()
+    assert shanghai["date"] == "2026-12-02" and shanghai["availability"] == "published"
+    pending = client.get(path, params={**params, "day": "2026-12-02"}).json()
+    assert pending["date"] == "2026-12-03" and pending["availability"] == "missing"
+    assert pending["previous_published_start"] == "2026-12-02"
+    monkeypatch.setattr(router, "utc_now", lambda: before + timedelta(seconds=1))
+    assert client.get(path, params=params).json()["availability"] == "published"
+    assert client.get(path, params=params).json()["date"] == "2026-12-03"
+    assert client.get(path, params={**params, "timezone": "America/Los_Angeles"}).json()["date"] == "2026-12-02"
+
+    edition = {"day": "2026-12-01", "timezone": "Asia/Shanghai"}
+    latest = client.get(path, params=edition).json()
+    historical = client.get(path, params={**edition, "revision": 1}).json()
+    assert latest["revision"] == 2 and historical["revision"] == 1
+    assert latest["action"] != historical["action"]
 
 def test_daily_tarot_reads_the_requested_day_and_account_across_midnight(client, monkeypatch):
     from app.readings import router
@@ -800,6 +838,49 @@ def test_daily_tarot_reads_the_requested_day_and_account_across_midnight(client,
     new = client.post(path, headers=owner).json()
     assert new["id"] != first["id"] and new["request_data"]["date"] == "2026-12-01"
     assert client.get(path, params={"day": "2026-12-01", "timezone": "America/Los_Angeles"}, headers=owner).json() is None
+
+
+def test_daily_participation_counts_completed_members_in_the_local_day(client, monkeypatch):
+    from app.readings import router
+
+    existing = existing_account_ids(client)
+    owner, other, demo = (register_user(client) for _ in range(3))
+    guest = client.post(f"{API}/auth/guest", json={"transport": "bearer"})
+    state = client.app.state
+    state.settings = state.settings.model_copy(update={
+        "participation_min_accounts": 2, "commerce_demo_account_ids": (UUID(demo.json()["account"]["id"]),),
+        "participation_excluded_account_ids": existing,
+    })
+    before = datetime.fromisoformat("2041-12-01T15:59:59+00:00")
+    now = before
+    monkeypatch.setattr(router, "utc_now", lambda: now)
+    path = f"{API}/readings/daily-tarot"
+    aggregate = path + "/participation"
+
+    def flip(session, **params):
+        response = client.post(path, headers=session_headers(session), params=params)
+        assert response.status_code == 200, response.text
+        item = response.json()
+        execute_in_test_db(client, update(Reading).where(Reading.id == UUID(item["id"])).values(created_at=now))
+        return item["id"]
+
+    assert client.get(aggregate).json() is None
+    first = flip(owner)
+    assert client.post(path, headers=session_headers(owner)).json()["id"] == first
+    # A different local date can produce another record for the same account in this window.
+    assert flip(owner, timezone="Pacific/Kiritimati") != first
+    assert client.get(path, headers=session_headers(other)).json() is None
+    flip(guest)
+    flip(demo)
+    assert client.get(aggregate).json() is None
+    flip(other)
+    visible = client.get(aggregate)
+    assert visible.headers["cache-control"] == "no-store"
+    assert visible.json() == {"accounts": 2, "day": "2041-12-01", "timezone": "Asia/Shanghai"}
+    now = before + timedelta(seconds=1)
+    assert client.get(aggregate).json() is None
+    assert client.get(aggregate, params={"timezone": "UTC"}).json()["accounts"] == 2
+    assert client.get(aggregate, params={"timezone": "Invalid/Timezone"}).status_code == 422
 
 
 def test_fortune_favorites_keep_the_original_period(client):
@@ -884,6 +965,7 @@ def test_almanac_and_auspicious_have_stable_page_and_exclusion_sources(client):
     assert almanac.status_code == 200, almanac.text
     day = almanac.json()
     assert day["day_pillar"] == "癸亥"
+    assert day["duty"] == {"name": "勾陈", "type": "黑道", "fortune": "凶"}
     assert day["source"]["version"]
     assert len(day["hours"]) == 13
     assert (day["hours"][0]["start"], day["hours"][-1]["end"]) == ("00:00", "23:59")
@@ -1051,6 +1133,30 @@ def test_tarot_reveals_match_the_saved_spread(client):
     assert picked[2]["position"] == "未来"
     assert len({item["index"] for item in picked}) == 3
     assert create_reading(client, "tarot", complete, owner, draw_id).json() == response.json()
+
+
+def test_tarot_choices_keep_labels_and_common_criterion_in_the_saved_reading(client):
+    owner = headers_for(client)
+    key = uuid4().hex
+    payload = {"spread_id": "choices", "positions": [2, 38, 77], "draw_id": str(uuid4()),
+               "choices": ["留在当前团队", "接受新的岗位"], "choice_criterion": "每周可自由安排的时间"}
+    response = create_reading(client, "tarot", payload, owner, key)
+    assert response.status_code == 200, response.text
+    saved = response.json()
+    assert saved["result"]["choices"] == payload["choices"]
+    assert saved["result"]["choice_criterion"] == payload["choice_criterion"]
+    assert all(label in saved["result"]["spread_reading"] for label in payload["choices"])
+    assert saved["result"]["action"]
+    config = saved["snapshot"]["configuration"]
+    assert config["positions"] == payload["positions"]
+    assert config["choice_criterion"] == payload["choice_criterion"]
+    for index, label in enumerate(payload["choices"], 1):
+        assert any(f"第 {index} 牌位" in row["label"] and label in row["label"]
+                   for row in saved["snapshot"]["evidence"])
+    swapped = {**payload, "choices": list(reversed(payload["choices"]))}
+    assert create_reading(client, "tarot", swapped, owner, key).status_code == 409
+    assert create_reading(client, "tarot", swapped, owner).json()["result"]["choices"] == swapped["choices"]
+    assert client.get(f"{API}/readings/{saved['id']}", headers=owner).json() == saved
 
 
 def test_liuyao_replays_confirmed_coin_faces_and_keeps_manual_cast_distinct(client):
@@ -1259,7 +1365,7 @@ def test_bazi_pair_reads_two_owned_profiles_and_reports_saved_snapshot(client):
         json={"template": "match-bazi", "reading_id": reading_id},
     )
     assert report.status_code == 200, report.text
-    assert report.json()["sections"][1]["title"] == "乙方命盘"
+    assert [part["title"] for part in report.json()["sections"] if part["title"] in ("甲方命盘", "乙方命盘")] == ["甲方命盘", "乙方命盘"]
     share = client.post(f"{API}/shares", headers=owner, json={"reading_id": reading_id})
     assert share.status_code == 201
     assert "私人" not in client.get(f"{API}/shares/{share.json()['id']}").text
@@ -1338,6 +1444,59 @@ def test_profiles_keep_beijing_default_and_birth_precision_across_charts(client)
     assert pair["first"]["chart"]["candidates"]["year"] == ["癸卯", "甲辰"]
     assert pair["second"]["chart"]["candidates"] == {}
     assert pair["second"]["chart"]["time_precision"] == "second"
+
+
+def test_agent_first_conversation_key_is_atomic_and_scoped_to_owner(client):
+    owner = headers_for(client, email=f"{uuid4().hex}@example.com")
+    other = headers_for(client, email=f"{uuid4().hex}@example.com")
+    endpoint = f"{API}/ai/conversations"
+    key = {"Idempotency-Key": str(uuid4())}
+    payload = {"role": "tarot"}
+
+    def create(headers):
+        response = client.post(endpoint, json=payload, headers={**headers, **key})
+        assert response.status_code == 201, response.text
+        return response.json()["id"]
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = pool.map(create, [owner, owner])
+    assert first == second
+    assert create(other) != first
+    assert client.get(f"{endpoint}/{first}", headers=other).status_code == 404
+    assert client.get(f"{endpoint}/{first}/turns", headers=owner).json() == []
+    assert [item["id"] for item in client.get(endpoint, headers=owner).json()] == [first]
+
+
+@pytest.mark.parametrize(("role", "name", "question"), [
+    ("tarot", "拾光", "怎么把问题问具体？"),
+    ("astrologer", "观澜", "本命和行运怎么区分？"),
+    ("diviner", "问舟", "怎么比较两个选项？"),
+    ("dream", "夜语", "我梦见雨中赶路，可以怎么整理醒后的感受？"),
+    ("report", "知微", "怎么看报告的依据和版本？"),
+])
+def test_official_role_first_general_turn_without_a_reading(client, role, name, question):
+    owner = headers_for(client, email=f"{uuid4().hex}@example.com")
+    client.app.state.agent = build_agent(AsyncOpenAI(api_key="unit-testing"), "test-model")
+    roles = client.get(f"{API}/ai/roles").json()
+    advertised = next(item for item in roles if item["id"] == role)
+    assert advertised["name"] == name and advertised["opening"].endswith("？")
+
+    def model(messages, info):
+        assert any(name in (getattr(message, "instructions", None) or "") for message in messages)
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"text": "已收到你的问题。", "source_ids": []})])
+
+    endpoint = f"{API}/ai/conversations"
+    key = str(uuid4())
+    created = client.post(endpoint, json={"role": role}, headers={**owner, "Idempotency-Key": key})
+    assert created.status_code == 201, created.text
+    conversation = created.json()
+    assert conversation["title"] == name and conversation["reading_id"] is None
+    with client.app.state.agent.override(model=FunctionModel(model)):
+        turns = f"{endpoint}/{conversation['id']}/turns"
+        response = client.post(turns, json={"client_message_id": key, "text": question, "task": "general"}, headers=owner)
+        completed = event_payloads(response)[-1]
+        assert completed["status"] == "complete", completed
+        assert completed["reply"]["text"] == "已收到你的问题。"
 
 
 def test_agent_history_role_scope_and_request_bound_execution(client):
@@ -1713,9 +1872,14 @@ def test_bazi_study_ownership_missing_time_and_historical_member_drilldown(clien
     group = read(ids, chapter="relations").json()
     assert read(ids, chapter="relations").json()["id"] == group["id"]
     assert [p["partial"] for p in group["result"]["pairs"]] == [False, True, True]
-    assert group["rules_version"] == group["result"]["version"] == "ziping-study-relations-1"
+    assert group["rules_version"] == group["result"]["version"] == "ziping-study-relations-2"
+    charts = {item["id"]: item["chart"] for item in group["result"]["members"]}
     for pair in group["result"]["pairs"]:
-        assert [item["id"] for item in pair["overview"]] == ["shared", "communication"]
+        assert [item["id"] for item in pair["overview"]] == ["shared", "communication", "ask"]
+        directions = ["from-" + member_id for member_id in pair["ids"]] if all(
+            charts[member_id]["day_master"] for member_id in pair["ids"]
+        ) else []
+        assert [card["id"] for card in pair["cards"] if card["id"].startswith("from-")] == directions
         for idea in pair["overview"]:
             assert idea["advice"] and idea["evidence"]
             for fact in idea["evidence"]:
@@ -1733,6 +1897,10 @@ def test_bazi_study_ownership_missing_time_and_historical_member_drilldown(clien
     assert segment["stage"] == "起运资料待补"
     assert [item["id"] for item in segment["cards"]] == ["0-overview", "0-career", "0-money", "0-love"]
     assert all(ref["pillar"] != "hour" for card in segment["cards"] for fact in card["evidence"] for ref in fact["refs"])
+    history = client.get(f"{API}/readings/summaries", headers=owner,
+                         params={"kind": "bazi-study", "study_chapter": "relations"}).json()["items"]
+    assert any(item["id"] == group["id"] for item in history)
+    assert all(item["study_chapter"] == "relations" for item in history)
     assert read([ids[0], ids[0]], chapter="relations").status_code == 422
     assert read([str(uuid4()) for _ in range(7)], chapter="relations").status_code == 422
 
@@ -1777,6 +1945,115 @@ def test_bazi_study_ownership_missing_time_and_historical_member_drilldown(clien
     )
 
 
+def test_personal_bazi_reuses_the_current_snapshot_and_keeps_the_original_after_edit(client):
+    owner = session_headers(register_user(client))
+    profiles, endpoint = f"{API}/me/profiles", f"{API}/readings/bazi-study"
+    profile = {
+        "name": "子时样本",
+        "birth": {"year": 1990, "month": 6, "day": 15, "birth_time": "23:40"},
+        "details": {
+            "gender": "男", "longitude": 116.4,
+            "place_source": {"source": "manual", "precision": "coordinates"},
+        },
+    }
+    created = client.post(profiles, headers=owner, json=profile)
+    assert created.status_code == 201, created.text
+    identifier = created.json()["id"]
+
+    def read(**options):
+        response = client.post(endpoint, headers=owner, json={"members": [identifier], **options})
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    original = read()
+    member = original["result"]["members"][0]
+    character = original["result"]["cards"][0]
+    assert original["rules_version"] == "ziping-study-4"
+    assert read()["id"] == original["id"]
+    assert character["title"] == "我的特点" and "？" in character["text"]
+    assert character["evidence"][0]["rule"] == "十神"
+    assert [ref["pillar"] for ref in character["evidence"][0]["refs"]] == ["day", "month"]
+    assert "藏" in character["evidence"][1]["value"]
+    assert {card["id"] for card in original["result"]["cards"]} >= {"strength", "pattern", "elements"}
+
+    annual = read(chapter="annual")
+    assert read(chapter="annual", year=annual["result"]["year"])["id"] == annual["id"]
+    before_birth = client.post(endpoint, headers=owner, json={
+        "members": [identifier], "chapter": "annual", "year": 1989,
+    })
+    assert before_birth.status_code == 422 and "year_before_birth" in before_birth.text
+    decade = read(chapter="decade")
+    period = decade["result"]["period"]
+    assert read(chapter="decade", cycle=period["start"])["id"] == decade["id"]
+    following = decade["result"]["next_period"]
+    assert following["start"] == period["end"]
+    assert read(chapter="decade", cycle=following["start"])["id"] != decade["id"]
+
+    late = read(boundary="late")
+    assert late["id"] != original["id"]
+    assert late["result"]["members"][0]["chart"]["pillars"]["day"] != member["chart"]["pillars"]["day"]
+    solar = read(boundary="late", longitudes={identifier: 116.4})
+    assert solar["id"] != late["id"]
+    assert solar["result"]["members"][0]["chart"]["place_source"]["source"] == "manual"
+
+    profile["name"] = "修订档案"
+    profile["birth"]["birth_time"] = "13:40"
+    assert client.put(f"{profiles}/{identifier}", headers=owner, json=profile).status_code == 200
+    modified = read()
+    assert modified["id"] != original["id"]
+    assert modified["result"]["members"][0]["name"] == "修订档案"
+    assert read()["id"] == modified["id"]
+    archive = client.get(f"{API}/readings/{original['id']}", headers=owner).json()
+    assert archive["result"] == original["result"]
+    historical = read(source_id=original["id"], boundary="late")
+    assert historical["result"]["members"][0] == member
+    assert read(source_id=original["id"])["id"] == historical["id"]
+
+
+def test_bazi_study_group_counts_and_pair_directions_for_two_through_six_members(client):
+    owner = session_headers(register_user(client))
+    ids = []
+    for i in range(7):
+        reply = client.post(f"{API}/me/profiles", headers=owner, json={
+            "name": f"对照样本{i + 1}", "birth": {"year": 1990 + i, "month": i + 1, "day": 12,
+                                          "birth_time": None if i == 2 else "12:20"},
+        })
+        assert reply.status_code == 201, reply.text
+        ids.append(reply.json()["id"])
+
+    def read(selection):
+        return client.post(f"{API}/readings/bazi-study", headers=owner, json={
+            "members": selection, "chapter": "relations", "scene": "合作",
+        })
+
+    for size in range(2, 7):
+        all_kinds = []
+        for order in (ids[:size], ids[:size][::-1]):
+            reply = read(order)
+            assert reply.status_code == 200, reply.text
+            result = reply.json()["result"]
+            assert [item["id"] for item in result["members"]] == order
+            assert [item["ids"] for item in result["pairs"]] == list(map(list, combinations(order, 2)))
+            assert len(result["pairs"]) == size * (size - 1) // 2
+            for pair in result["pairs"]:
+                assert pair["partial"] == (ids[2] in pair["ids"])
+                cards = pair.get("cards", result["cards"])
+                directions = [card for card in cards if card["id"].startswith("from-")]
+                assert [card["id"] for card in directions] == ["from-" + member_id for member_id in pair["ids"]]
+                assert directions[0]["evidence"][0]["refs"] == [
+                    {"member": member_id, "pillar": "day"} for member_id in pair["ids"]
+                ]
+            for theme in result["groups"]:
+                assert len(theme["pairs"]) == len({frozenset(pair) for pair in theme["pairs"]})
+            all_kinds.append({frozenset(pair["ids"]): set(pair["types"]) for pair in result["pairs"]})
+        assert all_kinds[0] == all_kinds[1]
+    duplicate = read([ids[0], ids[0]])
+    too_many = read(ids)
+    assert duplicate.status_code == too_many.status_code == 422
+    assert duplicate.json()["error"]["code"] == "bazi_duplicate_members"
+    assert too_many.json()["error"]["code"] == "bazi_relation_limit"
+
+
 def test_synastry_directions_and_private_snapshot_survive_profile_delete(client):
     owner = session_headers(register_user(client))
     stranger = session_headers(register_user(client))
@@ -1805,6 +2082,11 @@ def test_synastry_directions_and_private_snapshot_survive_profile_delete(client)
     assert [member["id"] for member in chart["members"]] == [first["profile_id"], second["profile_id"]]
     assert all(member["chart"]["ephemeris_version"] == chart["natal_version"] for member in chart["members"])
     assert {item["to"] for item in chart["overlays"]} == {"A", "B"}
+    summaries = f"{API}/readings/summaries?kind=match-astro"
+    summary = client.get(summaries, headers=owner).json()["items"][0]
+    assert summary["id"] == entry["id"]
+    assert summary["summary"] == "保密成员甲 × 保密成员乙 · " + chart["topic"]["label"]
+    assert client.get(summaries, headers=stranger).json()["items"] == []
 
     swapped_response = create_reading(client, "match-astro", {"first": second, "second": first}, owner)
     assert swapped_response.status_code == 200, swapped_response.text
@@ -1894,9 +2176,20 @@ def test_agent_uses_scoped_facts_and_keeps_old_evidence_after_context_changes(cl
     assert reply["points"][0]["source_ids"] == [source_id]
     assert reply["citations"][1]["pointer"] == "/cards/0"
     assert reply["citations"][1]["reading_id"] == first["id"]
+    citation_path = f"{metadata}/turns/{request['client_message_id']}/citation"
+    citation_params = {"source_id": source_id}
+    assert client.get(citation_path, headers=owner, params=citation_params).json() == reply["citations"][1]
+    assert client.get(citation_path, headers=other, params=citation_params).status_code == 404
+    assert client.get(citation_path, headers=owner, params={"source_id": second["id"]}).status_code == 404
 
     assert client.put(metadata, headers=owner, json={"reading_id": second["id"]}).status_code == 200
+    assert client.get(citation_path, headers=owner, params=citation_params).json() == reply["citations"][1]
+    stale = client.post(metadata + "/turns", headers=owner, json={**request,
+        "client_message_id": str(uuid4()), "reference_reading_id": first["id"],
+    })
+    assert stale.status_code == 409 and stale.json()["error"]["code"] == "turn_source_changed"
     assert client.delete(f"{API}/readings/{first['id']}", headers=owner).status_code == 204
+    assert client.get(citation_path, headers=owner, params=citation_params).status_code == 404
     assert client.get(metadata + "/turns", headers=owner).json()[0]["reply"] == reply
 
     sent = []
@@ -2155,6 +2448,8 @@ def test_private_roles_sync_scope_and_historical_snapshot(client):
     assert client.post(conversations, json={**payload, "reading_id": chart["id"]}, headers=owner).status_code == 422
     changed = client.put(path, json={**profile, "name": "晨星二版"}, headers=owner).json()
     assert changed["version"] == 2
+    assert client.put(path, params={"version": 1}, json=profile, headers=owner).status_code == 409
+    assert client.post(conversations, json={**payload, "private_role_version": 1}, headers=owner).status_code == 409
     second = client.post(conversations, json=payload, headers=owner)
     assert second.status_code == 201, second.text
     assert second.json()["role"] == "tarot"
@@ -2179,6 +2474,8 @@ def test_conversation_archive_search_and_owned_turn_recovery(client):
     conversation = f"{root}/{created.json()['id']}"
     turn = {"client_message_id": str(uuid4()), "task": "reading", "text": "这张牌是什么？"}
     saved = event_payloads(client.post(conversation + "/turns", headers=owner, json=turn))[-1]
+    summary = saved["reply"]["text"][:160]
+    assert client.get(root, headers=owner, params={"search": summary[:10]}).json()[0]["latest_message"] == summary
     endpoint = f"{conversation}/turns/{turn['client_message_id']}"
     assert client.get(endpoint, headers=stranger).status_code == 404
     assert client.get(endpoint, headers=owner).json() == saved
@@ -2201,16 +2498,24 @@ def test_topic_reports_read_the_same_source_through_different_questions(client):
 
     root = f"{API}/reports"
     catalog = {item["id"]: item for item in client.get(f"{root}/templates").json()}
-    for template, spec in TOPIC_REPORTS.items():
-        preview = client.get(f"{root}/templates/{template}/example").json()
-        assert catalog[template]["topic"] == spec.topic
+    assert len(catalog) == 12
+    for template in catalog:
+        reply = client.get(f"{root}/templates/{template}/example")
+        assert reply.status_code == 200, reply.text
+        preview = reply.json()
+        spec = TOPIC_REPORTS.get(template)
+        assert catalog[template]["topic"] == (spec.topic if spec else None)
         assert catalog[template]["sample_summary"] == preview["sections"][0]["content"]
         assert preview["source"]["reading_id"] is None
+        assert preview["source"]["next_action"]
         assert all(part["evidence"] for part in preview["sections"])
         if template == "choice-clarity":
             assert "决策依据" in preview["sections"][0]["evidence"][0]["label"]
+            assert "试做新项目" in preview["sections"][0]["content"]
+            assert sum((item.get("path") or "").startswith("/cards/") for item in preview["sections"][0]["evidence"]) == 3
         if template == "today-focus":
             assert preview["sections"][0]["content"] == preview["sections"][0]["evidence"][1]["excerpt"]
+            assert preview["source"]["reading_day"] == preview["sections"][0]["evidence"][2]["excerpt"]
 
     owner, stranger = (session_headers(register_user(client)) for _ in range(2))
     assert client.post(f"{API}/me/benefits/trial", headers=owner).status_code == 200
@@ -2309,11 +2614,93 @@ def test_report_catalog_examples_generation_replay_and_revocation(client, monkey
     assert client.post(shares, headers=owner, json={"report_id": report["id"]}).status_code == 409
     assert client.post(root, headers=headers, json=data).json()["id"] == report["id"]
     assert client.get(path, headers=owner).json()["reading_id"] is None
-
     liuyao = results["liuyao"][0]
     share = client.post(shares, headers=owner, json={"report_id": liuyao["id"]}).json()
     assert client.delete(f"{root}/{liuyao['id']}", headers=owner).status_code == 204
     assert client.get(f"{shares}/{share['id']}").status_code == 404
+
+
+def test_report_topics_use_saved_source_fields_and_history_filters(client, monkeypatch):
+    from app.readings import reports
+
+    root = f"{API}/reports"
+    first, second, outsider = (session_headers(register_user(client)) for _ in range(3))
+
+    def read(kind, data, owner):
+        response = create_reading(client, kind, data, owner)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    def profile(name, birth):
+        response = client.post(f"{API}/me/profiles", headers=first, json={"name": name, "birth": birth})
+        assert response.status_code == 201, response.text
+        return response.json()["id"]
+
+    person = profile("报告核验甲", BIRTH)
+    another = profile("报告核验乙", {"year": 1995, "month": 9, "day": 24})
+    astro = read("astro", {"birth": BIRTH, "profile_id": person, "latitude": 39.9, "longitude": 116.4}, first)
+    career = read("bazi", {"birth": BIRTH}, second)
+    pair = read("match-bazi", {"first_id": person, "second_id": another}, first)
+    choices = read("tarot", {"spread_id": "choices", "positions": [2, 17, 30], "draw_id": str(uuid4()),
+                              "choices": ["方案甲", "方案乙"], "choice_criterion": "联验共同标准"}, second)
+    daily_response = client.post(f"{API}/readings/daily-tarot?timezone=Asia%2FShanghai", headers=second)
+    assert daily_response.status_code == 200, daily_response.text
+    daily = daily_response.json()
+    cases = [
+        ("love-style", astro, first), ("self-pattern", astro, first), ("social-boundary", pair, first),
+        ("career-direction", career, second), ("choice-clarity", choices, second), ("today-focus", daily, second),
+    ]
+    generated = {}
+    for template, source, owner in cases:
+        key = {**owner, "Idempotency-Key": uuid4().hex}
+        data = {"reading_id": source["id"], "template": template, "template_version": reports.VERSION}
+        response = client.post(root, headers=key, json=data)
+        assert response.status_code == 200, response.text
+        report = response.json()
+        assert report["source"]["version"] == source["rules_version"]
+        assert report["source"]["reading_id"] == source["id"] and report["source"]["next_action"]
+        for chapter in report["sections"]:
+            assert chapter["evidence"] and any(row["path"] for row in chapter["evidence"]), (template, chapter)
+            for item in chapter["evidence"]:
+                if not item["path"]:
+                    continue
+                value = source["result"]
+                for field in item["path"].lstrip("/").split("/"):
+                    value = value[int(field)] if isinstance(value, list) else value[field]
+                if isinstance(value, str):
+                    assert value in item["excerpt"], (template, item)
+        generated[template] = (report, data, key)
+
+    choice_report, data, key = generated["choice-clarity"]
+    assert choice_report["sections"][0]["evidence"][0]["excerpt"] == "联验共同标准"
+    assert generated["today-focus"][0]["source"]["reading_day"] == daily["request_data"]["date"]
+    page = client.get(root, headers=second, params={"search": "联验共同标准", "category": "塔罗", "limit": 1})
+    assert page.status_code == 200, page.text
+    assert [item["id"] for item in page.json()] == [choice_report["id"]]
+    assert client.get(root, headers=second, params={"search": "联验共同标准", "offset": 1}).json() == []
+    assert client.get(root, headers=outsider, params={"search": "联验共同标准"}).json() == []
+    assert client.get(root + "/" + choice_report["id"], headers=outsider).status_code == 404
+    with monkeypatch.context() as patch:
+        patch.setattr(reports, "VERSION", "next")
+        assert client.post(root, headers=key, json=data).json() == choice_report
+        old_version = client.post(root, headers={**second, "Idempotency-Key": uuid4().hex}, json=data)
+        assert old_version.status_code == 409 and old_version.json()["error"]["code"] == "report_template_changed"
+        conflict = client.post(root, headers=key, json={**data, "template_version": "next"})
+        assert conflict.status_code == 409 and conflict.json()["error"]["code"] == "idempotency_conflict"
+    ledger = client.get(f"{API}/me/benefits/usage?kind=report", headers=second).json()
+    assert len(ledger) == 3 and {item["state"] for item in ledger} == {"consumed"}
+    public = client.post(f"{API}/shares", headers=second, json={"report_id": choice_report["id"]})
+    assert public.status_code == 201, public.text
+    share_path = f"{API}/shares/{public.json()['id']}"
+    visitor = client.get(share_path)
+    assert visitor.headers["cache-control"] == "no-store" and "联验共同标准" not in visitor.text
+    assert client.delete(share_path, headers=second).status_code == 204
+    assert client.get(share_path).status_code == 404
+
+    assert client.put(f"{API}/me/profiles/{person}/birth-settings", headers=first, json={"birth_time": "15:35"}).status_code == 200
+    old = generated["love-style"][0]
+    assert client.get(root + "/" + old["id"], headers=first).json() == old
+
 
 
 def test_personality_owned_history_replay_and_explicit_private_profile_sync(client, monkeypatch):
@@ -2453,6 +2840,46 @@ def test_private_prayer_is_once_per_account_and_beijing_day(client, monkeypatch)
     assert client.put(path, headers=owner).json() == {"day": "2026-12-03", "joined_at": "2026-12-02T16:00:00Z"}
 
 
+def test_wish_actions_and_progress_are_private_and_preserve_existing_wishes(client):
+    from hashlib import sha256
+
+    from app.accounts.models import PrivateWish
+    from app.accounts.wishes import WishInput
+
+    owner_login, peer_login = (register_user(client) for _ in range(2))
+    owner, peer = (session_headers(user) for user in (owner_login, peer_login))
+    owner_id = UUID(owner_login.json()["account"]["id"])
+    root = f"{API}/me/wishes"
+    wish_id = uuid4()
+    path = f"{root}/{wish_id}"
+    payload = {"body": "每周都为阅读留一点时间。", "timing": {"day": "2026-12-01"}}
+    old_input = WishInput.model_validate(payload)
+    async def store_old_wish():
+        async with client.app.state.sessions.begin() as db:
+            db.add(PrivateWish(account_id=owner_id, id=wish_id,
+                creation_hash=sha256(old_input.model_dump_json(exclude={"action"}).encode()).hexdigest(),
+                details={**old_input.model_dump(mode="json", exclude={"action"}), "slot": None}))
+
+    client.portal.call(store_old_wish)
+    legacy = client.post(path, headers=owner, json=payload)
+    assert legacy.status_code == 201, legacy.text
+    assert legacy.json()["progress"] == "not_started" and legacy.json()["action"] == ""
+    assert client.put(path, headers=owner, json={**payload, "action": "  读完一篇短文  "}).json()["action"] == "读完一篇短文"
+    status = {"progress": "in_progress"}
+    assert client.put(path + "/progress", headers=peer, json=status).status_code == 404
+    assert client.put(path + "/progress", headers=owner, json={**status, "published": True}).status_code == 422
+    changed = client.put(path + "/progress", headers=owner, json=status).json()
+    assert changed["progress"] == "in_progress" and changed["action"] == "读完一篇短文"
+    assert client.put(path + "/progress", headers=owner, json=status).json() == changed
+    revised = client.put(path, headers=owner, json={**payload, "body": "周末留一点时间读书。"}).json()
+    assert revised["action"] == "读完一篇短文" and revised["progress"] == "in_progress"
+    assert client.get(root, headers=peer).json() == []
+    assert client.get(root, headers=owner, params={"day": "2026-12-01"}).json() == [revised]
+    assert client.post(f"{API}/shares", headers=owner, json={"reading_id": str(wish_id)}).status_code == 404
+    assert client.delete(path, headers=owner).status_code == 204
+    assert client.put(path + "/progress", headers=owner, json=status).status_code == 404
+
+
 def test_community_privacy_follow_feed_and_moderation(client):
     owner_login, visitor_login, reviewer_login = (register_user(client) for _ in range(3))
     owner, visitor, reviewer = (session_headers(response) for response in (owner_login, visitor_login, reviewer_login))
@@ -2522,6 +2949,9 @@ def test_community_privacy_follow_feed_and_moderation(client):
     assert submitted.status_code == 201, submitted.text
     receipt = submitted.json()
     assert receipt["status"] == "received"
+    receipt_url = report_url + "/" + receipt["id"]
+    assert client.get(receipt_url, headers=visitor).json() == receipt
+    assert client.get(receipt_url, headers=owner).status_code == 404
     assert client.post(report_url, headers=visitor, json=abusive).json() == receipt
     assert client.get(report_url, headers=owner).json() == []
     queue = f"{base}/moderation/reports"
@@ -2532,17 +2962,33 @@ def test_community_privacy_follow_feed_and_moderation(client):
     review_row = next(row for row in review_result.json() if row["id"] == receipt["id"])
     assert review_row["evidence"]["body"] == "这一条已编辑。"
     review = f"{queue}/{receipt['id']}"
-    assert client.put(review, headers=reviewer, json={"action": "review"}).json()["status"] == "reviewing"
-    assert client.put(review, headers=reviewer, json={"action": "hide"}).json()["status"] == "resolved"
+    assert client.get(review, headers=visitor).status_code == 403
+    assert client.get(queue, params={"include_evidence": False, "target_kind": "post"}, headers=reviewer).json()[0]["evidence"] == {}
+    assert client.put(review, headers=reviewer, json={"action": "review", "reason": "正在核对原动态"}).json()["status"] == "reviewing"
+    hide = {"action": "hide", "reason": "已核对公开动态"}
+    assert client.put(review, headers=reviewer, json=hide).json()["status"] == "resolved"
+    assert client.put(review, headers=reviewer, json=hide).status_code == 200
+    history = client.get(review, headers=reviewer).json()["review_log"]
+    assert [row["reason"] for row in history] == ["正在核对原动态", "已核对公开动态"]
+    assert [row["operator_id"] for row in history] == [reviewer_id, reviewer_id]
+    assert "review_log" not in client.get(receipt_url, headers=visitor).json()
     assert client.get(post).status_code == 404
     assert client.get(post, headers=owner).json()["status"] == "removed"
     assert client.get(report_url, headers=visitor).json()[0]["status"] == "resolved"
 
     second = f"{base}/posts/{uuid4()}"
-    assert client.post(second, headers=owner, json=payload).status_code == 201
+    second_post = client.post(second, headers=owner, json=payload)
+    assert second_post.status_code == 201
+    second_receipt = client.post(report_url, headers=visitor, json={**abusive, "target_id": second_post.json()["id"]}).json()
     assert client.delete(second, headers=owner).status_code == 204
     assert client.get(second).status_code == 404
     assert client.get(second, headers=owner).json()["status"] == "withdrawn"
+    second_review = queue + "/" + second_receipt["id"]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(lambda action: client.put(second_review, headers=reviewer, json={"action": action}), ("hide", "dismiss")))
+    assert sorted(item.status_code for item in outcomes) == [200, 409]
+    assert len(client.get(second_review, headers=reviewer).json()["review_log"]) == 1
+    assert client.get(report_url + "/" + second_receipt["id"], headers=visitor).status_code == 200
     assert client.put(settings, headers=owner, json={**draft, "show_birthday": True, "show_nickname": False}).status_code == 200
     after = client.get(owner_url).json()
     assert after["birthday"] == "04-13" and "nickname" not in after
@@ -2623,6 +3069,12 @@ def test_chat_card_permissions_and_inbox_notice_sources(client):
     assert client.post(room + "/messages", json=attached, headers=stranger).status_code == 404
     sent = client.post(room + "/messages", json=attached, headers=owner)
     assert sent.status_code == 200, sent.text
+    reported = client.post(room + "/reports", headers=peer, json={"message_id": sent.json()["id"], "reason": "spam"})
+    assert reported.status_code == 200, reported.text
+    receipt = f"{API}/community/me/reports/{reported.json()['id']}"
+    assert client.get(receipt, headers=peer).json()["target_kind"] == "chat"
+    assert client.get(receipt, headers=owner).status_code == 404
+    assert client.get(receipt, headers=stranger).status_code == 404
     card_endpoint = room + "/messages/" + sent.json()["id"] + "/card"
     public_card = client.get(card_endpoint, headers=peer)
     assert public_card.status_code == 200
@@ -2875,6 +3327,8 @@ def test_report_quota_serializes_and_replays_without_duplicate_usage(client, mon
     assert compose(key).status_code == 410
     audit = client.get(home + "/usage?kind=report", headers=owner).json()
     assert len(audit) == 3 and {row["state"] for row in audit} == {"consumed"}
+    assert {row["result"]["id"] for row in audit if row["result"]} == {value["id"] for _, value in delivered[1:]}
+    assert all(row["result"]["view"] == "report" for row in audit if row["result"])
     assert client.get(home + "/usage", headers=other).json() == []
     assert client.get(home, headers=owner).json()["quotas"]["report"] == {
         "used": 3, "remaining": 0, "pending": 0, "limit": 3,
@@ -2888,6 +3342,101 @@ def test_report_quota_serializes_and_replays_without_duplicate_usage(client, mon
     assert client.get(home, headers=owner).json()["quotas"]["report"]["remaining"] == 3
     assert compose(rejected[0][0]).status_code == 200
     assert client.get(home, headers=owner).json()["quotas"]["report"]["remaining"] == 2
+
+
+def test_report_participation_and_feedback_are_scoped_to_the_template_version(client, monkeypatch):
+    from app.readings import reports
+
+    owner, other, excluded = (register_user(client) for _ in range(3))
+    excluded_id = UUID(excluded.json()["account"]["id"])
+    state = client.app.state
+    state.settings = state.settings.model_copy(update={
+        "participation_min_accounts": 2, "participation_excluded_account_ids": (excluded_id,),
+    })
+    prefix = uuid4().hex[:10]
+    v1, v2 = prefix + "-v1", prefix + "-v2"
+    monkeypatch.setattr(reports, "VERSION", v1)
+    root = f"{API}/reports"
+
+    def generate(headers, source, key=None):
+        return client.post(root, json={"reading_id": source, "template": "tarot"},
+                           headers={**headers, "Idempotency-Key": key or uuid4().hex})
+
+    def feedback(report_id):
+        return f"{root}/{report_id}/feedback"
+
+    a, b, hidden = (session_headers(user) for user in (owner, other, excluded))
+    sources = [create_reading(client, "tarot", {}, headers).json()["id"] for headers in (a, b, hidden)]
+    key = uuid4().hex
+    first = generate(a, sources[0], key).json()["id"]
+    second = generate(a, sources[0]).json()["id"]
+    assert generate(a, sources[0], key).json()["id"] == first
+    assert generate(a, str(uuid4())).status_code == 404
+    skipped = generate(hidden, sources[2]).json()["id"]
+    assert client.put(feedback(skipped), headers=hidden, json={"helpful": True}).status_code == 200
+    assert client.get(root + "/participation").json() == {"version": v1, "generated": {}, "feedback": {}}
+
+    third = generate(b, sources[1]).json()["id"]
+    assert client.get(feedback(first)).status_code == 401
+    assert client.get(feedback(first), headers=b).status_code == 404
+    assert client.put(feedback(first), headers=b, json={"helpful": True}).status_code == 404
+    assert client.get(feedback(first), headers=a).json() is None
+    for report_id, headers, helpful in ((first, a, True), (second, a, False), (second, a, False), (third, b, True)):
+        vote = client.put(feedback(report_id), headers=headers, json={"helpful": helpful})
+        assert vote.status_code == 200 and vote.json() == {"helpful": helpful}
+    assert client.get(feedback(first), headers=a).json() == {"helpful": False}
+    assert client.get(root + "/participation").json() == {
+        "version": v1, "generated": {"tarot": 3}, "feedback": {"tarot": {"respondents": 2, "helpful": 1}},
+    }
+
+    monkeypatch.setattr(reports, "VERSION", v2)
+    new = generate(a, sources[0]).json()["id"]
+    assert client.get(feedback(new), headers=a).json() is None
+    assert client.put(feedback(new), headers=a, json={"helpful": True}).status_code == 200
+    assert client.get(feedback(first), headers=a).json() == {"helpful": False}
+    assert client.get(root + "/participation").json() == {"version": v2, "generated": {}, "feedback": {}}
+    monkeypatch.setattr(reports, "VERSION", v1)
+    assert client.delete(f"{root}/{second}", headers=a).status_code == 204
+    assert client.get(root + "/participation").json() == {
+        "version": v1, "generated": {"tarot": 2}, "feedback": {},
+    }
+
+
+def test_official_role_participation_counts_successful_accounts(client, monkeypatch):
+    from app.agent.schemas import Reply
+
+    excluded = existing_account_ids(client)
+    state = client.app.state
+    state.settings = state.settings.model_copy(update={
+        "participation_min_accounts": 2, "participation_excluded_account_ids": excluded, "ai_model": "isolated-model",
+    })
+    state.agent = object()
+
+    async def answer(_state, context):
+        if context.question == "本次失败":
+            raise TimeoutError()
+        return Reply(text="这是测试应答。", needs_input=context.question == "需要补充"), {}
+
+    monkeypatch.setattr("app.agent.router.run_model", answer)
+    first, second = (session_headers(register_user(client)) for _ in range(2))
+    root = f"{API}/ai/conversations"
+    counters = f"{API}/ai/roles/participation"
+    a, b = (client.post(root, headers=headers, json={"role": "tarot"}).json()["id"] for headers in (first, second))
+
+    def send(conversation, headers, question, message_id=None):
+        submission = client.post(f"{root}/{conversation}/turns", headers=headers, json={
+            "client_message_id": message_id or str(uuid4()), "text": question,
+        })
+        return event_payloads(submission)[-1]["status"]
+
+    message = str(uuid4())
+    assert send(a, first, "第一个问题", message) == send(a, first, "第一个问题", message) == "complete"
+    assert send(a, first, "第二个问题") == "complete"
+    assert send(b, second, "本次失败") == "failed"
+    assert send(b, second, "需要补充") == "complete"
+    assert client.get(counters).json() == {}
+    assert send(b, second, "真正回答") == "complete"
+    assert client.get(counters).json() == {"tarot": 2}
 
 
 def test_ai_quota_stop_failure_retry_and_inflight_account_limit(client, monkeypatch):
@@ -2948,6 +3497,9 @@ def test_ai_quota_stop_failure_retry_and_inflight_account_limit(client, monkeypa
     assert submit(second, "真的用完额度后").json()["error"]["code"] == "quota_exhausted"
     entries = client.get(home + "/usage?kind=ai", headers=owner).json()
     assert sum(item["state"] == "consumed" for item in entries) == 8
+    linked = next(item["result"] for item in entries if item["result"] and item["result"]["message_id"] == message)
+    assert linked == {"view": "chat", "id": conversations[0], "message_id": message, "title": "本轮失败后重试"}
+    assert all(item["result"] is None for item in entries if item["state"] == "released")
     assert any(item["outcome"] == "用户停止生成" for item in entries)
 
 
@@ -3014,11 +3566,14 @@ def test_personal_period_reuses_exact_events_and_saves_owned_snapshot(client):
     assert sample["start"] == "2024-02-26"
     assert sample["end"] == "2024-03-03"
     event = sample["events"][0]
+    assert event["window_orb"] == 3
+    assert any(mark["kind"] == "exact" and mark["utc"] == event["exact_at"] for mark in event["day_marks"])
     key = "~".join(str(event[field]) for field in ("first", "second", "angle", "exact_at"))
     day = client.post(f"{API}/personal-daily/example", json={
         "day": event["date"], "timezone": payload["timezone"], "event": key,
     }).json()
     assert day["facts"]["events"][0]["observed_at"] == event["exact_at"]
+    assert day["facts"]["events"][0]["marks"] == event["day_marks"]
 
     month = client.post(f"{API}/personal-period/example", json={**payload, "period": "month"}).json()
     assert month["end"] == "2024-02-29"
@@ -3049,6 +3604,7 @@ def test_personal_period_reuses_exact_events_and_saves_owned_snapshot(client):
     assert saved.status_code == 200, saved.text
     record = saved.json()
     assert record["saved"]
+    assert record["result"]["events"][0]["day_marks"] == preview["events"][0]["day_marks"]
     archive = f"{API}/readings/{record['id']}"
     assert client.get(archive, headers=stranger).status_code == 404
     assert client.put(settings_url, headers=owner, json={**update, "birth_time": "13:00"}).status_code == 200
@@ -3086,11 +3642,57 @@ def test_daily_and_workspace_use_owned_natal_basis(client):
     assert preview.status_code == 200
     assert preview.json()["natal"]["ascendant"] == natal.json()["ascendant"]
     assert preview.json()["active"][0]["phase"] == "exact"
+    result = preview.json()
+    aspect = next(item for item in result["active"] if all(item[key] == event[key] for key in ("first", "second", "angle")))
+    assert abs(aspect["separation"] - event["angle"]) < 0.003
+    window = aspect["window"]
+    observed = datetime.fromisoformat(result["utc"])
+    lower = datetime.fromisoformat(window["checked_from"])
+    upper = datetime.fromisoformat(window["checked_until"])
+    assert lower <= datetime.fromisoformat(window["start"] or window["checked_from"]) <= observed
+    assert observed <= datetime.fromisoformat(window["end"] or window["checked_until"]) <= upper
     assert client.post(f"{API}/readings/astro-transit/preview", json=payload, headers=other).status_code == 404
 
     saved = create_reading(client, "astro-transit", payload, owner)
     assert saved.status_code in (200, 201), saved.text
     assert saved.json()["result"]["natal"]["utc"] == natal.json()["utc"]
+    assert next(item for item in saved.json()["result"]["active"] if item["id"] == aspect["id"])["window"] == window
+
+
+def test_personal_daily_event_handoff_is_owned_verified_and_immutable(client):
+    owner, stranger = (session_headers(register_user(client)) for _ in range(2))
+    profiles = f"{API}/me/profiles"
+    birth = {"year": 2000, "month": 1, "day": 1, "birth_time": "12:00", "timezone": "Europe/London"}
+    response = client.post(profiles, headers=owner, json={"name": "行运测试", "birth": birth})
+    assert response.status_code == 201, response.text
+    profile_id = response.json()["id"]
+    day = {"day": "2025-01-01", "timezone": "Asia/Shanghai"}
+    preview = client.post(f"{API}/readings/personal-daily/{profile_id}/preview", json=day, headers=owner).json()
+    event = preview["facts"]["events"][1]
+    payload = {**day, "profile_id": profile_id, "source_revision": preview["source_revision"],
+               "selected_event": event["id"]}
+    path = f"{API}/readings/astro-daily"
+    headers = {**owner, "Idempotency-Key": uuid4().hex}
+    assert client.post(path, headers={**stranger, "Idempotency-Key": uuid4().hex}, json=payload).status_code == 404
+    assert client.post(path, headers=headers, json={**payload, "selected_event": "unverified-event"}).status_code == 404
+    saved = client.post(path, headers=headers, json=payload)
+    assert saved.status_code == 200, saved.text
+    snapshot = saved.json()
+    assert snapshot["result"]["event"] == event
+    assert snapshot["snapshot"]["configuration"]["timezone"] == day["timezone"]
+    archive = f"{API}/readings/{snapshot['id']}"
+    conversations = f"{API}/ai/conversations"
+    context = {"role": "astrologer", "reading_id": snapshot["id"]}
+    assert client.post(conversations, headers=stranger, json=context).status_code == 404
+    response = client.post(conversations, headers=owner, json=context)
+    assert response.status_code in (200, 201), response.text
+    _, facts = reading_snapshot(SimpleNamespace(**{**snapshot, "id": UUID(snapshot["id"])}))
+    assert facts[snapshot["id"] + "#/event"].pointer == "/event"
+    assert client.put(f"{profiles}/{profile_id}/birth-settings", headers=owner, json={"birth_time": "13:00"}).status_code == 200
+    assert client.post(path, headers={**headers, "Idempotency-Key": uuid4().hex}, json=payload).status_code == 409
+    assert client.post(path, headers=headers, json=payload).json()["id"] == snapshot["id"]
+    assert client.get(archive, headers=owner).json()["result"] == snapshot["result"]
+    assert client.get(archive, headers=stranger).status_code == 404
 
 
 def test_dice_book_retries_use_the_original_result_and_question(client):
@@ -3130,3 +3732,143 @@ def test_dream_actions_save_privately_without_fetching_the_model(client):
         assert create_reading(client, "dream", payload, owner, key).json() == item
         assert client.get(f"{root}/{item['id']}", headers=stranger).status_code == 404
     assert client.get(f"{API}/ai/conversations", headers=owner).json() == []
+
+
+def test_profile_deletion_preview_preserves_prior_reading(client):
+    owner = session_headers(register_user(client))
+    other = session_headers(register_user(client))
+    profiles = f"{API}/me/profiles"
+    assert client.get(profiles, headers=owner).json() == []
+    first = client.post(profiles, headers=owner, json={"name": "第一份", "birth": BIRTH}).json()
+    second = client.post(profiles, headers=owner, json={"name": "第二份", "birth": BIRTH}).json()
+    first_url = f"{profiles}/{first['id']}"
+    second_url = f"{profiles}/{second['id']}"
+    assert client.put(f"{second_url}/default", headers=owner).json()["is_default"]
+    assert client.get(f"{second_url}/deletion-preview", headers=other).status_code == 404
+    assert client.get(f"{second_url}/deletion-preview", headers=owner).json() == {
+        "last": False, "next_default": "第一份",
+    }
+    reading = create_reading(client, "bazi", {"profile_id": second["id"]}, owner)
+    assert reading.status_code == 200, reading.text
+    assert client.delete(second_url, headers=owner).status_code == 204
+    assert client.get(profiles, headers=owner).json()[0]["is_default"]
+    assert client.get(f"{first_url}/deletion-preview", headers=owner).json() == {
+        "last": True, "next_default": None,
+    }
+    assert client.delete(first_url, headers=owner).status_code == 204
+    assert client.get(profiles, headers=owner).json() == []
+    assert client.get(f"{API}/readings/{reading.json()['id']}", headers=owner).json() == reading.json()
+
+
+def test_journal_version_checks_preserve_other_device_updates(client):
+    owner = session_headers(register_user(client))
+    other = session_headers(register_user(client))
+    target = f"{API}/me/journal/2026-11-26"
+    initial = {"title": "第一版", "body": "第一台设备", "expected_updated_at": None}
+    saved = client.put(target, headers=owner, json=initial)
+    assert saved.status_code == 200, saved.text
+    previous_version = saved.json()["updated_at"]
+    assert client.put(target, headers=owner, json=initial).json() == saved.json()
+    second = {"title": "第二版", "body": "第二台设备", "expected_updated_at": previous_version}
+    updated = client.put(target, headers=owner, json=second)
+    assert updated.status_code == 200, updated.text
+    current_version = updated.json()["updated_at"]
+    assert current_version != previous_version
+    assert client.put(target, headers=owner, json=second).json() == updated.json()
+    conflict = client.put(target, headers=owner, json={**second, "body": "第一台设备的未同步草稿"})
+    assert conflict.status_code == 409 and conflict.json()["error"]["code"] == "journal_changed"
+    assert client.delete(target, headers=owner, params={"expected_updated_at": previous_version}).status_code == 409
+    assert client.get(target, headers=owner).json() == updated.json()
+    assert client.get(target, headers=other).status_code == 404
+    assert client.delete(target, headers=owner, params={"expected_updated_at": current_version}).status_code == 204
+    assert client.put(target, headers=owner, json=second).status_code == 409
+    assert client.get(target, headers=owner).status_code == 404
+
+
+def test_imported_birthday_and_share_visibility_states(client):
+    owner = session_headers(register_user(client))
+    other = session_headers(register_user(client))
+    profile = client.post(f"{API}/me/profiles", headers=owner, json={"name": "私人称呼", "birth": BIRTH})
+    assert profile.status_code == 201
+    event_id = str(uuid4())
+    events = f"{API}/me/events"
+    event = {
+        "title": "勿发布的标题", "note": "勿发布的备注", "date": "2020-05-01",
+        "birthday": True, "repeat": "每年", "source_profile_id": profile.json()["id"],
+        "timezone": "America/New_York", "lunar": {"year": 2020, "month": 4, "day": 1, "leap_month": True},
+    }
+    saved = client.put(f"{events}/{event_id}", json=event, headers=owner)
+    assert saved.status_code == 200 and saved.json()["date"] == "2020-05-23", saved.text
+    duplicate = client.put(f"{events}/{uuid4()}", json=event, headers=owner)
+    assert duplicate.status_code == 409 and duplicate.json()["error"]["code"] == "birthday_already_imported"
+    assert client.put(f"{events}/{event_id}", json=event, headers=owner).json() == saved.json()
+
+    shares = f"{API}/shares"
+    source = {"birthday": True, "event_id": event_id}
+    preview = client.post(f"{shares}/preview", json=source, headers=owner)
+    assert preview.status_code == 200, preview.text
+    assert client.get(shares, headers=owner).json() == []
+    assert client.post(f"{shares}/preview", json=source, headers=other).status_code == 404
+    published = client.post(shares, json=source, headers=owner)
+    assert published.status_code == 201, published.text
+    share_id = published.json()["id"]
+    url = f"{shares}/{share_id}"
+    public = client.get(url)
+    assert public.status_code == 200 and public.headers["cache-control"] == "no-store"
+    assert {key: public.json()[key] for key in preview.json()} == preview.json()
+    assert all(value not in public.text for value in (event["title"], event["note"], "私人称呼", "2020-05-23"))
+    assert client.delete(url, headers=other).status_code == 204
+    assert client.get(url).status_code == 200
+    assert client.delete(url, headers=owner).status_code == 204
+    assert client.get(url).json()["error"]["code"] == "share_revoked"
+
+    expiring = client.post(shares, json=source, headers=owner).json()
+    execute_in_test_db(client, update(ReadingShare).where(ReadingShare.id == UUID(expiring["id"])).values(
+        expires_at=utc_now() - timedelta(seconds=1),
+    ))
+    active = client.post(shares, json=source, headers=owner).json()
+    assert client.get(f"{shares}/{expiring['id']}").json()["error"]["code"] == "share_expired"
+    assert client.get(f"{shares}/{uuid4()}").json()["error"]["code"] == "share_not_found"
+    assert [item["id"] for item in client.get(shares, headers=owner).json()] == [active["id"]]
+    listing = client.get(shares, headers=owner, params={"include_inactive": True}).json()
+    assert [(item["id"], item["state"]) for item in listing] == [
+        (active["id"], "active"), (expiring["id"], "expired"), (share_id, "revoked"),
+    ]
+    assert client.get(shares, headers=other, params={"include_inactive": True}).json() == []
+
+
+def test_feedback_request_retries_share_one_receipt(client):
+    owner = session_headers(register_user(client))
+    other = session_headers(register_user(client))
+    route = f"{API}/me/feedback"
+    payload = {"category": "使用反馈", "body": "保留的反馈", "platform": "web", "request_id": str(uuid4())}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, retried = list(pool.map(lambda _: client.post(route, headers=owner, json=payload), range(2)))
+    assert first.status_code == retried.status_code == 201
+    assert first.json() == retried.json()
+    assert client.post(route, headers=owner, json={**payload, "body": "新内容"}).status_code == 409
+    assert client.get(route, headers=owner).json() == [first.json()]
+    assert client.get(route, headers=other).json() == []
+
+
+def test_replacing_bound_email_requires_current_password_and_new_code(client):
+    owner = session_headers(register_user(client))
+    old_email, email = (f"{uuid4().hex}@example.com" for _ in range(2))
+    auth = f"{API}/auth"
+    first = {"email": old_email, "code": request_code(client, old_email, "bind_email", headers=owner),
+             "current_password": PASSWORD}
+    assert client.post(f"{auth}/email/bind", headers=owner, json=first).json()["email"] == old_email
+    assert client.post(f"{auth}/email/code", headers=owner, json={"email": email}).status_code == 409
+    address = {"email": email, "replace_existing": True}
+    assert client.post(f"{auth}/email/code", headers=owner, json=address).status_code == 200
+    assert client.post(f"{auth}/email/code", headers=owner, json=address).status_code == 429
+    code = client.app.state.test_mail[email, "bind_email"]
+    payload = {**address, "code": code, "current_password": PASSWORD}
+    assert client.post(f"{auth}/email/bind", headers=owner, json={**payload, "current_password": "wrong-pass"}).status_code == 401
+    invalid_code = ("0" if code[0] != "0" else "1") + code[1:]
+    assert client.post(f"{auth}/email/bind", headers=owner, json={**payload, "code": invalid_code}).status_code == 401
+    response = client.post(f"{auth}/email/bind", headers=owner, json=payload)
+    assert response.status_code == 200 and response.json()["email"] == email, response.text
+    credentials = {"password": PASSWORD, "transport": "bearer"}
+    assert client.post(f"{auth}/login", json={**credentials, "identifier": old_email}).status_code == 401
+    assert client.post(f"{auth}/login", json={**credentials, "identifier": email}).json()["account"]["email"] == email

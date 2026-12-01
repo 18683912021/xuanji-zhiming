@@ -3,6 +3,7 @@ import { computed, toRef } from 'vue'
 import { readings } from '../../features/divination/records'
 import TarotBackdrop from '../../features/divination/TarotBackdrop.vue'
 import AppShell from '../../components/AppShell.vue'
+import { findConcern } from '../../features/catalog/concerns'
 import AccountPanel from '../../features/account/AccountPanel.vue'
 import RecordsPanel from '../../features/account/RecordsPanel.vue'
 import JournalPanel from '../../features/account/JournalPanel.vue'
@@ -44,18 +45,22 @@ const view = computed(() =>
 )
 const parentViews: Record<string, string> = {
   profile: 'profiles', 'profile-edit': 'profiles', result: 'records', support: 'settings',
-  'journal-entry': 'journal', 'journal-edit': 'journal', 'event-edit': 'events', share: 'shares', 'share-preview': 'shares',
+  'journal-entry': 'journal', 'journal-edit': 'journal', 'event-edit': 'events', 'share-preview': 'shares',
 }
 const parentView = computed(() => view.value === 'result' && query.value.from === 'favorites' ? 'favorites' : parentViews[view.value])
 const example = computed(() => resultExample(query.value))
-const resultParent = computed(() => view.value === 'result' ? resultReturn(query.value) : undefined)
+const resultParent = computed(() => view.value === 'result' || query.value.reportTemplate && view.value === 'records' ? resultReturn(query.value) : undefined)
 const chartReturn = computed(() => view.value === 'profile-edit' ? chartAfterProfile(query.value) : undefined)
 const eventReturn = computed(() => view.value === 'event-edit' ? calendarEventReturn(query.value) : undefined)
 const returnLabel = computed(() => {
   if (chartReturn.value) return '返回排盘'
   if (eventReturn.value) return '返回选中日期'
+  if (resultParent.value?.view === 'preview') return '返回报告预览'
   if (resultParent.value?.section === 'home') return '返回首页'
+  if (view.value === 'share') return '返回首页'
+  if (resultParent.value?.view === 'concern') return '返回' + findConcern(query.value.topic)?.title
   if (resultParent.value?.section === 'explore') return '返回探索'
+  if (resultParent.value?.view === 'records' && query.value.chapter === 'relations') return '返回合盘记录'
   const parent = parentView.value || 'index'
   return '返回' + (accountPages[parent] || recordsPages[parent])
 })
@@ -67,9 +72,9 @@ const tarotResult = computed(() => view.value === 'result' && (example.value ===
   <AppShell
     section="account"
     :back-label="returnLabel"
-    :back-to="chartReturn || eventReturn || resultParent || destination('account', parentView)"
+    :back-to="chartReturn || eventReturn || resultParent || (view === 'share' ? destination('home') : destination('account', parentView))"
     :entering="entering"
-    :title="view === 'result' && example ? '公开示例' : tarotResult ? '塔罗解读' : view === 'profile-edit' && !query.id ? '新增出生档案' : accountPages[view] || recordsPages[view]"
+    :title="view === 'records' && query.kind === 'bazi-study' && query.chapter === 'relations' ? '八字合盘记录' : view === 'result' && example ? '公开示例' : tarotResult ? '塔罗解读' : view === 'profile-edit' && !query.id ? '新增出生档案' : accountPages[view] || recordsPages[view]"
     :detail="view !== 'index'"
   >
     <template v-if="tarotResult" #backdrop><TarotBackdrop /></template>
@@ -77,6 +82,6 @@ const tarotResult = computed(() => view.value === 'result' && (example.value ===
     <JournalPanel v-else-if="view.startsWith('journal')" :key="view + (query.id || '')" :view="view" :query="query" />
     <SharePanel v-else-if="['shares', 'share', 'share-preview'].includes(view)" :key="view + (query.id || query.report || '')" :view="view" :query="query" />
     <CalendarEventsPanel v-else-if="view === 'events' || view === 'event-edit'" :key="view + (query.id || '')" :view="view" :query="query" />
-    <RecordsPanel v-else :key="[view, query.id, example, query.evidence].join(':')" :view="view" :query="query" :scroll-top="scrollTop" />
+    <RecordsPanel v-else :key="[view, query.id, example, query.evidence, query.chapter, query.fact].join(':')" :view="view" :query="query" :scroll-top="scrollTop" />
   </AppShell>
 </template>

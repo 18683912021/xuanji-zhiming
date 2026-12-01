@@ -49,6 +49,9 @@ export interface NatalBasis {
 export interface TransitAspect extends AstroAspect {
   id: string
   phase: 'applying' | 'exact' | 'separating' | 'stationary'
+  transit_longitude?: number
+  natal_longitude?: number
+  window?: { start: string | null; end: string | null; checked_from: string; checked_until: string }
 }
 export interface TransitEvent extends AstroAspect {
   transit_name: string; natal_name: string; exact_at: string; transit_longitude: number; retrograde: boolean

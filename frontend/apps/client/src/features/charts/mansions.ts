@@ -2,6 +2,7 @@ import { Solar } from 'lunar-typescript'
 import { supportedCalendarDate } from '../calendar/calendar'
 
 export const mansionRule = '值日宿序 · 1.0'
+export const mansionBasis = '按当地公历日换算农历，用日支与星期查值日表。当地 00:00 换宿，28 日一轮。'
 export const mansionSource = 'https://github.com/6tail/lunar-python/blob/master/lunar_python/Lunar.py#L3091'
 export const mansionReference = 'https://www.shidianguji.com/zh/book/SK1619/chapter/1l9llosnxblsy'
 export const mansionGroups = [
@@ -17,6 +18,15 @@ export const mansions = mansionGroups.flatMap(({ id, name, rows }, groupIndex) =
   })))
 export type Mansion = typeof mansions[number]
 
+export const mansionGroupNotes: Record<Mansion['group'], { direction: string; meaning: string; observation: string }> = {
+  east: { direction: '东', meaning: '古人把东方七宿合为青龙，角、亢、氐等宿名用于标记这一组中的位置。', observation: '沿着角、亢、氐的顺序，找出今天的宿在青龙七宿中的位置。' },
+  south: { direction: '南', meaning: '古人把南方七宿合为朱雀，从井宿起，依次排到轸宿。', observation: '在图鉴中找出井和轸，再看今天的宿离哪一端更近。' },
+  west: { direction: '西', meaning: '古人把西方七宿合为白虎，奎到参依次列入这一组。', observation: '在图鉴中找出今天的宿，看看它前后一宿各叫什么。' },
+  north: { direction: '北', meaning: '古人把北方七宿合为玄武，斗、牛到壁各占一位。', observation: '对照玄武七宿，试着用宿名找到同组另一宿。' },
+}
+
+export type MansionDay = NonNullable<ReturnType<typeof mansionForDate>>
+
 export function mansionForDate(value: string) {
   if (!supportedCalendarDate(value)) return
   const [year, month, day] = value.split('-').map(Number)
@@ -25,7 +35,7 @@ export function mansionForDate(value: string) {
   const mansion = mansions.find(item => item.id === lunar.getXiu())
   if (!mansion) return
   return {
-    mansion,
+    mansion, date: value,
     lunar: lunar.getMonthInChinese() + '月' + lunar.getDayInChinese(),
     weekday: '周' + solar.getWeekInChinese(),
     branch: lunar.getDayZhi(),

@@ -132,6 +132,7 @@ TOPICS = {
     "astro": {"astrology-houses", "astrology-aspects"},
     "match-astro": {"astrology-houses", "astrology-aspects", "astrology-timing"},
     "astro-transit": {"astrology-aspects", "astrology-timing"},
+    "astro-daily": {"astrology-aspects", "astrology-timing"},
 }
 
 

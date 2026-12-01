@@ -1,98 +1,95 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, ref } from 'vue'
 import ModalLayer from './ModalLayer.vue'
 import { useReducedMotion } from '../shared/reducedMotion'
+import { useVisibleViewport } from '../shared/visibleViewport'
 
-defineProps<{ title: string; category: string; returnLabel: string; side?: boolean }>()
+const props = defineProps<{ title: string; category?: string; returnLabel?: string; dirty?: boolean; activeField?: string; startExpanded?: boolean; scrollTarget?: string }>()
 const emit = defineEmits<{ close: [] }>()
 const visible = ref(true)
 const closing = ref(false)
+const expanded = ref(!!props.startExpanded)
+const confirming = ref(false)
 const reduceMotion = useReducedMotion()
+const { top, height, keyboard } = useVisibleViewport()
 let nativePortal = false
+let topGap = 16
 // #ifdef MP-WEIXIN
 nativePortal = true
+topGap = Math.max(topGap, uni.getMenuButtonBoundingClientRect().bottom + 4)
 // #endif
-const viewportStyle = ref<{ top?: string; bottom?: string }>({})
-// #ifdef H5
-const viewport = window.visualViewport
-function fitViewport() {
-  if (!viewport || viewport.scale !== 1) {
-    viewportStyle.value = {}
+let closeTimer: ReturnType<typeof setTimeout> | undefined
+onBeforeUnmount(() => clearTimeout(closeTimer))
+
+function requestClose() {
+  if (props.dirty) {
+    confirming.value = true
     return
   }
-  viewportStyle.value = {
-    top: `${viewport.offsetTop}px`,
-    bottom: `${Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop)}px`,
-  }
+  dismiss()
 }
-onMounted(() => {
-  fitViewport()
-  viewport?.addEventListener('resize', fitViewport)
-  viewport?.addEventListener('scroll', fitViewport)
-})
-onBeforeUnmount(() => {
-  viewport?.removeEventListener('resize', fitViewport)
-  viewport?.removeEventListener('scroll', fitViewport)
-})
-// #endif
-// #ifdef MP-WEIXIN
-let closeTimer: ReturnType<typeof setTimeout> | undefined
-function fitKeyboard({ height }: { height: number }) {
-  viewportStyle.value = { bottom: `${height}px` }
-}
-onMounted(() => uni.onKeyboardHeightChange?.(fitKeyboard))
-onBeforeUnmount(() => {
-  clearTimeout(closeTimer)
-  uni.offKeyboardHeightChange?.(fitKeyboard)
-})
-// #endif
 
 function dismiss() {
-  // #ifdef H5
-  if (!visible.value) return
-  if (!reduceMotion.value) {
-    visible.value = false
+  if (closing.value) return
+  closing.value = true
+  if (reduceMotion.value) {
+    emit('close')
     return
   }
+  // #ifdef H5
+  visible.value = false
   // #endif
   // #ifdef MP-WEIXIN
-  if (closing.value) return
-  if (!reduceMotion.value) {
-    closing.value = true
-    closeTimer = setTimeout(() => emit('close'), 160)
-    return
-  }
+  closeTimer = setTimeout(() => emit('close'), 160)
   // #endif
-  emit('close')
 }
 </script>
 
 <template>
-  <ModalLayer :label="title" @close="dismiss">
+  <ModalLayer :label="title" :prevent-close="dirty" @close="requestClose">
   <!-- #ifdef H5 -->
     <Transition name="detail" :appear="!reduceMotion" @after-leave="emit('close')">
   <!-- #endif -->
-      <view v-if="visible" class="detail-overlay" :class="{ 'detail-side': side }" :style="viewportStyle">
-        <view class="detail-scrim" aria-hidden="true" @tap="dismiss" @touchmove.stop.prevent />
-        <view class="detail-surface" style="background-color: #26192f" :role="nativePortal ? 'dialog' : undefined"
+      <view v-if="visible" class="detail-overlay" :class="{ 'keyboard-open': keyboard }" :style="{
+        top: top + 'px', height: height ? height + 'px' : undefined, '--detail-top-gap': topGap + 'px',
+      }">
+        <view class="detail-scrim" aria-hidden="true" @tap="requestClose" @touchmove.stop.prevent @wheel.prevent />
+        <view class="detail-surface" :role="nativePortal ? 'dialog' : undefined"
           :aria-modal="nativePortal ? true : undefined" :aria-label="nativePortal ? title : undefined"
-          :class="{ 'detail-opening': !reduceMotion && !closing, 'detail-closing': !reduceMotion && closing }">
+          :class="{ expanded, 'detail-opening': !reduceMotion && !closing, 'detail-closing': !reduceMotion && closing }">
           <view class="detail-head">
             <view class="detail-heading">
-              <text class="detail-category">{{ category }}</text>
+              <text v-if="category" class="detail-category">{{ category }}</text>
               <text class="detail-title">{{ title }}</text>
             </view>
-            <button class="detail-close" role="button" tabindex="0" aria-label="关闭详情"
-              @keydown.enter.prevent="dismiss" @keydown.space.prevent="dismiss" @tap="dismiss">
-              <view class="detail-cross" aria-hidden="true" />
-            </button>
+            <view class="detail-tools">
+              <button class="detail-expand" role="button" tabindex="0" :aria-expanded="expanded"
+                @tap="expanded = !expanded" @keydown.enter.prevent="expanded = !expanded" @keydown.space.prevent="expanded = !expanded">
+                {{ expanded ? '收起' : '展开' }}
+              </button>
+              <button class="detail-close" role="button" tabindex="0" aria-label="关闭详情" data-modal-focus
+                @keydown.enter.prevent="requestClose" @keydown.space.prevent="requestClose" @tap="requestClose">
+                <view class="detail-cross" aria-hidden="true" />
+              </button>
+            </view>
           </view>
-          <scroll-view scroll-y class="detail-scroll">
+          <scroll-view scroll-y class="detail-scroll" :enhanced="nativePortal" :bounces="false"
+            :scroll-into-view="keyboard ? activeField : scrollTarget">
             <view class="detail-content"><slot /></view>
           </scroll-view>
-          <view class="detail-foot">
+          <view v-if="confirming" class="detail-confirmation" role="group" aria-label="退出编辑">
+            <text aria-live="polite">还有未保存的修改</text>
+            <view class="detail-confirm-actions">
+              <button class="btn primary" role="button" tabindex="0" @tap="confirming = false"
+                @keydown.enter.prevent="confirming = false" @keydown.space.prevent="confirming = false">继续编辑</button>
+              <button class="btn" role="button" tabindex="0" @tap="dismiss"
+                @keydown.enter.prevent="dismiss" @keydown.space.prevent="dismiss">放弃修改</button>
+            </view>
+          </view>
+          <view v-else-if="$slots.footer" class="detail-foot detail-foot-custom"><slot name="footer" /></view>
+          <view v-else-if="returnLabel && !keyboard" class="detail-foot">
             <button class="detail-return" role="button" tabindex="0"
-              @keydown.enter.prevent="dismiss" @keydown.space.prevent="dismiss" @tap="dismiss">{{ returnLabel }}</button>
+              @keydown.enter.prevent="requestClose" @keydown.space.prevent="requestClose" @tap="requestClose">{{ returnLabel }}</button>
           </view>
         </view>
       </view>
@@ -123,13 +120,13 @@ function dismiss() {
   display: flex;
   flex-direction: column;
   width: min(712px, 100%);
-  max-height: min(86vh, 100%);
+  max-height: 100%;
   overflow: hidden;
   color: #f4eaf1;
   border: 1px solid transparent;
   border-radius: 16px;
   background:
-    var(--silk-weave), radial-gradient(ellipse at 16% 0%, #483048, var(--matte-purple) 70%, #1c1426) padding-box,
+    var(--reading-fill) padding-box,
     linear-gradient(135deg, #e5c38c, var(--gilt-edge) 29%, #574158 52%, #bf8d57 88%, #e5c38c) border-box;
   box-shadow: var(--gilt-inset), 0 2px 0 #432e34, 0 26px 84px #07040dc9;
   text-align: left;
@@ -154,7 +151,9 @@ function dismiss() {
   border-bottom: 1px solid #dfb77e45;
   box-shadow: 0 1px #140e2059;
 }
-.detail-heading { min-width: 0; }
+.detail-heading { min-width: 0; overflow-wrap: anywhere; }
+.detail-tools { display: flex; flex: none; align-items: center; gap: 8px; }
+.detail-expand { display: none; }
 .detail-category, .detail-title { display: block; }
 .detail-category {
   color: #debd86;
@@ -213,6 +212,16 @@ function dismiss() {
 .detail-scroll { flex: 0 1 auto; min-height: 0; max-height: 65vh; overscroll-behavior: contain; }
 .detail-content { padding: 26px 32px 32px; }
 .detail-foot { display: none; }
+.detail-foot-custom, .detail-confirmation {
+  display: block;
+  flex: none;
+  padding: 10px 24px;
+  border-top: 1px solid #a38a5c45;
+}
+.detail-confirmation { background: #312139; }
+.detail-confirm-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.detail-confirm-actions .btn { margin: 0; }
+.detail-scroll :deep(.uni-scroll-view) { overscroll-behavior-y: contain; }
 
 /* #ifdef H5 */
 .detail-enter-active, .detail-leave-active { transition: opacity 160ms ease-out; }
@@ -240,19 +249,29 @@ function dismiss() {
 }
 /* #endif */
 
-/* #ifdef H5 */
-@media (min-width: 768px) {
-  .detail-side { justify-items: end; }
-  .detail-side .detail-surface { width: min(480px, 100%); }
-}
-/* #endif */
 @media (max-width: 767px) {
   .detail-overlay { padding: 0; align-items: end; }
-  .detail-surface { width: 100%; border-radius: 18px 18px 0 0; }
-  .detail-head { margin: 0 18px; padding: 16px 0 10px; }
+  .detail-surface { width: 100%; height: 54%; max-height: calc(100% - var(--detail-top-gap)); border-radius: 18px 18px 0 0; }
+  .detail-surface.expanded { height: 94%; }
+  .detail-overlay.keyboard-open .detail-surface { height: 100%; }
+  .detail-expand {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0 9px;
+    margin: 0;
+    border-radius: 7px;
+    color: #fae2b3;
+    font-size: 13px;
+  }
+  .detail-expand:focus-visible { outline: 2px solid #dbb77f; }
+  .detail-head, .detail-confirmation { padding: 10px 0; margin: 0 18px; }
+  .detail-confirmation { background: transparent; }
   .detail-title { font-size: 26px; }
-  .detail-content { padding: 16px 18px; }
-  .detail-scroll { max-height: 54vh; }
+  .detail-content { padding: 12px 18px; }
+  .detail-scroll { flex: 1; height: 0; max-height: none; }
   .detail-foot {
     display: block;
     flex: none;
@@ -269,7 +288,7 @@ function dismiss() {
     font: 600 16px/1.35 var(--serif);
   }
   /* #ifdef H5 */
-  .detail-enter-from .detail-surface, .detail-leave-to .detail-surface { transform: translateY(5px) scale(.98); }
+  .detail-enter-from .detail-surface, .detail-leave-to .detail-surface { transform: translateY(22px); }
   /* #endif */
 }
 </style>

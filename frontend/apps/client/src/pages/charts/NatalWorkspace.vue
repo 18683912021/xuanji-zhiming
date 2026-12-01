@@ -13,20 +13,21 @@ import { degreeText, houseSystems, type AstroAspect, type NatalBasis, type Natal
 import { signById, signs } from '../../features/catalog/zodiac'
 import { houses as houseTopics } from '../../features/divination/content'
 import { planetSubjects } from './astroKnowledge'
-import { advancedDestination } from '../../features/charts/advancedAstro'
 import { lunarDateToSolar } from '../../features/charts/bazi'
 import { fetchReading, performReading, updateReading, type Reading } from '../../features/divination/records'
 import { ApiError, api, apiMessage, identity, live, requestId, restoreIdentity } from '../../shared/api'
 import { destination, go, type Query } from '../../shared/navigation'
+import { reportPreviewContext, reportReturn } from '../../features/ai/reportThemes'
 import DetailDialog from '../../components/DetailDialog.vue'
 import AstroWheel from './AstroWheel.vue'
 import NatalDetails from './NatalDetails.vue'
+import AstroTermNotes from './AstroTermNotes.vue'
 
 const props = defineProps<{ query: Query; profile?: BirthProfile; checking?: boolean;
-  defaults?: { zodiac: string; house: string; extras: boolean; orb: string } }>()
+  defaults?: { zodiac: string; house: string; extras: boolean; orb: string; text: boolean } }>()
 const emit = defineEmits<{ basis: [value: NatalBasis]; transit: []; add: []; sample: [] }>()
-const sample = props.query.sample === '1'
 const source = props.query.snapshot
+const sample = !source && props.query.sample === '1'
 const profile = computed(() => props.profile)
 let disposed = false
 onScopeDispose(() => { disposed = true })
@@ -38,22 +39,24 @@ const extras = ref(props.query.daily !== '1' && Boolean(props.defaults?.extras))
 const node = ref('true')
 const orb = ref((props.query.daily !== '1' && props.defaults?.orb) || '6')
 const onlyDate = ref(false)
-const expanded = ref(props.query.daily === '1' && !sample)
+const expanded = ref(Boolean(props.query.field) && !sample)
 const pending = ref(false)
 const saving = ref(false)
 const error = ref('')
 const highLatitude = ref(false)
 const pane = ref('chart')
 const detailPlanet = ref('')
+const focusedPlanet = ref('')
 const highlighted = shallowRef<AstroAspect>()
 const zoom = ref(false)
 const detailHouse = ref<number>()
+const focusedHouse = ref<number>()
 const result = shallowRef<{ chart: NatalResult; reading?: Reading; input?: string; config?: object }>()
 let last: { fingerprint: string; key: string } | undefined
 let jumpedToField = false
 const zodiacOptions = [{ value: 'tropical', label: '回归黄道' }, { value: 'sidereal', label: '恒星黄道 · Lahiri' }]
 const nodeOptions = [{ value: 'true', label: '真北交点' }, { value: 'mean', label: '平均北交点' }]
-const panes = [{ id: 'chart', name: '盘面' }, { id: 'data', name: '数据' }, { id: 'meaning', name: '解读' }]
+const panes = [{ id: 'chart', name: '盘面' }, { id: 'data', name: '星体参数' }, { id: 'meaning', name: '文字解读' }]
 
 watch(profile, () => {
   const item = profile.value
@@ -72,12 +75,18 @@ const settingsKey = computed(() => JSON.stringify([
 const oldResult = computed(() => result.value?.input && result.value.input !== settingsKey.value)
 const chart = computed(() => result.value?.chart)
 const currentId = computed(() => result.value?.reading?.id)
+const reportTarget = computed(() => currentId.value ? reportReturn(props.query, currentId.value) : undefined)
 const summaryInterpretation = computed(() => {
   const body = chart.value?.planets.find(item => item.id === 'sun')
   if (!body?.sign) return '太阳星座在出生当日可能变化，可先核对出生日期的黄经范围。'
   const sign = signById(body.sign)
-  const element = { 火: '尝试与行动', 土: '落实与积累', 风: '沟通与交换', 水: '感受与联结' }[sign.element]
-  return '太阳位于' + sign.name + '，传统占星以' + (element || planetSubjects.sun) + '观察自我表达。'
+  const prompt = {
+    火: '回想最近一次有人先提出方案，你更愿意马上试一步，还是先观望？',
+    土: '回想上次把一件事做下去，哪个具体安排最帮你保持节奏？',
+    风: '挑一次意见不一致的谈话，想想哪句话让双方终于说到同一个问题。',
+    水: '想想最近一次你察觉气氛变了，当时哪条信息最值得再确认？',
+  }[sign.element]
+  return '传统占星从太阳观察' + planetSubjects.sun + '。' + (prompt || '回想一次你主动表达偏好的经历。')
 })
 const summary = computed(() => {
   const item = chart.value
@@ -85,15 +94,21 @@ const summary = computed(() => {
   const planets = ['sun', 'moon'].map(id => {
     const planet = item.planets.find(body => body.id === id)
     const ids = planet?.range?.signs || (planet?.sign ? [planet.sign] : [])
+    const range = planet?.range
     return { id, label: planet?.name || '', value: ids.map(sign => signById(sign).name).join(' / ') || '待确认',
-      hint: ids.length > 1 ? '出生当日可能换座' : undefined }
+      hint: ids.length > 1 ? '出生当日可能换座' : range ? degreeText(range.from, 1) + ' 至 ' + degreeText(range.to, 1) : undefined }
   })
   if (item.ascendant != null) {
     const rising = signs[Math.floor(item.ascendant / 30)]
     planets.push({ id: 'ascendant', label: '上升', value: rising?.name || '', hint: degreeText(item.ascendant, 3) })
-  }
+  } else planets.push({ id: 'ascendant', label: '上升', value: '待确认', hint: item.mode === 'date' ? '需出生时刻和地点' : '需确认出生地与宫制' })
   return planets
 })
+const selectedBody = computed(() => chart.value?.planets.find(body => body.id === focusedPlanet.value))
+const sourceLabel = computed(() => sample ? '公开示例' : source ? '历史快照' : '本人档案')
+const recalculation = computed(() => destination('charts', 'astro', {
+  id: result.value?.reading?.snapshot?.configuration.profile_id || undefined,
+}))
 watch(result, entry => {
   if (!entry) return
   emit('basis', { chart: entry.chart, id: entry.reading?.online ? entry.reading.id : undefined,
@@ -123,14 +138,16 @@ function applySaved(chart: NatalResult, reading: Reading) {
   result.value = { chart, reading, input: settingsKey.value }
 }
 
-onMounted(async () => {
-  if (!live) return
+async function loadSource() {
+  if (!live || pending.value) return
   if (source || sample) {
     pending.value = true
+    error.value = ''
     try {
       if (source) {
         await restoreIdentity()
-        if (!identity.value || disposed) return
+        if (disposed) return
+        if (!identity.value) { error.value = '登录原账号后可读取这份本命快照。'; return }
         const previous = await fetchReading(source)
         if (disposed) return
         if (previous?.natal) applySaved(previous.natal, previous)
@@ -143,11 +160,35 @@ onMounted(async () => {
     finally { pending.value = false }
     return
   }
-})
+}
+onMounted(loadSource)
 
-watch(() => profile.value?.id, id => {
-  if (live && id && !source && !sample) void calculate(true)
-}, { immediate: true })
+watch(profile, item => {
+  if (live && item && !source && !sample) void calculate(true)
+}, { immediate: true, flush: 'post' })
+
+function inspectPlanet(id: string) {
+  detailPlanet.value = id
+  if (id) {
+    focusedPlanet.value = id
+    focusedHouse.value = undefined
+  }
+}
+
+function inspectHouse(index: number) {
+  focusedPlanet.value = ''
+  focusedHouse.value = index || undefined
+  detailHouse.value = index
+}
+
+function inspectSummary(id: string) {
+  if (id !== 'ascendant') { inspectPlanet(id); return }
+  if (chart.value?.ascendant != null) inspectHouse(0)
+  else if (!sample && !source) {
+    expanded.value = true
+    void nextTick(() => uni.pageScrollTo({ selector: '#natal-birth-fields', duration: 0 }))
+  }
+}
 
 function coordinate(value: string) {
   return value.trim() ? Number(value) : undefined
@@ -182,10 +223,12 @@ async function calculate(preview = false) {
     const owner = identity.value?.id
     const reading = preview ? undefined : await performReading('astro', input, last.key)
     const value = preview ? await api<NatalResult>('/readings/astro/preview', { method: 'POST', body: input }) : reading?.natal
-    if (!value || disposed || (owner && identity.value?.id !== owner)) return
+    if (!value || disposed || currentSettings !== settingsKey.value || (owner && identity.value?.id !== owner)) return
     result.value = { chart: value, reading, input: currentSettings, config: input }
     detailPlanet.value = ''
+    focusedPlanet.value = ''
     detailHouse.value = undefined
+    focusedHouse.value = undefined
     highlighted.value = undefined
     pane.value = 'chart'
     if (!preview && uni.getWindowInfo().windowWidth < 768) {
@@ -242,7 +285,7 @@ function showEqual() {
         <text v-if="error" class="error">{{ error }}</text>
       </view>
       <view v-else class="natal-workspace" :class="{ 'with-chart': !!chart, 'snapshot-layout': !!source || sample }">
-        <view v-if="!sample" class="panel stack natal-panel natal-settings">
+        <view v-if="!sample && !source" id="natal-birth-fields" class="panel stack natal-panel natal-settings">
           <button class="natal-toggle" @tap="expanded = !expanded" :aria-expanded="expanded"><text class="panel-head">出生资料与设置</text><text class="gold small">{{ expanded ? '收起' : '展开' }}</text></button>
           <view v-if="expanded" class="stack">
             <DateField :model-value="birthDate" label="出生日期（公历）" start="1901-01-01" end="2099-12-31"
@@ -260,17 +303,19 @@ function showEqual() {
             <view v-if="!usesDate"><text class="field-label">相位容许度（°）</text><input v-model="orb" class="field" type="digit" /></view>
             <view class="switch-row"><text>包含凯龙星与北交点</text><AppSwitch label="包含凯龙星与北交点" :checked="extras" @change="extras = $event" /></view>
             <SelectField v-if="extras" v-model="node" label="交点类型" :options="nodeOptions" />
+            <AstroTermNotes :terms="[zodiac, usesDate ? undefined : house]" />
             <text v-if="error" class="error" role="alert">{{ error }}</text>
             <button v-if="highLatitude" class="btn" @tap="showEqual">改用等宫制计算</button>
             <button class="btn primary natal-calculate" :disabled="pending" @tap="calculate()">{{ pending ? '正在排盘…' : chart ? '按当前设置重新排盘' : '计算本命盘' }}</button>
           </view>
         </view>
-        <view id="natal-result" class="panel stack natal-panel natal-visual" :class="{ 'pane-data': pane !== 'chart' }">
-          <text class="panel-head natal-title">{{ sample ? '伦敦 · 本命例盘' : chart?.mode === 'date' ? '出生日期盘' : '西洋本命盘' }}</text>
+        <view id="natal-result" class="panel reading-panel stack natal-panel natal-visual" :class="{ 'pane-data': pane !== 'chart' }">
+          <text class="gold small">{{ sourceLabel }}</text>
+          <text class="panel-head natal-title">{{ sample ? '伦敦 · 本命例盘' : profile ? profile.name + ' · 本命' : chart?.mode === 'date' ? '出生日期盘' : '西洋本命盘' }}</text>
           <template v-if="chart">
             <view class="natal-summary">
               <button v-for="item in summary" :key="item.id" class="natal-summary-item"
-                @tap="item.id === 'ascendant' ? detailHouse = 0 : detailPlanet = item.id">
+                @tap="inspectSummary(item.id)">
                 <text class="muted small">{{ item.label }}</text><text class="gold">{{ item.value }}</text>
                 <text v-if="item.hint" class="muted small">{{ item.hint }}</text>
               </button>
@@ -278,36 +323,45 @@ function showEqual() {
             <text class="natal-meaning">{{ summaryInterpretation }}</text>
             <text class="gold small">{{ chart.zodiac === 'sidereal' ? '恒星黄道 · Lahiri' : '回归黄道' }} · {{ chart.ephemeris_version || result?.reading?.version }}</text>
             <text v-if="chart.local_time || chart.local_date" class="muted small">{{ (chart.local_time || chart.local_date)?.replace('T', ' ') }} · {{ chart.timezone }}<text v-if="chart.place"> · {{ chart.place }}</text><text v-if="chart.time_precision === 'minute'"> · 分钟精度，以该分钟起点计算</text></text>
-            <text v-if="chart.place_source" class="muted small">{{ placePrecision(chart.place_source) }}</text>
+            <text v-if="chart.place_source" class="muted small">{{ placePrecision(chart.place_source) }} {{ chart.place_source.version || '' }}</text>
             <text v-if="oldResult" class="notice">待重算 · 当前显示上一次计算的盘面。</text>
             <text v-if="chart.mode === 'date'" class="muted">查看本地出生日期的星体位置范围。取样时段（UTC）{{ chart.utc_start }} 至 {{ chart.utc_end }}。</text>
             <template v-else>
-              <text v-if="chart.ascendant == null" class="muted small">出生地坐标不足，当前只显示地心星体和相位。宫位、上升与天顶隐藏。</text>
+              <text v-if="chart.ascendant == null" class="muted small">目前可查地心星体和相位。确认出生地与适用宫制后可查宫位、上升和天顶。</text>
               <view class="natal-wheel-slot"><AstroWheel :planets="chart.planets" :cusps="chart.cusps" :ascendant="chart.ascendant"
                 :midheaven="chart.midheaven" :aspects="chart.aspects" :highlight="highlighted"
-                @planet="detailPlanet = $event" @house="detailHouse = $event" /></view>
-              <view class="actions"><button class="link" @tap="zoom = true">放大盘面</button><text class="muted small">宫头 · 实线　相位 · 色线　上升 / 天顶 · 金色轴线</text></view>
+                :selection="focusedPlanet ? { id: focusedPlanet } : undefined" :selected-house="focusedHouse"
+                @planet="inspectPlanet" @house="inspectHouse" /></view>
+              <view class="actions"><button class="btn" @tap="zoom = true">放大盘面</button><text class="muted small">宫头为辐射线，刑相与对冲用虚线，四轴有文字标签。</text></view>
               <text v-if="chart.ascendant != null && chart.midheaven != null" class="muted small">上升 {{ degreeText(chart.ascendant) }} · 天顶 {{ degreeText(chart.midheaven) }} · UTC {{ chart.utc }}</text>
             </template>
             <view class="actions natal-actions">
               <button v-if="result?.reading || result?.config" class="btn primary" :disabled="saving || pending || result?.reading?.saved" @tap="save">{{ result?.reading?.saved ? '已保存' : '保存盘面' }}</button>
+              <NavLink v-if="reportTarget" class="btn" :to="reportTarget" mode="redirect">用这份记录看报告</NavLink>
               <NavLink v-if="currentId" class="btn" :to="destination('ai', 'new', { role: 'astrologer', source: currentId })">向占星师追问</NavLink>
               <button v-if="chart.mode !== 'date'" class="btn" @tap="emit('transit')">查看这个本命的行运</button>
-              <NavLink v-if="!sample" class="btn" :to="destination('charts', 'match-astro', { id: profile?.id })">比较两份星盘</NavLink>
-              <NavLink v-if="profile && !source && !sample" class="btn" :to="advancedDestination('secondary', profile.id)">进阶推运</NavLink>
-              <NavLink v-if="sample" class="btn primary" :to="destination('charts', 'astro')" mode="redirect">用自己的档案排盘</NavLink>
+              <NavLink v-if="source" class="btn" :to="recalculation">用当前档案另排</NavLink>
+              <NavLink v-if="sample" class="btn primary" :to="destination('charts', 'astro', reportPreviewContext(query))" mode="redirect">用自己的档案排盘</NavLink>
               <NavLink class="link" :to="destination('charts', 'knowledge')">查看星盘图鉴</NavLink>
             </view>
             <text v-if="error && !expanded" class="error">{{ error }}</text>
           </template>
-          <text v-else class="muted" role="status">{{ pending ? '正在读取盘面…' : error || '确认出生资料后即可排盘。' }}</text>
+          <template v-else>
+            <text class="muted" role="status">{{ pending ? '正在读取盘面…' : error || '确认出生资料后即可排盘。' }}</text>
+            <view v-if="error" class="actions">
+              <button class="link" @tap="source || sample ? loadSource() : calculate(true)">重试读取</button>
+              <NavLink v-if="source" class="link" :to="destination('account', 'records', { kind: 'astro' })">回体验记录</NavLink>
+            </view>
+          </template>
         </view>
-        <view v-if="chart" class="panel stack natal-panel natal-inspector" :class="{ 'pane-chart': pane === 'chart' && chart.mode !== 'date' && !detailPlanet }">
+        <view v-if="chart" class="panel reading-panel stack natal-panel natal-inspector" :class="{ 'pane-chart': pane === 'chart' && chart.mode !== 'date' && !detailPlanet }">
           <view class="chips natal-tabs">
             <button v-for="item in panes" :key="item.id" class="chip" :class="{ selected: pane === item.id }" @tap="pane = item.id">{{ item.name }}</button>
           </view>
+          <button v-if="selectedBody" class="link" @tap="inspectPlanet(selectedBody.id)">当前选中 · {{ selectedBody.name }} · 查看依据</button>
           <view class="natal-data-slot">
-            <NatalDetails :chart="chart" :pane="pane" :selection="detailPlanet" @inspect="detailPlanet = $event" @house="detailHouse = $event" @mark="highlighted = $event" />
+            <NatalDetails :chart="chart" :pane="pane" :selection="detailPlanet" :focus="focusedPlanet" :focused-house="focusedHouse"
+              :aspect-text="source || sample ? true : defaults?.text" @inspect="inspectPlanet" @house="inspectHouse" @mark="highlighted = $event" />
           </view>
         </view>
       </view>
@@ -315,10 +369,11 @@ function showEqual() {
   </view>
   <DetailDialog v-if="zoom && chart" title="放大本命盘" category="本命盘" return-label="返回本命" @close="zoom = false">
     <AstroWheel :planets="chart.planets" :cusps="chart.cusps" :ascendant="chart.ascendant" :midheaven="chart.midheaven"
-      :aspects="chart.aspects" :highlight="highlighted" @planet="zoom = false; detailPlanet = $event" @house="zoom = false; detailHouse = $event" />
+      :aspects="chart.aspects" :highlight="highlighted" :selection="focusedPlanet ? { id: focusedPlanet } : undefined" :selected-house="focusedHouse"
+      @planet="zoom = false; inspectPlanet($event)" @house="zoom = false; inspectHouse($event)" />
   </DetailDialog>
   <DetailDialog v-if="detailHouse != null && chart" :title="detailHouse ? '第 ' + detailHouse + ' 宫' : '上升与天顶'"
-    category="本命盘依据" return-label="返回本命" side @close="detailHouse = undefined">
+    category="本命盘依据" return-label="返回本命" @close="detailHouse = undefined">
     <view class="stack">
       <text v-if="detailHouse" class="gold">宫头地心黄经 {{ degreeText(chart.cusps[detailHouse - 1], 6) }}</text>
       <text v-else-if="chart.ascendant != null && chart.midheaven != null" class="gold">
@@ -327,6 +382,7 @@ function showEqual() {
       <text v-if="detailHouse">{{ houseTopics[detailHouse - 1] }}是该宫在传统占星中的观察领域。</text>
       <text v-else>上升对应东方地平线与黄道的交点，天顶对应地方子午圈与黄道的上交点。</text>
       <text class="muted small">{{ houseSystems.find(item => item.value === chart?.house_system)?.label }} · {{ chart.ephemeris_version }} · 角度单位为度</text>
+      <AstroTermNotes :terms="[detailHouse ? 'house:' + detailHouse : undefined, chart.house_system]" />
     </view>
   </DetailDialog>
 </template>
@@ -351,8 +407,8 @@ function showEqual() {
 }
 /* #ifdef H5 */
 @media (min-width: 1000px) {
-  .natal-workspace { grid-template-columns: minmax(230px, .55fr) minmax(0, 1fr); grid-template-areas: "settings main"; grid-template-rows: auto; gap: 16px; }
-  .natal-workspace.with-chart { grid-template-columns: minmax(218px, .57fr) minmax(0, 1fr) minmax(250px, .79fr); grid-template-areas: "settings main inspector"; }
+  .natal-workspace { grid-template-columns: minmax(0, 1fr) minmax(230px, .7fr); grid-template-areas: "main settings"; grid-template-rows: auto; gap: 16px; }
+  .natal-workspace.with-chart { grid-template-columns: minmax(0, 1fr) minmax(250px, .79fr); grid-template-areas: "main inspector" "settings inspector"; }
   .natal-workspace.snapshot-layout { grid-template-columns: minmax(0, 1fr) minmax(250px, .79fr); grid-template-areas: "main inspector"; }
 }
 /* #endif */

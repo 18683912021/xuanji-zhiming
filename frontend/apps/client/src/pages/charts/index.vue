@@ -15,8 +15,9 @@ import MansionWorkspace from './MansionWorkspace.vue'
 import AdvancedWorkspace from './AdvancedWorkspace.vue'
 import ZiweiWorkspace from './ZiweiWorkspace.vue'
 import SynastryWorkspace from './SynastryWorkspace.vue'
+import AstroTermNotes from './AstroTermNotes.vue'
 import { natalAtlas } from './astroKnowledge'
-import { apiMessage, live, requestId, restoreIdentity } from '../../shared/api'
+import { apiMessage, identity, live, requestId, restoreIdentity } from '../../shared/api'
 import { birthInput } from '../../features/account/birth'
 import { astroDisplay, baziProfileLongitude, birthCities, parseLongitude } from '../../features/charts/astro'
 import { refreshBirthProfiles, savedProfiles, type BirthProfile } from '../../features/account/state'
@@ -24,7 +25,10 @@ import BirthProfilePicker from '../../features/account/BirthProfilePicker.vue'
 import ProfileRequired from '../../features/account/ProfileRequired.vue'
 import { openChartProfileEditor } from '../../features/account/profileFlow'
 import { collectionDestination } from '../../features/catalog/tools'
-import { baziBoundaryChoices, baziGender, baziStemRelation, calculateBazi, pillarKeys } from '../../features/charts/bazi'
+import { concernReturn, findConcern } from '../../features/catalog/concerns'
+import { reportReturn } from '../../features/ai/reportThemes'
+import { baziBoundaryChoices, baziClockConvention, baziGender, baziStemRelation, calculateBazi, pillarKeys } from '../../features/charts/bazi'
+import { advancedRouteQuery } from '../../features/charts/advancedAstro'
 import BaziBackdrop from './BaziBackdrop.vue'
 import BaziStudyWorkspace from './BaziStudyWorkspace.vue'
 import BaziWorkspace from './BaziWorkspace.vue'
@@ -38,7 +42,7 @@ import {
   fixtureSeed,
 } from '../../features/charts/fixtures'
 import { createReading, fetchReading, loadReadingSummaries, performReading, readings, removeReading, type Reading, type ReadingSection } from '../../features/divination/records'
-import { confirmAction, decodeRouteValue, destination, go, toast, type Query } from '../../shared/navigation'
+import { back, confirmAction, decodeRouteValue, destination, go, toast, type Query } from '../../shared/navigation'
 import { dateKey, localStore, offsetDate, parseDate } from '../../shared/storage'
 
 const titles: Record<string, string> = {
@@ -58,6 +62,7 @@ const titles: Record<string, string> = {
 }
 const query = ref<Query>({})
 const view = computed(() => (query.value.view && Object.prototype.hasOwnProperty.call(titles, query.value.view) ? query.value.view : 'bazi'))
+const advancedQuery = computed(() => advancedRouteQuery(query.value))
 const routeLoaded = ref(false)
 let pageScroll = 0
 const currentScroll = () => pageScroll
@@ -65,14 +70,30 @@ const western = ref<InstanceType<typeof WesternWorkspace>>()
 onPageScroll(({scrollTop}) => { pageScroll = scrollTop; western.value?.updateScroll(scrollTop) })
 const studyRoute = computed(() => ['bazi','match-bazi'].includes(view.value) || (view.value==='cycles' && !query.value.source))
 const pairRoute = computed(() => ['match', 'match-astro'].includes(view.value))
+const legacyRecord = computed(() => view.value === 'match' ? readings.state.value.find(item =>
+  item.kind.startsWith('match') && item.id === (query.value.snapshot || query.value.record || query.value.id)) : undefined)
+const legacySample = computed(() => view.value === 'match' && !legacyRecord.value && !query.value.snapshot && !query.value.record && !query.value.share
+  && (query.value.sample === '1' || query.value.example === '1' || (!query.value.id && !query.value.second)))
+const pairQuery = computed(() => view.value === 'match' && query.value.record ? { ...query.value, snapshot: query.value.record } : query.value)
 const settings = localStore('chart-settings', { ...baseSettings })
 const edits = ref({ ...settings.state.value })
 const baziSettings = computed(() => view.value === 'settings' && query.value.scope === 'bazi')
-const chartCollection = computed(() => query.value.daily === '1' && ['astro', 'transit'].includes(view.value)
-  ? destination('today', 'personal', { date: query.value.date, timezone: query.value.timezone, id: query.value.id, period: query.value.period }) : studyRoute.value ? destination('explore') : collectionDestination(
+const sourceConcern = computed(() => concernReturn(query.value))
+const previousReport = computed(() => reportReturn(query.value))
+const sourceZodiacPair = computed(() => query.value.from === 'zodiac-pair' ? destination('explore', 'compatibility', {
+  first: query.value.firstSign, second: query.value.secondSign,
+}) : undefined)
+const westernSettingsSource = computed(() => view.value === 'settings' && query.value.from === 'western'
+  ? destination('charts', 'astro', { ...query.value, from: undefined, view: undefined }) : undefined)
+const skySource = computed(() => query.value.from === 'today-sky'
+  ? destination('today', 'star', { date: query.value.date, timezone: query.value.timezone, event: query.value.event }) : undefined)
+const chartCollection = computed(() => sourceConcern.value || sourceZodiacPair.value || (view.value === 'advanced' && advancedQuery.value.snapshot ? destination('account', 'records')
+  : query.value.daily === '1' && ['astro', 'transit'].includes(view.value)
+  ? destination('today', 'personal', { date: query.value.date, timezone: query.value.timezone, id: query.value.id,
+    period: query.value.period, event: query.value.event, sample: query.value.sample }) : westernSettingsSource.value || skySource.value || (studyRoute.value ? destination('explore') : collectionDestination(
   ['bazi', 'cycles', 'match-bazi'].includes(view.value) || baziSettings.value ? 'bazi'
     : ['ziwei', 'mansion'].includes(view.value) ? 'eastern' : 'astrology',
-))
+))))
 const settingsBoundary = computed(() => edits.value.lateZi ? 'late' : edits.value.splitZi ? 'split' : 'midnight')
 const firstOverride = ref('')
 const secondOverride = ref('')
@@ -94,6 +115,13 @@ const chartType = ref(astroTypes[0]!)
 const timePoint = ref(dateKey())
 const schedule = ref('流年')
 const known = ref('')
+const atlasSearch = ref('')
+const atlasMatches = computed(() => {
+  const search = atlasSearch.value.trim().toLowerCase().replace(/\s+/g, '')
+  return natalAtlas.filter(group => search || group.id === known.value).map(group => ({ ...group,
+    rows: search ? group.rows.filter(row => [group.title, row.id, row.title, row.body].join(' ').toLowerCase().replace(/\s+/g, '').includes(search)) : group.rows,
+  })).filter(group => group.rows.length)
+})
 const dual = ref(false)
 const error = ref('')
 const pending = ref(false)
@@ -132,15 +160,20 @@ const periodNames = cycleTypes.slice(1)
 
 onLoad(async (value) => {
   query.value = { ...value, timezone: decodeRouteValue(value?.timezone), instant: decodeRouteValue(value?.instant),
-    time: decodeRouteValue(value?.time) }
+    time: decodeRouteValue(value?.time), period: decodeRouteValue(value?.period) }
   routeLoaded.value = true
-  if (studyRoute.value) { uni.setNavigationBarTitle({ title: '八字运势' }); return }
-  if (pairRoute.value || ['astro', 'mansion'].includes(view.value)) return
+  if (studyRoute.value) {
+    uni.setNavigationBarTitle({ title: view.value === 'match-bazi' || query.value.chapter === 'relations' ? '八字合盘' : '八字运势' })
+    return
+  }
+  if (pairRoute.value || ['astro', 'transit', 'mansion', 'advanced', 'ziwei'].includes(view.value)) return
   if (view.value === 'history') { await loadMatchHistory(); return }
   if (view.value === 'cycles' && query.value.date && /^\d{4}-\d{2}-\d{2}$/.test(query.value.date)
     && dateKey(parseDate(query.value.date)) === query.value.date) timePoint.value = query.value.date
   if (view.value === 'cycles' && query.value.period && cycleTypes.includes(query.value.period))
     schedule.value = query.value.period
+  if (view.value === 'cycles' && query.value.time && /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(query.value.time))
+    cycleClock.value = query.value.time.slice(0, 5)
   if (live && (query.value.id || ['bazi', 'match-bazi', 'cycles', 'astro', 'match', 'match-astro', 'ziwei'].includes(view.value))) {
     await restoreIdentity()
     await refreshBirthProfiles().catch(() => undefined)
@@ -158,7 +191,7 @@ onLoad(async (value) => {
       cycleLoading.value = false
     }
   }
-  if (view.value === 'knowledge') known.value = query.value.topic || 'planet'
+  if (view.value === 'knowledge') known.value = natalAtlas.find(group => group.id === query.value.topic)?.id || 'planet'
 })
 
 function editChartProfile(id?: string) {
@@ -272,9 +305,12 @@ const secondData = computed(() =>
   secondProfile.value && chartFixture(fixtureSeed(secondProfile.value.date + chartType.value), settings.state.value.extras),
 )
 const firstBazi = computed(() => firstProfile.value && calculateSource(firstProfile.value))
-const cycleOrigin = computed(() => query.value.source
-  ? readings.state.value.find((item) => item.id === query.value.source)?.bazi
-  : firstBazi.value)
+const cycleRecord = computed(() => readings.state.value.find((item) => item.id === query.value.source))
+const cycleOrigin = computed(() => query.value.source ? cycleRecord.value?.bazi : firstBazi.value)
+const currentCycleProfile = computed(() => {
+  const id = query.value.id || cycleRecord.value?.source?.query?.id
+  return savedProfiles.value.find(item => item.id === id)?.id
+})
 const cycleIndex = computed(() => periodNames.indexOf(schedule.value))
 const majorCycles = computed(() => cycleOrigin.value?.majorCycles)
 const majorAt = computed(() => timePoint.value + ' ' + cycleClock.value + ':00')
@@ -294,22 +330,55 @@ const cycleTenGod = computed(() => cycleOrigin.value?.dayMaster && selectedCycle
   : undefined)
 const matchHistory = computed(() => readings.state.value.filter(item => !item.online && item.kind.startsWith('match')))
 const pairHistory = ref<Reading[]>([])
+const historyKind = ref<'match-astro' | 'match-bazi' | 'local'>('match-astro')
+const historyMethods = [{ id: 'match-astro', label: '西洋比较盘' }, { id: 'match-bazi', label: '八字合盘' }, { id: 'local', label: '本机历史' }] as const
 const historyOffset = ref<number | null>(null)
 const historyPending = ref(false)
 const historyError = ref('')
+let historyLoad = 0
 const useText = computed(() => settings.state.value.text)
+const settingsHouse = computed(() => ({ 普拉西德: 'placidus', 等宫制: 'equal', 整宫制: 'whole_sign' }[edits.value.house]))
 
 async function loadMatchHistory(append = false) {
-  if (historyPending.value || (append && historyOffset.value === null)) return
+  const kind = historyKind.value
+  if (kind === 'local' || (append && (historyPending.value || historyOffset.value === null))) return
+  const run = ++historyLoad
   historyPending.value = true
   historyError.value = ''
   try {
     await restoreIdentity()
-    const page = await loadReadingSummaries({ kind: 'match-astro', saved: true, limit: 30, offset: append ? historyOffset.value! : 0 })
+    const page = await loadReadingSummaries({ kind, saved: true, limit: 30, offset: append ? historyOffset.value! : 0 })
+    if (run !== historyLoad) return
     pairHistory.value = append ? [...pairHistory.value, ...page.items] : page.items
     historyOffset.value = page.next
-  } catch (cause) { historyError.value = apiMessage(cause) }
-  finally { historyPending.value = false }
+  } catch (cause) { if (run === historyLoad) historyError.value = apiMessage(cause) }
+  finally { if (run === historyLoad) historyPending.value = false }
+}
+
+function selectHistory(kind: typeof historyKind.value) {
+  historyLoad++
+  historyKind.value = kind
+  pairHistory.value = []
+  historyPending.value = false
+  historyOffset.value = null
+  historyError.value = ''
+  void loadMatchHistory()
+}
+
+watch(() => identity.value?.id, (next, previous) => {
+  if (view.value === 'history' && previous && next !== previous) selectHistory(historyKind.value)
+})
+
+function deleteMatch(item: Reading) {
+  const message = item.online ? '删除个人记录，并使基于这条记录的公开链接失效。' : '删除这条本机合盘记录。'
+  confirmAction('删除个人记录', message, async () => {
+    try {
+      if (await removeReading(item.id) && item.online) {
+        pairHistory.value = pairHistory.value.filter(row => row.id !== item.id)
+        await loadMatchHistory()
+      }
+    } catch (cause) { toast(apiMessage(cause)) }
+  })
 }
 
 function advance(amount: number) {
@@ -362,7 +431,11 @@ function saveSettings() {
   if (!edits.value.orb.trim() || !Number.isFinite(orb) || orb < min || orb > max) {
     return toast('容许度请填 ' + min + '–' + max + '°。')
   }
-  if (settings.write({ ...edits.value })) toast('排盘设置已保存。')
+  const { preset, zodiac, house, extras, text, orb: westernOrb } = edits.value
+  if (settings.write({ ...settings.state.value, preset, zodiac, house, extras, text, orb: westernOrb })) {
+    toast('排盘设置已保存。')
+    if (westernSettingsSource.value) void back(westernSettingsSource.value)
+  }
 }
 
 function selectBoundary(value: string) {
@@ -378,7 +451,9 @@ function jumpToToday() {
 
 <template>
   <AppShell section="charts" :title="studyRoute ? undefined : baziSettings ? '八字生辰设置' : titles[view]"
-    :back-to="chartCollection" detail>
+    :back-to="previousReport || chartCollection" :back-label="previousReport ? '返回报告预览' : sourceConcern ? '返回' + findConcern(query.topic)?.title
+      : sourceZodiacPair ? '返回星座配对' : view === 'advanced' && advancedQuery.snapshot ? '返回体验记录'
+        : westernSettingsSource ? '返回西洋星盘' : skySource ? '返回当日星象' : query.daily === '1' ? '返回个人每日' : undefined" detail>
     <template v-if="['bazi', 'match-bazi', 'cycles', 'astro', 'advanced', 'knowledge', 'transit', 'mansion', 'ziwei'].includes(view) || baziSettings || pairRoute" #backdrop>
       <view v-if="['astro', 'advanced', 'knowledge', 'transit'].includes(view) || pairRoute" class="natal-backdrop"><SceneImage scene="natal" /></view>
       <view v-else-if="view === 'ziwei'" class="natal-backdrop"><SceneImage scene="ziwei" /></view>
@@ -395,7 +470,7 @@ function jumpToToday() {
       <WesternWorkspace v-if="routeLoaded" ref="western" :query="query" :defaults="settings.state.value" />
     </template>
     <template v-else-if="view === 'advanced'">
-      <AdvancedWorkspace v-if="routeLoaded" :key="query.snapshot || [query.method, query.id, query.second].join(':')" :query="query" />
+      <AdvancedWorkspace v-if="routeLoaded" :key="JSON.stringify(advancedQuery)" :query="advancedQuery" />
     </template>
     <template v-else-if="view === 'mansion'">
       <MansionWorkspace v-if="routeLoaded" :query="query" />
@@ -404,8 +479,25 @@ function jumpToToday() {
       <ZiweiWorkspace v-if="routeLoaded" :key="query.snapshot || query.id || query.sample || 'natal'" :query="query" />
     </template>
     <template v-else-if="pairRoute">
-      <SynastryWorkspace v-if="routeLoaded" :key="query.snapshot || [view, query.id, query.second, query.resume].join(':')"
-        class="content-width" :query="query" :settings="settings.state.value" />
+      <view v-if="legacySample" class="content-width panel stack">
+        <text class="gold small">公开示例 · 旧版缘分合盘</text>
+        <text class="panel-head">小岑 × 阿禾</text>
+        <text>以两份示例档案体验关系对照。可以先谈一件最近需要配合的事，再打开双方盘面核对依据。</text>
+        <view class="actions">
+          <NavLink class="btn primary" :to="destination('charts', 'bazi', { chapter: 'relations', sample: '1', members: 'sample-a~sample-b' })">看这对示例的八字关系</NavLink>
+          <NavLink class="btn" :to="destination('charts', 'match-astro')">用自己的档案做西洋比较</NavLink>
+          <NavLink class="link" :to="destination('charts', 'history')">合盘历史</NavLink>
+        </view>
+      </view>
+      <view v-else-if="view === 'match' && (query.share || (legacyRecord && legacyRecord.kind !== 'match-astro') || (legacyRecord && !legacyRecord.online))" class="content-width panel stack">
+        <text class="gold small">{{ query.share ? '公开分享 · 旧版缘分合盘' : '历史记录 · 旧版缘分合盘' }}</text>
+        <text class="panel-head">{{ legacyRecord?.topic || legacyRecord?.summary || legacyRecord?.title || '缘分合盘分享' }}</text>
+        <text v-if="legacyRecord" class="muted">{{ legacyRecord.date }} · {{ legacyRecord.title }}</text>
+        <NavLink class="btn primary" :to="query.share ? destination('account', 'share', { id: query.share }) : destination('account', 'result', { id: legacyRecord?.id })">打开原记录</NavLink>
+        <NavLink class="link" :to="destination('charts', 'match-astro')">新建西洋比较盘</NavLink>
+      </view>
+      <SynastryWorkspace v-else-if="routeLoaded" :key="pairQuery.snapshot || [view, query.id, query.second, query.resume].join(':')"
+        class="content-width" :query="legacyRecord?.online ? { ...pairQuery, snapshot: legacyRecord.id } : pairQuery" :settings="settings.state.value" />
     </template>
     <view v-else class="content-width stack">
       <view v-if="baziSettings" class="panel stack">
@@ -416,22 +508,18 @@ function jumpToToday() {
           <text>默认采用真太阳时（近似）</text>
           <AppSwitch label="默认采用真太阳时" :checked="edits.solar" @change="edits.solar = $event" />
         </view>
-        <text class="notice">定年月柱始终按交节时刻。真太阳时用于日柱、时柱，需要出生地经度。</text>
+        <text class="notice">子时口径和真太阳时会影响日柱与时柱，年月柱按交节时刻。经度取自档案中确认的出生城市或手动录入。保存后，用于新算的八字，历史盘沿用保存时的口径。</text>
         <view class="actions">
           <button class="btn primary" @tap="saveSettings">保存设置</button>
           <button class="btn" @tap="selectBoundary('midnight'); edits.solar = false">恢复默认</button>
         </view>
       </view>
       <template v-else-if="view === 'settings'">
-        <view class="panel stack">
+        <view class="panel stack western-settings">
           <text class="panel-head">星盘显示与排盘口径</text>
+          <text class="muted">黄道制影响星座位置，宫位制影响宫头和落宫，容许度决定哪些角距计入相位。用于新算的本命和比较盘，已保存的快照按原口径读取。</text>
           <view class="cols-2"
             ><SelectField
-              v-model="edits.preset"
-              label="预设"
-              :options="['现代', '古典'].map((value) => ({ value, label: value }))"
-            />
-            <SelectField
               v-model="edits.zodiac"
               label="黄道制"
               :options="['回归黄道', '恒星黄道'].map((value) => ({ value, label: value }))"
@@ -450,6 +538,7 @@ function jumpToToday() {
             ><text>显示小行星与虚点</text
             ><AppSwitch label="显示小行星与虚点" :checked="edits.extras" @change="edits.extras = $event"
           /></view>
+          <AstroTermNotes :terms="[edits.zodiac === '恒星黄道' ? 'sidereal' : 'tropical', settingsHouse, 'aspect:90']" />
           <view class="switch-row"
             ><text>显示相位文字</text
             ><AppSwitch label="显示相位文字" :checked="edits.text" @change="edits.text = $event"
@@ -461,59 +550,38 @@ function jumpToToday() {
         </view>
       </template>
       <template v-else-if="view === 'knowledge'">
-        <view class="workspace"
-          ><view class="panel stack">
-            <button
-              v-for="item in natalAtlas"
-              :key="item.id"
-              class="btn"
-              :class="{ primary: known === item.id }"
-              @tap="known = item.id"
-            >
-              {{ item.title }}
-            </button> </view
-          ><view
-            v-for="item in natalAtlas.filter((item) => item.id === known)"
-            :key="item.id"
-            class="panel stack"
-          >
-            <text class="panel-head">{{ item.title }}</text
-            ><view v-for="row in item.rows" :key="row.title" class="stack atlas-entry"><text class="gold">{{ row.title }}</text><text>{{ row.body }}</text></view>
-            <view class="actions"
-              ><NavLink class="btn" :to="destination('charts', 'astro')">打开本命盘</NavLink
-              ><NavLink class="btn" :to="destination('ai', 'new', { role: 'astrologer' })"
-                >询问 AI 占星师</NavLink
-              ></view
-            >
-          </view></view
-        >
+        <view class="panel stack">
+          <input v-model="atlasSearch" class="field" type="text" maxlength="64" aria-label="搜索星盘术语" placeholder="搜索星盘术语" />
+          <view class="chips">
+            <button v-for="item in natalAtlas" :key="item.id" class="chip" :class="{ selected: !atlasSearch && known === item.id }"
+              @tap="known = item.id; atlasSearch = ''">{{ item.title }}</button>
+          </view>
+        </view>
+        <view v-for="item in atlasMatches" :key="item.id" class="panel stack">
+          <text class="panel-head">{{ item.title }}</text>
+          <view v-for="row in item.rows" :key="row.id" class="stack atlas-entry"><text class="gold">{{ row.title }}</text><text>{{ row.body }}</text></view>
+        </view>
+        <text v-if="!atlasMatches.length" class="notice" role="status">未找到相关术语。</text>
+        <view class="actions"><NavLink class="btn" :to="destination('charts', 'astro')">打开本命盘</NavLink><NavLink class="link" :to="destination('ai', 'new', { role: 'astrologer' })">问观澜（AI 星盘）</NavLink></view>
       </template>
       <template v-else-if="view === 'history'">
         <view class="panel stack">
-          <SectionHeading title="已保存的比较盘" :to="destination('charts', 'match-astro')" action="新建比较盘" />
-          <NavLink v-for="item in pairHistory" :key="item.id" class="row-link pair-history"
-            :to="destination('charts', 'match-astro', { snapshot: item.id })">
-            <text>{{ item.summary || item.title }}</text><text class="muted small">{{ item.date }}</text>
-          </NavLink>
-          <view v-for="item in matchHistory" :key="item.id" class="row">
-            <NavLink class="link" :to="destination('account', 'result', { id: item.id })"
-              >{{ item.title }} · {{ item.topic }}（本机历史）</NavLink
-            >
-            <button
-              class="link"
-              @tap="
-                confirmAction('删除合盘', '删除这条本机合盘记录。', () =>
-                  removeReading(item.id).catch((cause) => toast(apiMessage(cause))),
-                )
-              "
-            >
-              删除
-            </button>
+          <SectionHeading title="已保存的合盘" :to="destination('charts', 'match-astro')" action="新建比较盘" />
+          <view class="chips">
+            <button v-for="method in historyMethods" :key="method.id" class="chip" :class="{ selected: historyKind === method.id }" @tap="selectHistory(method.id)">{{ method.label }}</button>
+          </view>
+          <view v-for="item in historyKind === 'local' ? matchHistory : pairHistory" :key="item.id" class="row pair-history">
+            <NavLink class="stack" :to="item.online && item.kind === 'match-astro' ? destination('charts', 'match-astro', { snapshot: item.id }) : destination('account', 'result', { id: item.id })">
+              <text>{{ item.summary || item.topic || item.title }}</text>
+              <text class="muted small">{{ item.title }} · {{ item.date }}<text v-if="item.online && item.topic"> · {{ item.topic }}</text></text>
+            </NavLink>
+            <button class="link" @tap="deleteMatch(item)">删除个人记录</button>
           </view>
           <view v-if="historyError" class="notice error"><text>{{ historyError }}</text> <button class="link" @tap="loadMatchHistory()">重试</button></view>
           <text v-else-if="historyPending" class="muted" role="status">正在读取合盘历史…</text>
-          <text v-else-if="!pairHistory.length && !matchHistory.length" class="muted">还没有保存合盘。</text>
+          <text v-else-if="!(historyKind === 'local' ? matchHistory : pairHistory).length" class="muted">这里还没有保存的合盘。</text>
           <button v-if="historyOffset !== null" class="btn" :disabled="historyPending" @tap="loadMatchHistory(true)">加载更多</button>
+          <NavLink class="link" :to="destination('account', 'shares')">管理或撤销公开分享</NavLink>
         </view>
       </template>
       <template v-else>
@@ -655,6 +723,10 @@ function jumpToToday() {
               <text class="panel-head"
                 >{{ schedule }} · {{ timePoint }}{{ schedule === '流时' ? ' ' + cycleClock : '' }}</text
               >
+              <text v-if="query.source && cycleOrigin" class="muted small">
+                历史流盘 · {{ baziClockConvention(cycleOrigin.lateZi, cycleOrigin.splitZi) }}
+                · {{ cycleOrigin.solarTime ? '真太阳时（近似） · 经度 ' + cycleOrigin.longitude + '°' : '当地钟表时间' }}
+              </text>
               <text v-if="cycleLoading" class="muted">正在读取原命盘…</text>
               <text v-else-if="!cycleOrigin" class="muted">{{ error || '请核对出生档案，或从八字命盘结果进入。采用真太阳时时需填写出生地经度。' }}</text>
               <template v-else-if="schedule === '大运'">
@@ -701,8 +773,10 @@ function jumpToToday() {
               <NavLink v-if="query.source && cycleOrigin" class="btn" :to="destination('account', 'result', { id: query.source })">
                 查看原命盘
               </NavLink>
+              <NavLink v-if="query.source && !cycleLoading" class="btn primary"
+                :to="destination('charts', 'bazi', { chapter: 'annual', id: currentCycleProfile })">按当前资料看</NavLink>
               <NavLink
-                v-else-if="cycleOrigin"
+                v-else-if="!query.source && cycleOrigin"
                 class="btn primary"
                 :to="destination('today', 'personal', { id: first, date: timePoint })"
                 >查看个人运势</NavLink

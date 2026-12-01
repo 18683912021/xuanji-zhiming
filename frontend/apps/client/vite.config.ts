@@ -56,7 +56,7 @@ export default defineConfig((): UserConfig => {
     define: miniProgram ? {} : { __TAROT_DECK_REVISION__: JSON.stringify(tarotDeckRevision()) },
     publicDir: miniProgram ? false : sharedAssets,
     server: { proxy, fs: { allow: [searchForWorkspaceRoot(process.cwd()),
-      ...['tarot_catalog.json', 'daily_tarot_editorial.json', 'light_catalog.json', 'personality_v1.json'].map(name => fileURLToPath(new URL('../../../backend/app/readings/' + name, import.meta.url))),
+      ...['tarot_catalog.json', 'daily_tarot_editorial.json', 'light_catalog.json', 'oracle_catalog.json', 'personality_v1.json'].map(name => fileURLToPath(new URL('../../../backend/app/readings/' + name, import.meta.url))),
     ] } },
     preview: { proxy },
   }

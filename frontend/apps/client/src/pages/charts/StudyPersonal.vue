@@ -4,9 +4,10 @@ import BaziBoard from '../../features/charts/BaziBoard.vue'
 import BaziPicker from './BaziPicker.vue'
 import StudyCard from './StudyCard.vue'
 import { pillarKeys, projectBazi } from '../../features/charts/bazi'
+import { placePrecision } from '../../features/charts/chartBirth'
 import { topics, type Insight, type Study } from '../../features/charts/study'
 
-const props = defineProps<{ result: Study; topic: string; detailed: boolean; sample?: boolean }>()
+const props = defineProps<{ result: Study; topic: string; detailed: boolean; sample?: boolean; editable?: boolean }>()
 defineEmits<{ inspect: [Insight]; topic: [string]; year: [number]; cycle: [string]; edit: []; 'toggle-detail': [] }>()
 const fullTimeline = ref(false)
 const member = computed(() => props.result.members[0]!)
@@ -37,10 +38,6 @@ const mainInsight = computed(() => {
   }
   return result.cards[0]
 })
-const dayMaster = computed(() => {
-  const day = chart.value.day_master
-  return day ? day + (chart.value.pillars.day?.elements.charAt(0) || '') : '待确认'
-})
 const known = computed(() => pillarKeys.filter(key => chart.value.pillars[key]).length)
 const expandedStages = ref<string[]>([])
 function toggleStage(start: string) {
@@ -61,10 +58,10 @@ function relevant(cards: Insight[]) {
   const selected = cards.filter((c) => c.id === props.topic || c.id.endsWith('-' + props.topic))
   return selected.length ? selected : cards.filter((c) => c.id === 'known' || c.id.endsWith('-partial'))
 }
-const natal = computed(() =>
-  props.result.chapter === 'decade' ? props.result.cards.filter(item => item.id !== mainInsight.value?.id)
-    : relevant(props.result.cards).filter(item => item.id !== mainInsight.value?.id),
-)
+const technicalCards = computed(() => props.result.chapter === 'natal'
+  ? props.result.cards.filter(item => ['strength', 'pattern', 'elements'].includes(item.id)) : [])
+const natal = computed(() => relevant(props.result.cards).filter(item =>
+  item.id !== mainInsight.value?.id && !technicalCards.value.includes(item)))
 const segments = computed(() => props.result.segments.map(s => {
   const summary = s.cards.find(item => item.id.endsWith('-overview') || item.id.endsWith('-partial'))
   return { ...s, summary, cards: relevant(s.cards).filter(item => item.id !== summary?.id) }
@@ -75,6 +72,14 @@ const missing = computed(() =>
     .map((k) => pillarNames[pillarKeys.indexOf(k)])
     .join('、'),
 )
+const precisionNotice = computed(() => {
+  if (chart.value.time_precision === 'unknown') {
+    return '时辰待补，' + (known.value ? '目前可看 ' + known.value + ' 柱。' : '需要确认出生时段后才能定柱。')
+  }
+  if (missing.value) return missing.value + '跨越计算边界，目前可看 ' + known.value + ' 柱。'
+  if (props.result.chapter === 'decade' && chart.value.major_cycles?.status === 'need_gender') return '补充性别后可确定大运顺逆。'
+  return ''
+})
 const candidates = computed(() =>
   (chart.value.candidate_periods || []).map((row) => ({
     start: row.start.replace('T', ' '),
@@ -87,43 +92,46 @@ const candidates = computed(() =>
 )
 </script>
 <template>
-  <view class="personal-result">
+  <view class="personal-result" :class="{ 'with-detail': detailed }">
     <view class="section-head">
-      <text class="kicker">{{ sample ? '示例 · ' : '' }}{{ member.name }}</text>
+      <text class="kicker">{{ sample ? '公开示例 · ' : '' }}{{ member.name }}</text>
       <text class="section-title">{{ result.year ? result.year + ' 年 · ' + result.annual + '流年' : result.title }}</text>
     </view>
-    <view class="personal-brief">
-      <view class="brief-master">
-        <text class="kicker">日主</text><text class="brief-stem">{{ dayMaster }}</text>
-        <text class="range">{{ known ? '可确认 ' + known + ' 柱' : '柱位待确认' }}</text>
-      </view>
+    <view class="reading-intro">
       <view v-if="mainInsight" class="brief-copy">
         <text class="brief-title">{{ mainInsight.title }}</text>
         <text>{{ mainInsight.text }}</text>
+        <text class="brief-advice">{{ mainInsight.advice }}</text>
         <view class="brief-actions">
-          <button class="minor" aria-haspopup="dialog" @tap="$emit('inspect', mainInsight)">查看本段依据</button>
-          <button class="minor mobile-detail" :aria-expanded="detailed" @tap="$emit('toggle-detail')">
+          <button class="minor" role="button" tabindex="0" aria-haspopup="dialog" @tap="$emit('inspect', mainInsight)"
+            @keydown.enter.prevent="$emit('inspect', mainInsight)" @keydown.space.prevent="$emit('inspect', mainInsight)">查看本段依据</button>
+          <button class="minor" :aria-expanded="detailed" @tap="$emit('toggle-detail')">
             {{ detailed ? '收起详版' : '查看详版' }}
           </button>
         </view>
-        <text class="brief-advice">{{ mainInsight.advice }}</text>
+      </view>
+      <text v-if="result.chapter === 'annual' && result.segments.length > 1" class="range">
+        这一年跨 {{ result.segments.length }} 个运段。以各段交运日期分别核对。
+      </text>
+      <view v-if="precisionNotice" class="gap-note">
+        <text>{{ precisionNotice }}</text>
+        <button v-if="editable" class="minor" @tap="$emit('edit')">补充档案</button>
       </view>
     </view>
-    <text v-if="result.chapter === 'annual' && result.segments.length > 1" class="range">
-      这一年跨 {{ result.segments.length }} 个运段。以各段交运日期分别核对。
-    </text>
-    <view v-if="missing || chart.major_cycles?.status === 'need_gender'" class="gap-note"
-      ><text>{{ missing ? missing + '待定，先读可确认的柱位。' : '大运顺逆所需的性别待补。' }}</text
-      ><button class="minor" @tap="$emit('edit')">补充档案</button></view
-    >
-    <template v-if="result.chapter === 'natal'">
-      <view class="four-pillars">
-        <view v-for="(key, i) in pillarKeys" :key="key" class="pillar"
-          ><text>{{ pillarNames[i] }}</text
-          ><text>{{ chart.pillars[key]?.ganzhi || '待定' }}</text></view
-        >
+    <view v-if="detailed" class="detailed-board">
+      <text class="segment-title">四柱与计算口径</text>
+      <BaziBoard :key="member.id + result.version" :reading="board" />
+      <text v-if="chart.longitude != null" class="range">
+        经度 {{ chart.longitude }}° · {{ chart.place_source ? placePrecision(chart.place_source) : '本次计算输入' }}
+        {{ chart.place_source?.version || '' }}
+      </text>
+      <view v-for="c in candidates" :key="c.start" class="candidate">
+        <text>{{ c.start }} 至 {{ c.end }} 前</text><text>{{ c.text }}</text>
       </view>
-    </template>
+      <text class="range">规则版本 {{ result.version }} · 候选时段按出生地钟表时间，交节和运段按北京时间对照</text>
+      <StudyCard v-for="item in technicalCards" :key="item.id" :insight="item" @inspect="$emit('inspect', $event)" />
+    </view>
+    <view class="reading-followup">
     <template v-if="result.chapter === 'decade'">
       <view v-if="cycles.length" class="timeline">
         <button
@@ -140,7 +148,7 @@ const candidates = computed(() =>
                 ? '下一步大运'
                 : '运柱'
           }}</text>
-          <text>{{ p.ganzhi }}</text><text>{{ p.start.slice(0, 10) }} 起</text>
+          <text>{{ p.ganzhi }}</text><text>{{ p.start.slice(0, 10) }} 至 {{ p.end.slice(0, 10) }}</text>
         </button>
       </view>
       <view v-if="result.next_insight && result.period?.start !== nextCycle?.start" class="candidate next-brief">
@@ -199,14 +207,6 @@ const candidates = computed(() =>
         今年
       </button>
     </view>
-    <view v-if="detailed || candidates.length" class="detailed-board">
-      <text class="segment-title">{{ detailed ? '四柱与计算口径' : '可能的交节或换日分段' }}</text>
-      <BaziBoard v-if="detailed" :key="member.id + result.version" :reading="board" />
-      <view v-for="c in candidates" :key="c.start" class="candidate"
-        ><text>{{ c.start }} 至 {{ c.end }} 前</text><text>{{ c.text }}</text></view
-      >
-      <text class="range">规则版本 {{ result.version }} · 候选时段按出生地钟表时间，交节和运段按北京时间对照</text>
-    </view>
     <view v-if="result.chapter !== 'decade'" class="topic-row" aria-label="阅读维度">
       <button
         v-for="t in topics"
@@ -237,12 +237,15 @@ const candidates = computed(() =>
         >现有柱位不足以展开这一维度。可补充档案，或切回「全部」查看已知依据。</text
       >
     </template>
+    </view>
   </view>
 </template>
 <style scoped>
 .personal-result,
 .section-head,
 .detailed-board,
+.reading-intro,
+.reading-followup,
 .period-info,
 .candidate {
   display: flex;
@@ -250,19 +253,23 @@ const candidates = computed(() =>
   gap: 8px;
   min-width: 0;
 }
-.personal-brief { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 16px; align-items: start; padding: 13px; background: #35253b; border: 1px solid #b7955e62; border-radius: 10px; }
-.brief-master, .brief-copy { display: grid; gap: 4px; }
+.brief-copy { display: grid; gap: 6px; padding: 13px; background: #35253b; border: 1px solid #b7955e62; border-radius: 10px; }
 .brief-copy .minor { justify-self: start; }
-.brief-stem { color: #f8d89d; font: 650 clamp(27px, 3vw, 42px)/1.2 var(--serif); }
 .brief-title { color: #f8e2ba; font-weight: 650; }
 .next-brief .minor { align-self: start; }
 .brief-advice { color: #d8c6df; font-size: 13px; }
 .brief-actions { display:flex; flex-wrap:wrap; gap:6px; }
-.mobile-detail { display:none; }
-@media (max-width: 767px) {
-  .personal-brief { grid-template-columns: minmax(0, 1fr); gap: 7px; }
-  .brief-master { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; }
-  .mobile-detail { display:inline-flex; }
+@media (min-width: 1220px) {
+  .personal-result.with-detail {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr);
+    align-items: start;
+    gap: 12px 20px;
+  }
+  .with-detail .section-head { grid-column: 1 / -1; }
+  .with-detail .reading-followup { grid-column: 1; }
+  .with-detail .detailed-board { grid-column: 2; grid-row: 2 / span 2; }
 }
 .section-head {
   margin-bottom: 12px;
@@ -281,14 +288,12 @@ const candidates = computed(() =>
   color: #fff2d9;
   text-shadow: 0 2px 12px #170d1e;
 }
-.four-pillars,
 .timeline {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(142px, 1fr));
   gap: 9px;
   margin-bottom: 8px;
 }
-.pillar,
 .cycle-item {
   display: flex;
   flex-direction: column;
@@ -301,14 +306,10 @@ const candidates = computed(() =>
   color: #d7c5d9;
   font-size: 13px;
 }
-.pillar text:last-child,
 .cycle-item text:nth-child(2) {
   font-size: 25px;
   color: #ebd19a;
   font-family: serif;
-}
-.timeline {
-  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
 }
 .cycle-item.active,
 .minor.active {

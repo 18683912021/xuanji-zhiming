@@ -1,60 +1,185 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, shallowRef, watch } from 'vue'
 import AppIcon from '../../components/AppIcon.vue'
+import ArtworkThumbnail from '../../components/ArtworkThumbnail.vue'
 import NavLink from '../../components/NavLink.vue'
-import { spreads } from '../divination/tarot'
-import { concernTarotTarget, findConcern } from './concerns'
+import { refreshBirthProfiles, savedProfiles } from '../account/state'
+import { todayClock } from '../calendar/todayClock'
+import { sampleProfiles } from '../charts/study'
+import { comparisonDraft, defaultComparison, type ChoiceComparison } from '../divination/choiceComparison'
+import { useDailyTarot } from '../divination/dailyTarot'
+import { personalityDraft } from '../divination/personality'
+import { loadReadingSummaries, readings, type Reading } from '../divination/records'
+import { dailyTarotText } from '../divination/tarot'
+import { identity, live, restoreIdentity } from '../../shared/api'
+import { reportArtwork } from '../../shared/artwork'
+import { destination, type Destination, type Query } from '../../shared/navigation'
+import { displayDate, localStore } from '../../shared/storage'
+import { findConcern } from './concerns'
 
-const props = defineProps<{ id: string }>()
-const concern = computed(() => findConcern(props.id))
-const spread = computed(() => spreads.find(item => item.id === concern.value?.tarotSpread))
-const covers: Record<string, string> = { love: 'loving-conversation', choices: 'two-choices' }
-const cover = computed(() => covers[props.id] ? '/static/topic-covers/' + covers[props.id] + '.webp' : '')
-const examples: Record<string, string[]> = {
-  love: ['先说出自己在意的具体一件事。', '用开放问题确认对方的顾虑。', '约一个双方都有空的时间聊。'],
-  career: ['列出最近已经做成的一件事。', '区分自己能改变的事和外部限制。', '安排一次小范围的尝试。'],
-  relationships: ['回想对话里的一个具体时刻。', '问清对方听到了什么。', '用一句话说清自己的边界。'],
-  choices: ['列出 A 的实际投入。', '找出 B 最需要补齐的信息。', '用同一个条件比较 A 和 B。'],
-  self: ['记下一次类似感受出现的时间和场景。'],
-  daily: ['选一件能在今晚回看的小行动。'],
+const props = defineProps<{ id: string; activation?: number }>()
+const concern = computed(() => findConcern(props.id)!)
+const relationshipScenes = [{ value: '朋友', label: '朋友' }, { value: '家人', label: '家庭' }, { value: '合作', label: '合作' }]
+const scene = localStore('concern-relationship-scene', '朋友')
+const comparison = comparisonDraft.state
+const { day, timezone: dailyTimezone, daily, record: dailyRecord, action: dailyAction, error: dailyError, reload: reloadDaily } = useDailyTarot(props.id === 'daily')
+const dailyAdvice = computed(() => daily.value?.dailyText?.action
+  || (daily.value?.cards?.[0] ? dailyTarotText(daily.value.cards[0]).action : ''))
+const recentQuiz = shallowRef<{ owner: string; record?: Reading }>()
+const quiz = computed(() => recentQuiz.value && recentQuiz.value.owner === identity.value?.id
+  ? recentQuiz.value.record : readings.state.value.filter(item => item.kind === 'mbti')
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0])
+const workingQuiz = computed(() => personalityDraft.state.value && !personalityDraft.state.value.readingId
+  ? personalityDraft.state.value : undefined)
+const quizAction = computed(() => workingQuiz.value?.phase === 'result' ? '回看本次测验'
+  : workingQuiz.value ? '继续性格测验' : '做一次性格测验')
+const samplePair = { sample: '1', id: sampleProfiles[0]!.id, second: sampleProfiles[1]!.id }
+
+watch(() => props.activation, () => { if (props.id === 'daily') reloadDaily() })
+watch([() => props.activation, () => identity.value?.id], (_current, _previous, onCleanup) => {
+  if (!live) return
+  let active = true
+  onCleanup(() => { active = false })
+  void restoreIdentity().then(async () => {
+    if (!active) return
+    const owner = identity.value?.id
+    if (!owner) return
+    if (props.id !== 'choices') void refreshBirthProfiles().catch(() => undefined)
+    if (props.id !== 'self') return
+    const result = await loadReadingSummaries({ kind: 'mbti', limit: 1 })
+    if (active && owner === identity.value?.id) recentQuiz.value = { owner, record: result.items[0] }
+  }).catch(() => undefined)
+}, { immediate: true })
+
+function changeComparison(field: keyof ChoiceComparison, event: Event) {
+  const value = (event as CustomEvent<{ value: string }>).detail?.value ?? (event.target as HTMLInputElement | null)?.value ?? ''
+  comparisonDraft.write({ ...comparison.value, [field]: value })
 }
+
+function target(to: Destination, extra: Query = {}) {
+  const clock = to.section === 'divination' && to.view === 'daily' ? { day: day.value, timezone: dailyTimezone.value } : todayClock.value
+  const query: Query = {
+    ...to.query, from: 'concern', topic: props.id, date: clock.day, timezone: clock.timezone, ...extra,
+  }
+  if (to.section === 'charts' && to.view === 'bazi') {
+    if (query.chapter === 'annual') query.year = clock.day.slice(0, 4)
+    if (query.chapter === 'relations') {
+      if (props.id === 'relationships') query.scene = scene.state.value
+      if (!query.sample && savedProfiles.value.length < 2) Object.assign(query, samplePair)
+    } else if (!savedProfiles.value.length) query.sample = '1'
+  }
+  if (to.section === 'charts' && to.view === 'astro' && !savedProfiles.value.length) query.sample = '1'
+  return destination(to.section, to.view, query)
+}
+
+const primary = computed(() => {
+  const action = concern.value.actions[0]!
+  if (props.id === 'daily') return { ...action, title: dailyAction.value, to: target(action.to) }
+  if (props.id === 'self') return quiz.value
+    ? { ...action, title: '回看上次测验', description: quiz.value.summary, to: target(destination('account', 'result', { id: quiz.value.id })) }
+    : { ...action, title: quizAction.value, to: target(action.to) }
+  const to = target(action.to)
+  return {
+    ...action, to, title: props.id === 'relationships' && to.query?.sample === '1' ? '看公开相处例子' : action.title,
+  }
+})
+const more = computed(() => {
+  const tools = concern.value.actions.slice(1).map(action => ({
+    ...action, to: target(action.to),
+    title: action.to.query?.chapter === 'relations' && savedProfiles.value.length < 2 ? '看八字合盘例子' : action.title,
+  }))
+  if (props.id === 'relationships' && savedProfiles.value.length >= 2) {
+    tools.unshift({
+      title: '看公开双人例子', description: '用合成档案看这个场景下的双向线索。', glyph: '◎',
+      to: target(concern.value.actions[0]!.to, samplePair),
+    })
+  }
+  if (props.id === 'self' && quiz.value) {
+    const action = concern.value.actions[0]!
+    tools.unshift({ ...action, title: quizAction.value, to: target(action.to) })
+  }
+  return tools
+})
+const reportTarget = computed(() => target(destination('ai', 'preview', { id: concern.value.report })))
 </script>
 
 <template>
-  <view v-if="concern && spread" class="concern-tarot">
-    <view class="topic-cover" aria-hidden="true">
-      <AppIcon :glyph="concern.glyph" class="topic-mark" />
-      <image v-if="cover" class="topic-cover-art" :src="cover" mode="aspectFill" lazy-load webp />
-    </view>
-    <view class="stack topic-copy">
-      <text class="panel-head">{{ concern.question }}</text>
-      <text class="muted">{{ concern.description }}</text>
-      <text class="gold">{{ spread.name }} · {{ spread.positions.length }} 张牌</text>
-      <text class="muted small">{{ spread.guide }}</text>
-      <view class="actions"><NavLink class="btn primary" :to="concernTarotTarget(concern)">带着这个问题去抽牌</NavLink></view>
-    </view>
-    <view class="stack topic-example">
-      <text class="gold small">解读示例</text>
-      <view v-for="(position, i) in spread.positions" :key="position" class="topic-example-row">
-        <text class="topic-position">{{ position }}</text>
-        <text class="muted small">{{ examples[id]?.[i] }}</text>
+  <view class="stack concern-guide">
+    <view class="panel stack concern-primary">
+      <view class="concern-question">
+        <view class="stack concern-question-copy">
+          <text class="panel-head">{{ concern.question }}</text>
+          <template v-if="id === 'daily' && dailyRecord">
+            <text class="gold">{{ displayDate(day) }} · {{ dailyRecord.summary }}</text>
+            <text v-if="dailyAdvice">{{ dailyAdvice }}</text>
+          </template>
+          <text v-else>{{ concern.guidance }}</text>
+        </view>
+        <ArtworkThumbnail :src="reportArtwork(concern.id)" eager>
+          <AppIcon :glyph="concern.glyph" />
+        </ArtworkThumbnail>
       </view>
+
+      <view v-if="id === 'relationships'" class="chips" aria-label="相处场景">
+        <button v-for="item in relationshipScenes" :key="item.value" class="chip concern-scene"
+          :class="{ selected: scene.state.value === item.value }" :aria-pressed="scene.state.value === item.value"
+          @tap="scene.write(item.value)">{{ item.label }}</button>
+      </view>
+
+      <view v-if="id === 'choices'" class="choice-fields">
+        <label class="choice-field">
+          <text class="field-label">选项 A</text>
+          <input class="field" aria-label="选项 A" :value="comparison.first" :placeholder="defaultComparison.first"
+            maxlength="24" @input="changeComparison('first', $event)" />
+        </label>
+        <label class="choice-field">
+          <text class="field-label">选项 B</text>
+          <input class="field" aria-label="选项 B" :value="comparison.second" :placeholder="defaultComparison.second"
+            maxlength="24" @input="changeComparison('second', $event)" />
+        </label>
+        <label class="choice-field choice-standard">
+          <text class="field-label">共同标准</text>
+          <input class="field" aria-label="共同标准" :value="comparison.criterion" :placeholder="defaultComparison.criterion"
+            maxlength="36" @input="changeComparison('criterion', $event)" />
+        </label>
+      </view>
+
+      <text v-if="id !== 'daily' || !dailyRecord" class="muted small">{{ primary.description }}</text>
+      <text v-if="id === 'daily' && dailyError" class="muted small" role="status">
+        {{ dailyRecord ? '当前显示 ' + displayDate(day) + ' 的日签缓存。' : '今日牌暂时无法读取。' }}
+      </text>
+      <view class="actions">
+        <NavLink class="btn primary concern-start" :to="primary.to">{{ primary.title }}</NavLink>
+        <button v-if="id === 'daily' && dailyError" class="link" @tap="reloadDaily">重试读取</button>
+      </view>
+    </view>
+
+    <view class="panel concern-tools">
+      <text class="panel-head">继续了解</text>
+      <NavLink v-for="item in more" :key="item.title" class="row-link concern-tool" :to="item.to">
+        <AppIcon :glyph="item.glyph" />
+        <view class="stack concern-tool-copy"><text>{{ item.title }}</text><text class="muted small">{{ item.description }}</text></view>
+      </NavLink>
+      <NavLink class="row-link concern-tool" :to="reportTarget">
+        <AppIcon name="note" />
+        <view class="stack concern-tool-copy"><text>看{{ concern.title }}报告样例</text><text class="muted small">打开一份可以直接阅读的主题样例</text></view>
+      </NavLink>
     </view>
   </view>
 </template>
 
 <style scoped>
-.concern-tarot { display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1fr) minmax(0, .72fr); align-items: start; gap: clamp(15px, 2vw, 30px); padding: clamp(15px, 2vw, 26px); border: 1px solid var(--gilt-edge); border-radius: 13px; background: var(--silk-weave), #24192e; }
-.topic-cover { display: grid; place-items: center; position: relative; isolation: isolate; overflow: hidden; aspect-ratio: 4 / 3; border: 1px solid var(--gilt-edge); border-radius: 9px; background: radial-gradient(ellipse at 30% 10%, #4c3249, #160f21); }
-.topic-cover-art { position: absolute; inset: 0; width: 100%; height: 100%; }
-.topic-mark.app-icon { width: 56px; height: 56px; opacity: .82; }
-.topic-copy .panel-head { font: 650 clamp(20px, 2.2vw, 29px)/1.45 var(--serif); color: #fff0d7; }
-.topic-example { gap: 9px; }
-.topic-example-row { display: grid; gap: 3px; padding: 8px 0; border-top: 1px solid var(--gilt-edge); }
-.topic-position { color: #f0ddbb; }
-@media (max-width: 850px) {
-  .concern-tarot { grid-template-columns: minmax(0, 1fr); gap: 14px; }
-  .topic-copy { grid-row: 1; }
-  .topic-cover { aspect-ratio: 2.5; }
-}
+.concern-guide { max-width: 860px; }
+.concern-primary, .concern-tools { border-color: var(--gilt-edge); background: var(--silk-weave), #24192e; }
+.concern-question { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.concern-question-copy { min-width: 0; gap: 8px; line-height: 1.55; }
+.concern-question-copy .panel-head { font: 650 clamp(20px, 2.2vw, 29px)/1.35 var(--serif); color: #fff0d7; }
+.concern-scene { min-height: 44px; }
+.choice-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+.choice-field { display: grid; gap: 4px; min-width: 0; }
+.choice-field .field { width: 100%; min-width: 0; }
+.choice-standard { grid-column: 1 / -1; }
+.concern-tools { display: grid; gap: 5px; }
+.concern-tool.row-link { justify-content: flex-start; min-height: 48px; gap: 12px; padding: 9px 0; }
+.concern-tool-copy { gap: 4px; }
 </style>

@@ -5,9 +5,10 @@ import NavLink from '../../components/NavLink.vue'
 import DateField from '../../components/DateField.vue'
 import SelectField from '../../components/SelectField.vue'
 import ToolCard from '../../components/ToolCard.vue'
+import AppIcon from '../../components/AppIcon.vue'
 import LunarBirthField from './LunarBirthField.vue'
 import { account, clearDemoAccount, defaultProfile, deleteBirthProfile, fetchBirthProfile, logoutAccount, makeDefaultBirthProfile, preferences, profiles, refreshBirthProfiles, saveBirthProfile, updateAccount, type BirthProfile } from './state'
-import { ApiError, apiMessage, authStatus, bindWechat, identity as signedIdentity, live, restoreIdentity } from '../../shared/api'
+import { api, ApiError, apiMessage, authStatus, identity as signedIdentity, live, restoreIdentity } from '../../shared/api'
 import { BEIJING_TIME_ZONE, birthTimezoneLabel, clockOccurrences } from './birth'
 import { calculateBazi, lunarDateToSolar, solarDateToLunar } from '../charts/bazi'
 import { studyQuery } from '../charts/study'
@@ -16,6 +17,8 @@ import { back, confirmAction, destination, go, toast, type Query } from '../../s
 import { dateKey } from '../../shared/storage'
 import FeedbackPanel from './FeedbackPanel.vue'
 import { demoAllowed, useShopAccess } from '../commerce/shop'
+import { continuableDrafts } from '../divination/draft'
+import { loadReadingSummaries, readings } from '../divination/records'
 
 const props = defineProps<{ view: string; query: Query }>()
 const { access: shopAccess, refresh: refreshShopAccess } = useShopAccess()
@@ -27,7 +30,6 @@ const profilesLoading = ref(false)
 const profileError = ref('')
 const makingDefault = ref('')
 const wechatReady = ref(false)
-const bindingWechat = ref(false)
 watch(() => props.view, async (view) => {
   if (!live || view !== 'settings') return
   try {
@@ -37,22 +39,15 @@ watch(() => props.view, async (view) => {
     wechatReady.value = false
   }
 }, { immediate: true })
-function linkWechat() {
-  if (bindingWechat.value) return
-  confirmAction('绑定微信账号', '确认将当前微信绑定到此账号。绑定后可在小程序用微信登录。', async () => {
-    if (bindingWechat.value) return
-    bindingWechat.value = true
-    try {
-      await bindWechat()
-      toast('微信账号已绑定。')
-    } catch (cause) {
-      toast(apiMessage(cause))
-    } finally {
-      bindingWechat.value = false
-    }
-  })
-}
 const edit = ref(account.state.value ? { ...account.state.value } : null)
+const cardSaving = ref(false)
+const actionsOpen = ref('')
+const moreBirth = ref(false)
+const draft = computed(() => continuableDrafts()[0])
+const lastReading = computed(() => readings.state.value[0])
+watch([() => props.view, () => signedIdentity.value?.id], ([view, id]) => {
+  if (live && view === 'index' && id && !signedIdentity.value?.is_guest) void loadReadingSummaries({ limit: 3 }).catch(() => undefined)
+}, { immediate: true })
 watch([() => signedIdentity.value?.id, () => account.state.value], ([id, value], [previousId]) => {
   if (!value) edit.value = null
   else if (!edit.value || id !== previousId) edit.value = { ...value }
@@ -64,11 +59,6 @@ const managedProfiles = computed(() => [
   ...(defaultProfile.value ? [defaultProfile.value] : []),
   ...profiles.state.value.filter((item) => item.id !== defaultProfile.value?.id),
 ])
-const profileGroups = computed(() => [
-  { label: '本人', items: managedProfiles.value.filter(item => item.relation === '本人') },
-  { label: '亲友', items: managedProfiles.value.filter(item => ['伴侣', '家人', '朋友'].includes(item.relation)) },
-  { label: '其他', items: managedProfiles.value.filter(item => !['本人', '伴侣', '家人', '朋友'].includes(item.relation)) },
-].filter(group => group.items.length))
 
 async function loadProfiles() {
   const { view } = props
@@ -89,7 +79,7 @@ async function loadProfiles() {
     profilesLoading.value = false
   }
 }
-watch(() => props.view, loadProfiles, { immediate: true })
+watch([() => props.view, () => signedIdentity.value?.id], loadProfiles, { immediate: true })
 const profile = ref<BirthProfile>(
   entry.value
     ? { ...entry.value }
@@ -203,9 +193,11 @@ async function saveProfile() {
   }
   profilePending.value = true
   const editor = getCurrentPages().at(-1)
+  const owner = signedIdentity.value?.id
   try {
     const item = await saveBirthProfile({ ...profile.value, date, lunarBirth: original, name: profile.value.name.trim() })
-    if (getCurrentPages().at(-1) !== editor) return
+    if (getCurrentPages().at(-1) !== editor || signedIdentity.value?.id !== owner) return
+    profile.value = item
     if (props.query.returnView) {
       await returnFromProfileEditor(props.query, item.id)
       return
@@ -238,17 +230,32 @@ async function chooseDefault(id: string) {
     makingDefault.value = ''
   }
 }
-function removeProfile() {
-  const id = entry.value?.id
-  if (!id) return
-  confirmAction('删除出生档案', '已经保存的测算仍可查看当时的结果。', async () => {
-    try {
-      await deleteBirthProfile(id)
-      go(destination('account', 'profiles'), 'replace')
-    } catch (cause) {
-      toast(apiMessage(cause))
-    }
-  })
+async function removeProfile(item: BirthProfile) {
+  if (profilePending.value) return
+  const owner = signedIdentity.value?.id
+  profilePending.value = true
+  try {
+    const target = managedProfiles.value.filter(profile => profile.id !== item.id)
+    const impact = live ? await api<{ last: boolean; next_default: string | null }>(`/me/profiles/${encodeURIComponent(item.id)}/deletion-preview`)
+      : { last: target.length === 0, next_default: item.id === defaultProfile.value?.id ? target.at(-1)?.name : undefined }
+    if (signedIdentity.value?.id !== owner) return
+    const next = impact.last ? '这是最后一份档案，下次排盘时需要重新选用示例或添加档案。'
+      : impact.next_default ? `当前预计由「${impact.next_default}」接任默认档案。` : ''
+    const birth = [birthDateLabel(item), item.time || '时辰不详', birthTimezoneLabel(item.timezone)].join(' · ')
+    confirmAction('删除「' + item.name + '」？', birth + '\n已保存的测算仍可按当时的快照回看。' + next, async () => {
+      if (signedIdentity.value?.id !== owner || profilePending.value) return
+      profilePending.value = true
+      try {
+        await deleteBirthProfile(item.id)
+        if (signedIdentity.value?.id !== owner) return
+        if (props.query.returnView) await returnFromProfileEditor(props.query, undefined, item.id)
+        else if (props.view !== 'profiles') await go(destination('account', 'profiles'), 'replace')
+        actionsOpen.value = ''
+      } catch (cause) { toast(apiMessage(cause)) }
+      finally { profilePending.value = false }
+    })
+  } catch (cause) { toast(apiMessage(cause)) }
+  finally { profilePending.value = false }
 }
 async function logout() {
   try {
@@ -267,7 +274,15 @@ function deactivate() {
   })
 }
 async function saveAccount() {
-  if (edit.value && await updateAccount(edit.value)) toast('已保存个人资料。')
+  if (!edit.value || cardSaving.value) return
+  cardSaving.value = true
+  const owner = signedIdentity.value?.id
+  try {
+    if (await updateAccount({ nickname: edit.value.nickname.trim(), bio: edit.value.bio }) && signedIdentity.value?.id === owner) {
+      toast('已保存个人资料。')
+      await back(destination('account'))
+    }
+  } finally { cardSaving.value = false }
 }
 </script>
 
@@ -275,7 +290,7 @@ async function saveAccount() {
   <view class="content-width stack">
     <template v-if="view === 'index'">
       <view class="panel stack account-overview"
-          ><text class="avatar">{{ account.state.value?.nickname.slice(0, 1) || '玄' }}</text>
+          ><AppIcon name="seal" class="account-seal" />
           <text class="panel-head">{{ account.state.value?.nickname || '你好，观星人' }}</text>
           <text class="muted">{{
             account.state.value
@@ -286,12 +301,20 @@ async function saveAccount() {
             ><NavLink v-if="!account.state.value" class="btn primary" :to="destination('login')"
               >{{ live ? '登录或注册' : '体验登录' }}</NavLink
             >
-            <NavLink v-else class="btn primary" :to="destination('account', 'public-edit')"
-              >编辑个人资料</NavLink
-            >
-            <NavLink class="btn" :to="destination('account', 'records', { mode: 'drafts' })">继续未完成</NavLink></view
+            <NavLink v-if="account.state.value" class="link" :to="destination('account', 'public-edit')">编辑个人名片</NavLink>
+            <NavLink v-else class="btn" :to="destination('divination', 'tarot', { spread: 'single' })">先抽一张塔罗</NavLink></view
           >
         </view>
+      <view v-if="account.state.value" class="panel stack">
+        <text class="panel-head">继续上次</text>
+        <NavLink v-if="draft" class="btn primary" :to="draft.to">{{ draft.title }} · {{ draft.status }}</NavLink>
+        <NavLink v-else-if="lastReading" class="btn primary" :to="destination('account', 'result', { id: lastReading.id, from: 'mine' })">回看{{ lastReading.title }}</NavLink>
+        <NavLink v-else class="btn primary" :to="destination('divination', 'tarot', { spread: 'single' })">开始一次塔罗体验</NavLink>
+        <view class="actions">
+          <NavLink class="link" :to="destination('account', 'profiles')">{{ defaultProfile ? '默认档案 · ' + defaultProfile.name : '添加出生档案' }}</NavLink>
+          <NavLink class="link" :to="destination('account', 'records')">查看体验记录</NavLink>
+        </view>
+      </view>
       <view class="cols-3"
         ><ToolCard
           v-for="[title, description, glyph, to] in menu"
@@ -326,7 +349,12 @@ async function saveAccount() {
     </template>
     <template v-else-if="view === 'public-edit'">
       <view v-if="edit" class="panel stack account-form">
-        <text class="avatar">{{ edit.nickname.slice(0, 1) || '玄' }}</text>
+        <view class="panel stack account-preview">
+          <AppIcon name="seal" class="account-seal" />
+          <text class="muted small">个人名片预览</text>
+          <text class="panel-head">{{ edit.nickname.trim() || '尚未填写昵称' }}</text>
+          <text v-if="edit.bio">{{ edit.bio }}</text>
+        </view>
         <view
           ><text class="field-label">昵称</text><input v-model="edit.nickname" class="field" maxlength="16"
         /></view>
@@ -334,20 +362,14 @@ async function saveAccount() {
           ><text class="field-label">签名</text
           ><textarea v-model="edit.bio" class="field area" maxlength="100" />
         </view>
-        <DateField v-model="edit.birth" label="生日" :end="dateKey()" />
-        <SelectField
-          v-model="edit.theme"
-          label="主页主题"
-          :options="options(['紫宸夜', '星雾紫', '玄夜金'])"
-        />
-        <NavLink v-if="live" class="link" :to="destination('social', 'profile-edit')">编辑社区公开资料</NavLink>
         <button
           class="btn primary"
-          :disabled="!edit.nickname.trim()"
+          :disabled="cardSaving || !edit.nickname.trim()"
           @tap="saveAccount"
         >
           保存个人资料
         </button>
+        <NavLink v-if="live" class="link" :to="destination('social', 'profile-edit')">另行设置社区公开资料</NavLink>
       </view>
       <NavLink v-else class="btn primary" :to="destination('login', undefined, { nextView: 'public-edit' })"
         >先登录账号</NavLink
@@ -366,18 +388,23 @@ async function saveAccount() {
         </view>
         <text v-if="profileError" class="error">{{ profileError }}</text>
         <text v-if="!managedProfiles.length && !profileError" class="muted">还没有出生档案。</text>
-        <view v-for="group in profileGroups" :key="group.label" class="profile-group">
-          <text class="field-label">{{ group.label }}</text>
-          <view v-for="item in group.items" :key="item.id" class="profile-row">
+        <view v-for="item in managedProfiles" :key="item.id" class="profile-group">
+          <view class="profile-row">
             <NavLink class="profile-row-link" :to="destination('account', 'profile', { id: item.id })">
               <text class="profile-row-name">{{ item.name }}</text>
-              <text class="muted small">{{ item.relation }}</text>
+              <text class="muted small">{{ item.relation }} · {{ item.time ? item.time.length > 5 ? '时刻到秒' : '时刻到分钟' : '时辰不详' }}</text>
             </NavLink>
             <text v-if="item.id === defaultProfile?.id" class="profile-default">默认档案</text>
-            <button v-else class="btn profile-default-action" :disabled="Boolean(makingDefault)"
+            <button class="link" :aria-expanded="actionsOpen === item.id" :aria-label="'档案操作 · ' + item.name"
+              @tap="actionsOpen = actionsOpen === item.id ? '' : item.id">操作</button>
+          </view>
+          <view v-if="actionsOpen === item.id" class="actions">
+            <button v-if="item.id !== defaultProfile?.id" class="btn profile-default-action" :disabled="Boolean(makingDefault)"
               role="button" tabindex="0" :aria-label="'设为默认档案 · ' + item.name"
               @tap="chooseDefault(item.id)" @keydown.enter.prevent="chooseDefault(item.id)" @keydown.space.prevent="chooseDefault(item.id)"
             >{{ makingDefault === item.id ? '正在设置…' : '设为默认' }}</button>
+            <NavLink class="btn" :to="destination('account', 'profile-edit', { id: item.id })">编辑</NavLink>
+            <button class="link" :disabled="profilePending" @tap="removeProfile(item)">删除档案</button>
           </view>
         </view>
       </view>
@@ -391,14 +418,17 @@ async function saveAccount() {
         <text>出生时刻 {{ entry.time ? entry.time + (entry.time.length > 5 ? ' · 精确到秒' : ' · 精确到分钟') : '时辰不详' }}</text>
         <text class="muted">时区 · {{ birthTimezoneLabel(entry.timezone) }}</text>
         <view class="actions">
-          <NavLink class="btn primary" :to="destination('charts', 'bazi', { id: entry.id })">排八字</NavLink>
-          <NavLink class="btn" :to="destination('charts', 'astro', { id: entry.id })">查看星盘</NavLink>
+          <NavLink class="btn primary" :to="destination('charts', 'bazi', { id: entry.id })">看八字</NavLink>
+          <NavLink class="btn" :to="destination('charts', 'astro', { id: entry.id })">{{ entry.time ? '查看星盘' : '查看出生日期盘' }}</NavLink>
           <NavLink class="btn" :to="destination('charts', 'mansion', { mode: 'natal', id: entry.id })">本命星宿</NavLink>
-          <NavLink class="btn" :to="destination('charts', 'match-bazi', { id: entry.id })">八字合盘</NavLink>
+          <NavLink v-if="managedProfiles.length > 1" class="btn" :to="destination('charts', 'match-bazi', { id: entry.id })">八字合盘</NavLink>
+          <button class="link" :aria-expanded="Boolean(actionsOpen)" @tap="actionsOpen = actionsOpen ? '' : entry.id">档案操作</button>
+        </view>
+        <view v-if="actionsOpen" class="actions">
           <NavLink class="btn" :to="destination('account', 'profile-edit', { id: entry.id })">编辑</NavLink
           ><button v-if="entry.id !== defaultProfile?.id" class="btn" :disabled="Boolean(makingDefault)"
             @tap="chooseDefault(entry.id)">设为默认</button>
-          <button class="btn" @tap="removeProfile">删除</button>
+          <button class="link" :disabled="profilePending" @tap="removeProfile(entry)">删除档案</button>
         </view>
       </view>
       <text v-else class="panel muted">{{ profilesLoading ? '正在读取档案…' : profileError || '这份档案已不可用。' }}</text>
@@ -420,7 +450,7 @@ async function saveAccount() {
           ><text class="field-label">档案名称</text
           ><input v-model="profile.name" class="field" maxlength="24" placeholder="例如自己、家人昵称"
         /></view>
-        <view class="cols-2"
+        <view v-if="moreBirth" class="cols-2"
           ><SelectField
             v-model="profile.relation"
             label="关系"
@@ -432,7 +462,7 @@ async function saveAccount() {
         /></view>
         <view class="stack">
           <text class="field-label">出生日期</text>
-          <view class="chips">
+          <view v-if="moreBirth || calendar === 'lunar'" class="chips">
             <button class="chip" :class="{ selected: calendar === 'solar' }" :aria-pressed="calendar === 'solar'" @tap="useCalendar('solar')">公历</button>
             <button class="chip" :class="{ selected: calendar === 'lunar' }" :aria-pressed="calendar === 'lunar'" @tap="useCalendar('lunar')">农历</button>
           </view>
@@ -448,7 +478,7 @@ async function saveAccount() {
             label="出生时刻（可选）"
             mode="time"
           />
-          <SelectField v-if="profile.time" v-model="birthSecond" label="出生秒数（可选）" :options="secondOptions" />
+          <SelectField v-if="profile.time && (moreBirth || profile.time.length > 5)" v-model="birthSecond" label="出生秒数（可选）" :options="secondOptions" />
         </view>
         <view v-if="profile.time" class="actions"><button class="btn" @tap="changeBirthTime('')">设为时辰不详</button></view>
         <text v-else class="muted small">时辰不详。西洋本命盘和八字大运需补充出生时刻。</text>
@@ -459,17 +489,44 @@ async function saveAccount() {
           <text class="field-label">时区</text>
           <text>{{ birthTimezoneLabel(profile.timezone) }}</text>
         </view>
+        <button class="link" :aria-expanded="moreBirth" @tap="moreBirth = !moreBirth">{{ moreBirth ? '收起出生选项' : '农历、秒数与其他选项' }}</button>
         <text v-if="error" class="error" role="alert">{{ error }}</text>
         <view class="actions">
           <button class="btn primary" :disabled="profilePending" @tap="saveProfile">{{ profilePending ? '正在保存…' : '保存出生档案' }}</button>
           <button class="btn" :disabled="profilePending" @tap="cancelProfile">取消</button>
+          <button v-if="entry && moreBirth" class="link" :disabled="profilePending" @tap="removeProfile(entry)">删除档案</button>
         </view>
       </view>
     </template>
     <template v-else-if="view === 'settings'">
-      <view class="split">
+      <view class="split account-settings">
         <view class="panel stack">
-          <text class="panel-head">偏好与通知</text>
+          <text class="panel-head">账号安全</text
+          ><text v-if="!live" class="notice">体验数据保存在当前设备。</text>
+          <text v-if="account.state.value">当前账号 · {{ account.state.value.nickname }}</text>
+          <template v-if="live && account.state.value">
+            <text class="muted">{{ signedIdentity?.username ? '用户名 · ' + signedIdentity.username : '用户名 · 未设置' }}</text>
+            <text v-if="signedIdentity?.is_admin" class="gold">账号角色 · 管理员</text>
+            <text class="muted">{{ signedIdentity?.email ? '邮箱 · ' + signedIdentity.email : '邮箱 · 未绑定' }}</text>
+            <text class="muted">{{ signedIdentity?.wechat_linked ? '微信 · 已绑定' : '微信 · 未绑定' }}</text>
+            <NavLink class="link" :to="destination('security', 'credentials')">
+              {{ signedIdentity?.username ? '更新密码' : '设置跨端登录账号' }}
+            </NavLink>
+            <NavLink v-if="signedIdentity?.password_set" class="link" :to="destination('security', 'email')">{{ signedIdentity.email ? '更换邮箱' : '绑定邮箱' }}</NavLink>
+            <!-- #ifdef MP-WEIXIN -->
+            <NavLink v-if="wechatReady && !signedIdentity?.wechat_linked" class="link" :to="destination('security', 'wechat')">绑定微信</NavLink>
+            <!-- #endif -->
+          </template>
+          <NavLink v-if="!account.state.value" class="link" :to="destination('login')">登录</NavLink>
+        </view>
+        <view class="panel stack">
+          <text class="panel-head">隐私与公开范围</text>
+          <NavLink class="link" :to="destination('social', 'profile-edit')">编辑社区主页公开范围</NavLink>
+          <NavLink class="link" :to="destination('account', 'shares')">管理已公开的分享链接</NavLink>
+          <NavLink class="link" :to="destination('social', 'blocks', { from: 'settings' })">已拉黑的用户</NavLink>
+        </view>
+        <view class="panel stack">
+          <text class="panel-head">通知</text>
           <text class="muted small">这些偏好保存在当前设备，用于应用内提醒。</text>
           <view class="switch-row"
             ><text>事件提醒</text
@@ -486,6 +543,9 @@ async function saveAccount() {
               :checked="preferences.state.value.messages"
               @change="preferences.write({ ...preferences.state.value, messages: $event })"
           /></view>
+        </view>
+        <view class="panel stack">
+          <text class="panel-head">显示偏好</text>
           <view class="switch-row"
             ><text>减少滚动动画</text
             ><AppSwitch
@@ -493,42 +553,21 @@ async function saveAccount() {
               :checked="preferences.state.value.reducedMotion"
               @change="preferences.write({ ...preferences.state.value, reducedMotion: $event })"
           /></view>
-          <NavLink class="link" :to="destination('social', 'blocks')">已拉黑的用户</NavLink>
         </view>
         <view class="panel stack">
-          <text class="panel-head">账号与隐私</text
-          ><text v-if="!live" class="notice">体验数据保存在当前设备。</text>
-          <text v-if="account.state.value">当前账号 · {{ account.state.value.nickname }}</text>
-          <template v-if="live && account.state.value">
-            <text class="muted">{{ signedIdentity?.username ? '用户名 · ' + signedIdentity.username : '用户名 · 未设置' }}</text>
-            <text v-if="signedIdentity?.is_admin" class="gold">账号角色 · 管理员</text>
-            <text class="muted">{{ signedIdentity?.email ? '邮箱 · ' + signedIdentity.email : '邮箱 · 未绑定' }}</text>
-            <text class="muted">{{ signedIdentity?.wechat_linked ? '微信 · 已绑定' : '微信 · 未绑定' }}</text>
-            <NavLink class="link" :to="destination('security', 'credentials')">
-              {{ signedIdentity?.username ? '更新密码' : '设置跨端登录账号' }}
-            </NavLink>
-            <NavLink v-if="signedIdentity?.password_set && !signedIdentity.email"
-              class="link" :to="destination('security', 'email')">绑定邮箱</NavLink>
-            <!-- #ifdef MP-WEIXIN -->
-            <button v-if="wechatReady && !signedIdentity?.wechat_linked" class="btn" :disabled="bindingWechat"
-              @tap="linkWechat">绑定微信</button>
-            <!-- #endif -->
-          </template>
-          <NavLink v-if="!account.state.value" class="link" :to="destination('login')">登录</NavLink>
-          <NavLink class="link" :to="destination('account', 'support')">联系客服与使用反馈</NavLink>
+          <text class="panel-head">反馈与账户请求</text>
           <view v-if="account.state.value" class="actions"
             ><button class="btn" @tap="logout">退出登录</button
             ><button v-if="!live" class="btn" @tap="deactivate">注销体验账号</button></view
           >
-        </view>
-        <view class="panel stack">
-          <text class="panel-head">社区与分享</text>
-          <NavLink class="link" :to="destination('social', 'profile-edit')">编辑社区主页公开范围</NavLink>
-          <NavLink class="link" :to="destination('account', 'shares')">管理已公开的分享链接</NavLink>
+          <text v-if="account.state.value" class="muted small">退出仅结束当前设备的登录，已保存的内容可在重新登录后查看。</text>
+          <NavLink class="link" :to="destination('account', 'support')">联系客服与使用反馈</NavLink>
+          <NavLink v-if="live && account.state.value" class="link" :to="destination('account', 'support', { privacy: '1' })">申请注销账号</NavLink>
+          <text v-if="live && account.state.value" class="muted small">注销是独立的隐私请求，提交后可在反馈历史查看处理状态。</text>
         </view>
       </view>
     </template>
-    <FeedbackPanel v-else-if="view === 'support'" :resume="query.resume" />
+    <FeedbackPanel v-else-if="view === 'support'" :resume="query.resume" :privacy="query.privacy === '1'" />
   </view>
 </template>
 <style scoped>
@@ -540,6 +579,8 @@ async function saveAccount() {
 .account-form {
   max-width: 680px;
 }
+.account-seal { width: 48px; height: 48px; }
+.account-preview { background: #2c1d38; overflow-wrap: anywhere; }
 .profile-list-head, .profile-row {
   display: flex;
   align-items: center;

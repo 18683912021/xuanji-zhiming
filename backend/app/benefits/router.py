@@ -1,12 +1,14 @@
 from datetime import datetime, timedelta
 from secrets import token_hex
 from typing import Annotated, Literal
+from uuid import UUID
 
-from fastapi import APIRouter, Query, Request
-from sqlalchemy import func, select
+from fastapi import APIRouter, Depends, Query, Request, Response
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 
 from app.accounts.auth import Member
+from app.agent.models import Conversation, Turn
 from app.benefits.models import BenefitAccount, QuotaEntry, StarEntry
 from app.benefits.quota import (
     FREE_LIMITS,
@@ -19,8 +21,14 @@ from app.benefits.quota import (
 from app.benefits.rewards import CHECK_IN_COINS, REFERRAL_COINS, post_stars
 from app.core.db import DbSession, utc_now
 from app.core.errors import ApiError
+from app.readings.models import ReadingReport
 
-router = APIRouter(prefix="/me/benefits", tags=["权益与星币"])
+
+def private_response(response: Response) -> None:
+    response.headers["Cache-Control"] = "private, no-store"
+
+
+router = APIRouter(prefix="/me/benefits", tags=["权益与星币"], dependencies=[Depends(private_response)])
 type Limit = Annotated[int, Query(ge=1, le=60)]
 type Offset = Annotated[int, Query(ge=0, le=10000)]
 
@@ -136,13 +144,50 @@ async def usage_history(
     query = select(QuotaEntry).where(QuotaEntry.account_id == account.id)
     if kind is not None:
         query = query.where(QuotaEntry.kind == kind)
-    rows = await db.scalars(query.order_by(QuotaEntry.updated_at.desc(), QuotaEntry.id.desc()).limit(limit).offset(offset))
+    rows = (await db.scalars(
+        query.order_by(QuotaEntry.updated_at.desc(), QuotaEntry.id.desc()).limit(limit).offset(offset)
+    )).all()
+    results = await delivered_results(db, account.id, [row.operation for row in rows if row.state == "consumed"])
     return [{
         "id": row.id, "kind": row.kind, "day": row.day, "reason": QUOTA_REASONS[row.reason],
         "state": "released" if expired else row.state,
         "outcome": QUOTA_OUTCOMES.get("expired" if expired else row.outcome, "未消耗额度" if row.outcome else None),
         "accepted_at": row.accepted_at, "updated_at": row.lease_until if expired else row.updated_at,
+        "result": results.get(row.operation),
     } for row in rows for expired in [row.state == "reserved" and row.lease_until <= now]]
+
+
+async def delivered_results(db: DbSession, owner: UUID, operations: list[str]) -> dict:
+    turns, reports, polishes = [], [], []
+    for operation in operations:
+        kind, _, key = operation.partition(":")
+        if kind == "report":
+            reports.append(key)
+        elif kind in ("turn", "polish"):
+            try:
+                identifier = UUID(key)
+            except ValueError:
+                continue
+            (turns if kind == "turn" else polishes).append(identifier)
+    linked = {}
+    if turns:
+        rows = await db.execute(select(Turn.id, Turn.conversation_id, Turn.client_message_id, Turn.question)
+                                .join(Conversation, Turn.conversation_id == Conversation.id)
+                                .where(Turn.id.in_(turns), Conversation.account_id == owner))
+        for internal, conversation, message, question in rows:
+            linked["turn:" + internal.hex] = {"view": "chat", "id": conversation, "message_id": message, "title": question[:100]}
+    if reports or polishes:
+        rows = await db.execute(select(ReadingReport.id, ReadingReport.request_key, ReadingReport.title)
+                                .where(ReadingReport.account_id == owner, or_(
+                                    ReadingReport.request_key.in_(reports), ReadingReport.id.in_(polishes),
+                                )))
+        for identifier, key, title in rows:
+            target = {"view": "report", "id": identifier, "title": title}
+            if key in reports:
+                linked["report:" + key] = target
+            if identifier in polishes:
+                linked["polish:" + identifier.hex] = target
+    return linked
 
 
 @router.get("/stars")

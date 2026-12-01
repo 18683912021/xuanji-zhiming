@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import NavLink from '../../components/NavLink.vue'
 import { account, updateAccount } from '../account/state'
 import { apiMessage, identity, live } from '../../shared/api'
@@ -13,6 +13,10 @@ const inspected = ref('')
 const pending = ref(false)
 const message = ref('')
 const failed = ref(false)
+const strongest = computed(() => props.value.axes.filter(axis => axis.preference !== 'X' && !axis.near_midline)
+  .map(axis => axis.preference === axis.left ? axis.left_label : axis.right_label))
+const near = computed(() => props.value.axes.filter(axis => axis.near_midline || axis.preference === 'X').map(axis => axis.name))
+const percent = (score: number, total: number) => total ? Math.round(score / total * 100) : 0
 const axisColors: Record<string, [string, string]> = {
   energy: ['#ceb291', '#a798ba'],
   information: ['#b7c4a3', '#a4a5c5'],
@@ -50,6 +54,8 @@ function sync() {
       <text v-if="value.pattern.includes('X')" class="muted">X 表示该维两侧并列，本次结果保留并列。</text>
       <text v-if="example" class="muted small">用一组示例答案展示分数、并列和计分依据。</text>
       <text v-if="!value.pattern.includes('X')" class="gold">{{ personalityCatalog.types[value.pattern]?.title }}</text>
+      <text v-if="strongest.length" class="preference-plain">这次选择较集中在「{{ strongest.join('」「') }}」。</text>
+      <text v-if="near.length" class="muted">接近分界的维度有{{ near.join('、') }}，可以对照两个方向的描述。</text>
     </view>
     <view v-for="axis in value.axes" :key="axis.id" class="stack preference-axis">
       <view class="preference-row">
@@ -61,11 +67,11 @@ function sync() {
         <view class="right-pole" :style="{ width: axis.right_score / axis.total * 100 + '%', backgroundColor: axisColors[axis.id]?.[1] }" />
       </view>
       <view class="preference-row pole-labels">
-        <text>{{ axis.left }} {{ axis.left_score }} · {{ axis.left_label }}</text>
-        <text>{{ axis.right }} {{ axis.right_score }} · {{ axis.right_label }}</text>
+        <view class="preference-pole"><text>{{ axis.left_label }}</text><text>{{ axis.left_score }}/{{ axis.total }} · {{ percent(axis.left_score, axis.total) }}%</text></view>
+        <view class="preference-pole"><text>{{ axis.right_label }}</text><text>{{ axis.right_score }}/{{ axis.total }} · {{ percent(axis.right_score, axis.total) }}%</text></view>
       </view>
     </view>
-    <text class="muted small">题库 {{ value.version }}。每维分差在 {{ value.near_margin }} 分以内标为接近中线。得分用于自我观察，会受答题情境影响。</text>
+    <text class="muted small">百分比为本次该侧得分占该维总分的比例。题库 {{ value.version }}。两侧分差在 {{ value.near_margin }} 分以内标为接近分界。</text>
     <view class="stack">
       <text class="field-label">{{ value.candidates.length > 1 ? '可对照的类型' : '查看对应类型' }}</text>
       <view class="chips">
@@ -78,10 +84,10 @@ function sync() {
         @tap="expanded = !expanded" @keydown.enter.prevent="expanded = !expanded">{{ expanded ? '收起原题与计分' : '查看原题与计分' }}</button>
       <NavLink class="btn" :to="destination('divination', 'mbti', { mode: 'atlas' })">16 型图鉴</NavLink>
       <button v-if="readingId && (!live || online) && !value.pattern.includes('X')" class="btn preference-sync"
-        :disabled="pending" @tap="sync">写入个人资料</button>
+        :disabled="pending" @tap="sync">写入私人资料</button>
     </view>
     <text v-if="message" class="small" :class="failed ? 'error' : 'gold'" role="status">{{ message }}</text>
-    <NavLink v-if="live && message && !failed" class="link" :to="destination('social', 'profile-edit')">去设置社区公开范围</NavLink>
+    <NavLink v-if="live && message && !failed" class="link" :to="destination('social', 'profile-edit')">设置公开四维类型</NavLink>
     <view v-if="expanded" class="stack">
       <view v-for="(item, index) in value.review" :key="item.id" class="stack preference-audit">
         <text>{{ index + 1 }}. {{ item.prompt }}</text>
@@ -99,9 +105,11 @@ function sync() {
 .preference-heading { display: grid; gap: 5px; justify-items: start; }
 .preference-pattern { font: 46px/1 var(--font-title, serif); color: #f0ce9a; letter-spacing: .1em; }
 .preference-axis { gap: 6px; }
+.preference-plain { font-size: 17px; line-height: 1.5; }
 .preference-row { display: flex; justify-content: space-between; gap: 10px; }
 .pole-labels { font-size: 12px; color: var(--muted); }
-.pole-labels text:last-child { text-align: right; }
+.preference-pole { display: grid; gap: 2px; }
+.pole-labels view:last-child { text-align: right; }
 .preference-meter { position: relative; display: flex; overflow: hidden; height: 10px; border-radius: 10px; }
 .preference-meter::after { content:''; position:absolute; top:0; bottom:0; left:50%; border-left:1px solid #faf5e5; }
 .left-pole { background: #e2b87d; }.right-pole { background: #9e78bf; }

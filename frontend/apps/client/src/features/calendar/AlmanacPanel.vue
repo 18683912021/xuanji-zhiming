@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import DetailDialog from '../../components/DetailDialog.vue'
 import NavLink from '../../components/NavLink.vue'
 import { apiMessage, live } from '../../shared/api'
@@ -12,7 +12,10 @@ import { calendarDay } from './calendar'
 const props = defineProps<{
   date: string; timezone: string; summary?: boolean; preview?: boolean; rule?: string; detailsTo?: Destination
 }>()
+const emit = defineEmits<{ leaving: [] }>()
 const almanac = ref<AlmanacDay>()
+const local = computed(() => calendarDay(props.date))
+const duty = computed(() => almanac.value?.duty || local.value.duty)
 const error = ref('')
 const pending = ref(false)
 const drawer = ref<'hours' | 'directions' | 'source'>()
@@ -63,7 +66,7 @@ async function openHours() {
 }
 
 function formatEntries(items: string[]) {
-  return props.summary && !props.preview && items.length > 3 ? items.slice(0, 3).join('、') + '等' : items.join('、') || '无条目'
+  return items.slice(0, 3).join('、') || '无条目'
 }
 
 function copySource(url: string) { uni.setClipboardData({ data: url }) }
@@ -73,8 +76,8 @@ function copySource(url: string) { uni.setClipboardData({ data: url }) }
   <view class="stack almanac" :style="{ '--almanac-silk': 'url(' + silkTexture + ')' }">
     <text class="panel-head">{{ summary ? '当日宜忌' : '传统黄历' }}</text>
     <view class="almanac-date">
-      <text>{{ displayDate(date) }} · {{ calendarDay(date).weekday }}</text>
-      <text class="gold">农历 {{ almanac?.lunar || calendarDay(date).lunar }}</text>
+      <text>{{ displayDate(date) }} · {{ local.weekday }}</text>
+      <text class="gold">农历 {{ almanac?.lunar || local.lunar }}</text>
     </view>
     <text v-if="pending" class="muted small" role="status">正在读取传统条目…</text>
     <view v-else-if="error" class="stack">
@@ -83,19 +86,15 @@ function copySource(url: string) { uni.setClipboardData({ data: url }) }
     </view>
     <text v-else-if="!live" class="muted">连接服务后可查看传统宜忌。</text>
     <template v-else-if="almanac">
-      <text v-if="!summary" class="gold">{{ almanac.year_pillar }}年 · {{ almanac.month_pillar }}月 · {{ almanac.day_pillar }}日</text>
       <view class="almanac-row"><text class="entry-label">宜</text><text>{{ formatEntries(almanac.yi) }}</text></view>
       <view class="almanac-row"><text class="entry-label">忌</text><text>{{ formatEntries(almanac.ji) }}</text></view>
-      <view v-if="!summary || preview" class="almanac-row"><text class="entry-label">冲煞</text><text>冲{{ almanac.clash }} · 煞{{ almanac.sha }}</text></view>
-      <view v-if="!summary" class="almanac-row directions-inline"><text class="entry-label">方位</text>
-        <text>{{ almanac.directions.map(item => item.name + item.value).join(' · ') }}</text>
-      </view>
-      <text v-if="!summary || preview" class="muted small">天象时区 {{ timezone }} · 传统宜忌按 {{ almanac.source.timezone }} 同名公历日</text>
+      <text v-if="!summary || preview" class="muted small">传统宜忌按 {{ almanac.source.timezone }} 同名公历日</text>
       <text v-if="rule && rule !== almanac.source.rule_version" class="notice">原查询采用 {{ rule }}。当前黄历采用 {{ almanac.source.rule_version }}。</text>
       <view v-if="!summary" class="actions">
-        <button class="btn" aria-haspopup="dialog" @tap="openHours">查看传统时辰</button>
-        <button class="btn directions-button" aria-haspopup="dialog" @tap="drawer = 'directions'">查看方位</button>
-        <button class="btn" aria-haspopup="dialog" @tap="drawer = 'source'">查看传统来源</button>
+        <button class="btn" aria-haspopup="dialog" role="button" tabindex="0" @tap="drawer = 'source'"
+          @keydown.enter.prevent="drawer = 'source'" @keydown.space.prevent="drawer = 'source'">查看传统规则</button>
+        <button class="link" aria-haspopup="dialog" @tap="openHours">查看传统时辰</button>
+        <button class="link" aria-haspopup="dialog" @tap="drawer = 'directions'">查看方位</button>
       </view>
       <DetailDialog v-if="drawer === 'hours'" title="传统时辰" category="老黄历" return-label="返回黄历" @close="drawer = undefined">
         <view class="stack">
@@ -120,8 +119,14 @@ function copySource(url: string) { uni.setClipboardData({ data: url }) }
           </view>
         </view>
       </DetailDialog>
-      <DetailDialog v-else-if="drawer === 'source'" title="传统条目的来源" category="老黄历" return-label="返回黄历" @close="drawer = undefined">
+      <DetailDialog v-else-if="drawer === 'source'" title="传统规则与来源" category="老黄历" return-label="返回黄历" @close="drawer = undefined">
         <view class="stack">
+          <text class="gold">{{ almanac.year_pillar }}年 · {{ almanac.month_pillar }}月 · {{ almanac.day_pillar }}日</text>
+          <view class="almanac-row"><text class="entry-label">值神</text><text>{{ duty.name }} · {{ duty.type }} · {{ duty.fortune }}{{ almanac.duty ? '' : '（本机历表）' }}</text></view>
+          <view class="almanac-row"><text class="entry-label">冲煞</text><text>冲{{ almanac.clash }} · 煞{{ almanac.sha }}</text></view>
+          <view class="almanac-row"><text class="entry-label">宜</text><text>{{ almanac.yi.join('、') || '无条目' }}</text></view>
+          <view class="almanac-row"><text class="entry-label">忌</text><text>{{ almanac.ji.join('、') || '无条目' }}</text></view>
+          <text class="muted small">值神是传统历书对当天的分类。冲煞条目列所冲生肖与煞方。</text>
           <text class="gold">{{ almanac.source.rule_version }}</text>
           <text>{{ almanac.source.basis }}</text>
           <text>宜忌、冲煞和方位是传统历书条目。时辰取当天 00:00 至 23:59 的分段。</text>
@@ -135,7 +140,8 @@ function copySource(url: string) { uni.setClipboardData({ data: url }) }
       </DetailDialog>
     </template>
     <view class="actions">
-      <NavLink v-if="summary" class="btn" :to="detailsTo || destination('today', 'almanac', { date, timezone, from: 'perpetual' })">查看当日黄历</NavLink>
+      <NavLink v-if="summary" class="btn" :to="detailsTo || destination('today', 'almanac', { date, timezone, from: 'perpetual' })"
+        @tap="emit('leaving')" @click="emit('leaving')">查看当日黄历</NavLink>
       <NavLink v-else class="btn" :to="destination('today', 'auspicious', { date, timezone })">按事项查询择吉</NavLink>
     </view>
   </view>
@@ -149,10 +155,5 @@ function copySource(url: string) { uni.setClipboardData({ data: url }) }
 .almanac-date { display: flex; flex-wrap: wrap; gap: 5px 12px; align-items: baseline; }
 .almanac-row { display: grid; grid-template-columns: 3.45rem minmax(0, 1fr); gap: 9px; line-height: 1.55; }
 .entry-label { color: var(--gold); font-weight: 600; }
-.directions-button { display: none; }
 .hour-row { gap: 4px; padding: 8px 0; border-bottom: 1px solid #b28d5147; font-size: 14px; }
-@media (max-width: 767px) {
-  .directions-inline { display: none; }
-  .directions-button { display: inline-flex; }
-}
 </style>

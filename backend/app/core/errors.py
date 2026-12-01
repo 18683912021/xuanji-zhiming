@@ -14,6 +14,8 @@ SAFE_INPUT_MESSAGES = {
     "invalid_lunar_birth": "所选农历日期或闰月无效。",
     "skipped_birth_time": "所选出生时间落在夏令时跳过的区间。",
     "repeated_birth_time": "所选出生时间出现两次，请选择第一次或第二次。",
+    "bazi_relation_limit": "最多选择 6 名参与者。",
+    "bazi_duplicate_members": "参与者档案重复，请选择不同的人。",
 }
 
 

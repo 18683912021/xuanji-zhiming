@@ -4,6 +4,7 @@ import { advancedDestination } from '../../features/charts/advancedAstro'
 import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
 import BirthProfilePicker from '../../features/account/BirthProfilePicker.vue'
 import { openChartProfileEditor } from '../../features/account/profileFlow'
+import { reportPreviewContext } from '../../features/ai/reportThemes'
 import { defaultProfile, refreshBirthProfiles, savedProfiles } from '../../features/account/state'
 import type { NatalBasis } from '../../features/charts/astro'
 import { apiMessage, identity, live, restoreIdentity } from '../../shared/api'
@@ -12,7 +13,7 @@ import NatalWorkspace from './NatalWorkspace.vue'
 import TransitWorkspace from './TransitWorkspace.vue'
 
 type Tab = 'natal' | 'sky' | 'transit'
-const props = defineProps<{ query: Query; defaults: { zodiac: string; house: string; extras: boolean; orb: string } }>()
+const props = defineProps<{ query: Query; defaults: { zodiac: string; house: string; extras: boolean; orb: string; text: boolean } }>()
 const tabs: { id: Tab; label: string }[] = [
   { id: 'natal', label: '本命' }, { id: 'sky', label: '实时天象' }, { id: 'transit', label: '行运' },
 ]
@@ -33,13 +34,16 @@ const natalQuery = computed(() => ({
   ...props.query, snapshot: archivedNatal, sample: sample.value ? '1' : undefined,
 }))
 const accountKey = computed(() => identity.value?.id || 'visitor')
+const workingDefaults = computed(() => archivedNatal || archivedTransit || sample.value ? '' : JSON.stringify(props.defaults))
+let profileLoad = 0
 
 async function loadProfiles() {
+  const run = ++profileLoad
   checking.value = true
   profileIssue.value = ''
   try { await restoreIdentity(); await refreshBirthProfiles() }
-  catch (error) { profileIssue.value = apiMessage(error) }
-  finally { checking.value = false }
+  catch (error) { if (run === profileLoad) profileIssue.value = apiMessage(error) }
+  finally { if (run === profileLoad) checking.value = false }
 }
 onMounted(() => { if (live) void loadProfiles() })
 watch(() => identity.value?.id, (next, before) => {
@@ -59,7 +63,7 @@ function onTabKey(event: KeyboardEvent, tab: Tab) {
 
 function chooseProfile(id: string) {
   basis.value = undefined
-  sample.value = false
+  sample.value = !id
   selected.value = id
 }
 
@@ -79,6 +83,7 @@ defineExpose({ updateScroll })
 
 function editProfile() {
   return openChartProfileEditor(destination('charts', 'astro', {
+    ...reportPreviewContext(props.query),
     date: props.query.date, timezone: props.query.timezone, tab: active.value, daily: props.query.daily,
   }), 'first', chooseProfile)
 }
@@ -87,6 +92,7 @@ function showSample() {
   sample.value = true
   chooseTab('natal')
 }
+watch(workingDefaults, () => { basis.value = undefined }, { flush: 'sync' })
 if (initial === 'transit' && !archivedTransit && !archivedNatal) mounted.value.push('natal')
 if (props.query.tab === 'sky' || props.query.tab === 'transit') chooseTab(props.query.tab)
 </script>
@@ -95,7 +101,8 @@ if (props.query.tab === 'sky' || props.query.tab === 'transit') chooseTab(props.
   <view class="content-width western-workspace">
     <view class="panel stack western-navigation">
       <BirthProfilePicker v-if="savedProfiles.length && !archivedNatal && !archivedTransit"
-        :items="savedProfiles" :model-value="profile?.id || ''" :clearable="sample" :show-manage="false" compact @update:model-value="chooseProfile" />
+        :items="savedProfiles" :model-value="profile?.id || ''" clearable empty-label="公开示例 · 伦敦"
+        :show-manage="false" compact @update:model-value="chooseProfile" />
       <text v-else-if="sample" class="gold small">公开本命例盘</text>
       <text v-else-if="archivedNatal || archivedTransit" class="gold small">历史星盘快照</text>
       <text v-else-if="checking" class="muted small" role="status">正在读取档案…</text>
@@ -108,14 +115,10 @@ if (props.query.tab === 'sky' || props.query.tab === 'transit') chooseTab(props.
           :aria-selected="active === item.id" :class="{ selected: active === item.id }"
           @tap="chooseTab(item.id)" @keydown="onTabKey($event, item.id)">{{ item.label }}</button>
       </view>
-      <view v-if="!archivedNatal && !archivedTransit" class="actions">
-        <NavLink class="btn" :to="destination('charts', 'match-astro', { id: profile?.id })">双人比较</NavLink>
-        <NavLink class="btn" :to="advancedDestination(undefined, profile?.id)">进阶</NavLink>
-      </view>
     </view>
     <view class="western-content">
       <view v-if="mounted.includes('natal')" v-show="active === 'natal'">
-        <NatalWorkspace :key="[accountKey, archivedNatal || profile?.id || (sample ? 'sample' : 'empty')].join(':')"
+        <NatalWorkspace :key="[accountKey, archivedNatal || profile?.id || (sample ? 'sample' : 'empty'), workingDefaults].join(':')"
           :query="natalQuery" :defaults="defaults" :profile="profile" :checking="checking"
           @basis="basis = $event" @transit="chooseTab('transit')" @add="editProfile" @sample="showSample" />
       </view>
@@ -123,9 +126,14 @@ if (props.query.tab === 'sky' || props.query.tab === 'transit') chooseTab(props.
         <TransitWorkspace :key="accountKey + ':sky'" :query="query" mode="sky" />
       </view>
       <view v-if="mounted.includes('transit')" v-show="active === 'transit'">
-        <TransitWorkspace :key="[accountKey, archivedTransit || archivedNatal || profile?.id || (sample ? 'sample' : 'empty')].join(':')"
+        <TransitWorkspace :key="[accountKey, archivedTransit || archivedNatal || profile?.id || (sample ? 'sample' : 'empty'), workingDefaults].join(':')"
           :query="query" mode="transit" :basis="basis" :profile-name="profile?.name" @natal="chooseTab('natal')" />
       </view>
+    </view>
+    <view v-if="!archivedNatal && !archivedTransit" class="actions western-tools">
+      <NavLink class="link" :to="destination('charts', 'match-astro', { id: profile?.id })">双人比较</NavLink>
+      <NavLink class="link" :to="advancedDestination(undefined, profile?.id)">进阶星盘</NavLink>
+      <NavLink class="link" :to="destination('charts', 'settings', { ...query, from: 'western', id: profile?.id, tab: active, sample: sample ? '1' : undefined })">西洋排盘设置</NavLink>
     </view>
   </view>
 </template>
@@ -137,6 +145,7 @@ if (props.query.tab === 'sky' || props.query.tab === 'transit') chooseTab(props.
 @media (min-width: 768px) { .western-navigation { grid-template-columns: minmax(185px, .42fr) minmax(0, 1fr); align-items: center; } }
 .western-tabs .chip { margin: 0; min-height: 43px; }
 .western-content { min-width: 0; }
+.western-tools { padding-inline: 8px; }
 @media (max-width: 1000px) {
   .western-workspace { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .western-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }

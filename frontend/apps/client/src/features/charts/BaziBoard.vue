@@ -34,11 +34,12 @@ const partialNote = computed(() => props.reading.timePrecision === 'minute'
   ? '该分钟跨过排盘边界。若知道出生秒数，可补填后重新排盘。'
   : '已列出可确定的柱。点开待定项可查看原因。')
 const showBasis = ref(false)
+const highContrast = ref(false)
 const tones = ['#a6c1a3', '#e0a29c', '#d9af90', '#ebca86', '#aab8e4']
 </script>
 
 <template>
-  <view class="bazi-board" :class="{ 'compact-board': compact }">
+  <view class="bazi-board" :class="{ 'compact-board': compact, 'high-contrast': highContrast }">
     <view class="board-summary">
       <view v-if="!compact" class="board-date">
         <text class="summary-label">{{ reading.calendar === '农历输入' ? '农历输入 · 折合公历' : '公历出生时刻' }}</text>
@@ -49,6 +50,9 @@ const tones = ['#a6c1a3', '#e0a29c', '#d9af90', '#ebca86', '#aab8e4']
       <view class="master-mark">
         <text>日主</text><text class="master-stem">{{ reading.dayMaster || '待定' }}</text>
       </view>
+      <button class="contrast-toggle" :aria-pressed="highContrast" @tap="highContrast = !highContrast">
+        {{ highContrast ? '高对比 · 已开启' : '高对比' }}
+      </button>
     </view>
 
     <text v-if="hasUnknown" class="board-note">{{ partialNote }}</text>
@@ -88,7 +92,7 @@ const tones = ['#a6c1a3', '#e0a29c', '#d9af90', '#ebca86', '#aab8e4']
     <view v-if="reading.elements" class="five-elements">
       <view class="elements-heading"><text class="detail-title">五行明字分布</text><text class="board-note">已计 {{ knownCount }} 字</text></view>
       <view class="element-grid">
-        <view v-for="(element, index) in baziElements" :key="element" class="element" :style="{ color: tones[index] }">
+        <view v-for="(element, index) in baziElements" :key="element" class="element" :style="{ color: highContrast ? undefined : tones[index] }">
           <text>{{ element }} {{ reading.elements[element] }}<text v-if="knownCount" class="board-note"> · {{ Math.round(reading.elements[element] / knownCount * 100) }}%</text></text>
           <view class="element-track">
             <view v-if="reading.elements[element]" class="element-fill" :style="{ width: (reading.elements[element] / Math.max(knownCount, 1) * 100) + '%' }" />
@@ -124,7 +128,14 @@ const tones = ['#a6c1a3', '#e0a29c', '#d9af90', '#ebca86', '#aab8e4']
 
 <style scoped>
 .bazi-board { display: grid; gap: 16px; }
-.board-summary, .elements-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.board-summary, .elements-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.contrast-toggle { min-height: 44px; padding: 4px 9px; margin: 0; font-size: .85em; color: var(--mist); border: 1px solid var(--gilt-edge); border-radius: 7px; }
+.high-contrast .contrast-toggle { border-color: currentColor; color: var(--text); }
+.high-contrast .pillar, .high-contrast .element { color: var(--text); background: var(--reading-contrast); }
+.high-contrast .element { padding: 3px; }
+.high-contrast .pillar-label, .high-contrast .pillar-ganzhi, .high-contrast .pillar-elements, .high-contrast .board-note { color: var(--text); text-shadow: none; }
+.high-contrast .pillar.is-selected { background: var(--reading-contrast); color: var(--text); outline: 2px solid currentColor; outline-offset: -3px; }
+.high-contrast .pillar.is-undetermined { border-style: dashed; }
 .compact-board .board-summary { justify-content: flex-start; }
 .board-date, .basis-details, .terms { display: grid; min-width: 0; gap: 4px; overflow-wrap: anywhere; }
 .summary-label, .detail-label, .board-note { color: #c8b9d0; font-size: 12px; }
@@ -144,7 +155,7 @@ const tones = ['#a6c1a3', '#e0a29c', '#d9af90', '#ebca86', '#aab8e4']
 }
 .master-stem { font: 600 23px/1.4 var(--serif); }
 .pillars, .detail-grid, .element-grid { display: grid; gap: 8px; align-items: stretch; }
-.pillars { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.pillars { grid-template-columns: repeat(4, minmax(60px, 1fr)); overflow-x: auto; }
 .pillar {
   display: grid;
   place-items: center;

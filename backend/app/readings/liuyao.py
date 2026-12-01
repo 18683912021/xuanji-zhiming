@@ -146,7 +146,7 @@ def focus_for(topic: Topic, rows: list[dict]) -> dict:
 
 def build_liuyao(
     lines: list[int] | None, instant: datetime, zone: ZoneInfo,
-    *, day_boundary: str = "midnight", topic: Topic = "general", coins: list[list[int]] | None = None,
+    *, day_boundary: str = "midnight", topic: Topic = "general", coins: list[list[int] | None] | None = None,
 ) -> dict:
     result = cast_liuyao(lines)
     if coins is not None:

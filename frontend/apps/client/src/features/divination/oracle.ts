@@ -1,3 +1,5 @@
+import catalog from '../../../../../../backend/app/readings/oracle_catalog.json'
+
 export const oracleTopics = [
   { value: 'general', label: '通用' }, { value: 'love', label: '爱情' },
   { value: 'relationship', label: '人际' }, { value: 'work', label: '工作' },
@@ -31,4 +33,16 @@ const previousThemes: Record<string, OracleTopic> = {
 export function oracleTopic(value?: string, concern?: string): OracleTopic {
   return oracleTopics.find(topic => topic.value === value)?.value
     || previousThemes[value || ''] || concernTopics[concern || ''] || 'general'
+}
+
+export function drawLocalOracle(topic: OracleTopic): OracleResult {
+  const matching = catalog.entries.filter(entry => entry.topics.includes(topic))
+  const pool = matching.length ? topic : 'general'
+  const candidates = matching.length ? matching : catalog.entries.filter(entry => entry.topics.includes(pool))
+  const entry = candidates[Math.floor(Math.random() * candidates.length)]!
+  return {
+    ...entry, source: catalog.source, library_version: catalog.version, requested_topic: topic,
+    topic_label: catalog.topics[topic], pool_label: catalog.topics[pool],
+    fallback: pool !== topic, candidate_count: candidates.length,
+  }
 }

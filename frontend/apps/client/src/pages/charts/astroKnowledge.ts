@@ -23,14 +23,14 @@ export function aspectReading(angle: number) {
 }
 
 export const natalAtlas = [
-  { id: 'planet', title: '星体', rows: Object.entries(planetSubjects).map(([id, body]) => ({ title: astroGlyphs[id] + ' ' + planetNames[id], body })) },
-  { id: 'house', title: '十二宫', rows: houses.map((body, index) => ({ title: '第 ' + (index + 1) + ' 宫', body: '传统占星观察领域 · ' + body })) },
-  { id: 'aspect', title: '相位', rows: aspectTopics.map(([angle, name, body]) => ({ title: aspectGlyphs[angle] + ' ' + name + ' · ' + angle + '°', body })) },
+  { id: 'planet', title: '星体', rows: Object.entries(planetSubjects).map(([id, body]) => ({ id, title: astroGlyphs[id] + ' ' + planetNames[id], body })) },
+  { id: 'house', title: '十二宫', rows: houses.map((body, index) => ({ id: 'house:' + (index + 1), title: '第 ' + (index + 1) + ' 宫', body: '传统占星观察领域 · ' + body })) },
+  { id: 'aspect', title: '相位', rows: aspectTopics.map(([angle, name, body]) => ({ id: 'aspect:' + angle, title: aspectGlyphs[angle] + ' ' + name + ' · ' + angle + '°', body })) },
   { id: 'zodiac', title: '黄道制', rows: [
-    { title: '回归黄道', body: '以春分点为白羊座 0°，按等分 30° 划分十二宫黄道星座。' },
-    { title: '恒星黄道 · Lahiri', body: '从回归黄经减去计算时刻的 Lahiri 岁差值，再划分十二个区间。' },
+    { id: 'tropical', title: '回归黄道', body: '以春分点为白羊座 0°，按等分 30° 划分十二个黄道星座。' },
+    { id: 'sidereal', title: '恒星黄道 · Lahiri', body: '从回归黄经减去计算时刻的 Lahiri 岁差值，再划分十二个区间。换算后可能得到不同的星座标签。' },
   ] },
-  { id: 'system', title: '宫位制', rows: houseSystems.map(({ value, label }) => ({ title: label, body: {
+  { id: 'system', title: '宫位制', rows: houseSystems.map(({ value, label }) => ({ id: value, title: label, body: {
     placidus: '按天体日周运动时间比例划分。高纬地点须选择可适用的其他宫位制。',
     equal: '由上升点起，每 30° 一宫。天顶与第十宫起点可以分开。',
     whole_sign: '上升点所在星座的 0° 为第一宫起点，每个完整星座对应一宫。',

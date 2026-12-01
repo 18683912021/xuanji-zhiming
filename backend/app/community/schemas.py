@@ -88,18 +88,30 @@ class ReportOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
-    target_kind: Target
+    target_kind: Literal["profile", "post", "chat"]
     reason: str
     status: ReportStatus
-    decision: Literal["hide", "no_action"] | None = None
+    decision: Literal["hide", "no_action", "recorded"] | None = None
     created_at: datetime
     updated_at: datetime
 
 
+class ReviewEvent(BaseModel):
+    operator_id: UUID
+    action: Literal["review", "hide", "dismiss", "resolve"]
+    reason: str
+    status: ReportStatus
+    result: str
+    at: datetime
+
+
 class ReviewRow(ReportOut):
+    target_id: UUID
     evidence: dict
     details: str
+    review_log: list[ReviewEvent] | None = None
 
 
 class ReviewInput(BaseModel):
-    action: Literal["review", "hide", "dismiss"]
+    action: Literal["review", "hide", "dismiss", "resolve"]
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, max_length=240)] = ""

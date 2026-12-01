@@ -11,7 +11,7 @@ const emit = defineEmits<{ 'update:modelValue': [site: ChartSite] }>()
 type City = { id: number; name: string; english: string; country: string; latitude: number; longitude: number; timezone: string }
 const open = ref(Boolean(props.initiallyOpen))
 const manual = ref(false)
-const query = ref('')
+const query = ref(props.modelValue.place)
 const results = ref<City[]>([])
 const version = ref('')
 const pending = ref(false)
@@ -77,7 +77,7 @@ function edit(field: 'place' | 'longitude' | 'latitude' | 'timezone', event: Eve
       </view>
       <button class="link" :disabled="disabled" :aria-expanded="open" role="button" tabindex="0" @tap="toggle" @keydown.enter.prevent="toggle" @keydown.space.prevent="toggle">{{ open ? '收起' : point ? '更换' : '补' + label }}</button>
     </view>
-    <text v-if="point" class="muted small">{{ point.latitude }}° 纬 · {{ point.longitude }}° 经 · {{ placePrecision(modelValue.reference) }}</text>
+    <text v-if="point" class="muted small">{{ point.latitude }}° 纬 · {{ point.longitude }}° 经 · {{ placePrecision(modelValue.reference) }}<text v-if="modelValue.reference?.version"> · {{ modelValue.reference.version }}</text></text>
     <view v-if="open" class="stack place-options">
       <view v-if="!manual" class="stack">
         <view class="place-search">
@@ -93,7 +93,7 @@ function edit(field: 'place' | 'longitude' | 'latitude' | 'timezone', event: Eve
             <text class="muted small">{{ city.english }} · {{ city.timezone }}</text>
           </button>
         </view>
-        <text v-if="results.length" class="muted small">城市中心坐标来自 GeoNames。时区请与出生记录核对。</text>
+        <text v-if="results.length" class="muted small">GeoNames · {{ version }}。请选择与出生记录一致的城市与时区。</text>
       </view>
       <button class="link" :disabled="disabled" role="button" tabindex="0" @tap="enterManual" @keydown.enter.prevent="enterManual">{{ manual ? '按城市选择' : '专家手填经纬度与时区' }}</button>
       <view v-if="manual" class="stack">
@@ -120,4 +120,5 @@ function edit(field: 'place' | 'longitude' | 'latitude' | 'timezone', event: Eve
 .place-results { max-height: 240px; overflow-y: auto; }
 .place-option { display: flex; flex-direction: column; align-items: flex-start; width: 100%; height: auto; min-height: 55px; margin: 0; padding: 6px 8px; line-height: 1.35; border-bottom: 1px solid #d0a36c38; border-radius: 0; background: #20132c; color: #f5e8f3; text-align: left; white-space: normal; }
 .place-option:focus-visible { outline: 1px solid #e5bc84; outline-offset: -1px; }
+@media (max-width: 767px) { .place-results { max-height: none; overflow: visible; } }
 </style>

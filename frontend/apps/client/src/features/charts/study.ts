@@ -1,6 +1,6 @@
 import type { Query } from '../../shared/navigation'
 import type { BirthProfile } from '../account/state'
-import type { BaziWireResult, PillarKey } from './bazi'
+import { baziStemRelation, type BaziWireResult, type PillarKey } from './bazi'
 
 export type Chapter = 'natal' | 'decade' | 'annual' | 'relations'
 export interface Evidence {
@@ -36,6 +36,7 @@ export interface Pair {
   partial: boolean
   headline: string
   overview?: Insight[]
+  cards?: Insight[]
   priority?: string | null
 }
 export interface Study {
@@ -48,6 +49,7 @@ export interface Study {
   segments: { start: string; end: string; stage: string; cards: Insight[] }[]
   pairs: Pair[]
   groups: { label: string; pairs: string[][]; insight: Insight }[]
+  group_action?: string
   current_year: number
   year?: number
   bounds?: [number, number]
@@ -57,6 +59,32 @@ export interface Study {
   next_period?: Period | null
   next_insight?: Insight
   active_segment_start?: string | null
+}
+
+export function relationPairStudy(group: Study, pair: Pair): Study {
+  const members = pair.ids.flatMap(id => group.members.filter(member => member.id === id))
+  // Older groups retained the pillars and shared overview but omitted the directional cards.
+  const cards = pair.cards || members.flatMap((observer, index) => {
+    const target = members[1 - index]
+    const sourceStem = observer.chart.day_master
+    const targetStem = target?.chart.day_master
+    const relation = sourceStem && targetStem && baziStemRelation(sourceStem, targetStem)
+    if (!relation || !target) return []
+    return [{
+      id: 'from-' + observer.id,
+      title: '从' + observer.name + '看' + target.name,
+      text: observer.name + '以' + sourceStem + '日干为参照，看' + target.name + '的' + targetStem + '日干为' + relation + '。',
+      advice: '',
+      evidence: [{
+        rule: '十神',
+        source: '子平十神 · 以日干为参照，依五行生克与阴阳取十神',
+        value: observer.name + ' · 日柱 ' + observer.chart.pillars.day?.ganzhi
+          + '；' + target.name + ' · 日柱 ' + target.chart.pillars.day?.ganzhi,
+        refs: [{ member: observer.id, pillar: 'day' as const }, { member: target.id, pillar: 'day' as const }],
+      }],
+    }]
+  })
+  return { ...group, title: '双人相处', members, cards, pairs: [pair], groups: [] }
 }
 export const sampleProfiles: BirthProfile[] = [
   ['sample-a', '小岑', '1990-06-15', '10:30', '男'],

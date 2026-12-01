@@ -12,8 +12,16 @@ export const cards = catalog.cards
 export const spreads = catalog.spreads
 export const positionNotes: Record<string,string> = catalog.position_notes
 export const tarotVersion = catalog.version
+const spreadActions: Record<string, string> = catalog.spread_actions
 
 export type DrawnCard = { index: number; reversed: boolean; position: string; meaning?: string; name?: string; position_note?: string }
+export type TarotChoices = [string, string]
+export const defaultChoices: TarotChoices = ['选项 A', '选项 B']
+
+export function choicePosition(position: string, index: number, choices?: TarotChoices) {
+  const label = index < 2 ? choices?.[index] : undefined
+  return label && label !== position ? position + ' · ' + label : position
+}
 
 export const tarotFamilies = ['全部', '大阿卡纳', '权杖', '圣杯', '宝剑', '星币'] as const
 export function tarotFamily(index: number) {
@@ -35,6 +43,10 @@ export function dailyTarotText(card: DrawnCard): DailyTarotText {
     action: dailyEditorial.actions[tarotFamily(card.index) - 1]![direction]!,
     topics: Object.entries(dailyEditorial.topics).map(([title, texts]) => ({ title, content: texts[direction]! })),
   }
+}
+
+export function tarotAction(spread: string, card: DrawnCard) {
+  return spread === 'single' ? dailyTarotText(card).action : spreadActions[spread]
 }
 
 export function tarotImage(index?: number, localDeck = false) {

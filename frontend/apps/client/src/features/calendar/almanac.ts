@@ -8,6 +8,7 @@ export interface AlmanacDay {
   date: string; lunar: string; year_pillar: string; month_pillar: string; day_pillar: string
   leap_month: boolean; term: string | null
   yi: string[]; ji: string[]; clash: string; sha: string
+  duty?: { name: string; type: string; fortune: string }
   directions: { name: string; value: string }[]
   hours: { pillar: string; start: string; end: string; yi: string[]; ji: string[]; clash: string; sha: string }[]
   source: AlmanacSource
@@ -33,6 +34,7 @@ export interface AuspiciousSearch {
   timezone: string
   page: AuspiciousPage
   selected?: string
+  pageTop?: number
 }
 
 export const auspiciousSearches = localStore<AuspiciousSearch[]>('auspicious-searches', [])

@@ -2,8 +2,13 @@ from datetime import datetime
 from itertools import product
 from zoneinfo import ZoneInfo
 
+import pytest
+from pydantic import ValidationError
+
 from app.readings.liuyao import build_liuyao, calendar_basis, palace_for
+from app.readings.router import LiuyaoInput
 from app.readings.rules import hexagram
+from app.readings.snapshots import make_snapshot
 
 BEIJING = ZoneInfo("Asia/Shanghai")
 EXAMPLE_TIME = datetime.fromisoformat("2024-04-21T12:00:00+08:00")
@@ -77,3 +82,24 @@ def test_terms_use_shared_instant_and_day_boundary_changes_the_void_pair():
     assert (midnight["day_pillar"], midnight["void_branches"]) == ("癸丑", ["寅", "卯"])
     assert (early_zi["day_pillar"], early_zi["void_branches"]) == ("甲寅", ["子", "丑"])
     assert calendar_basis(night, ZoneInfo("UTC"), "late_zi")["day_pillar"] == "癸丑"
+
+
+def test_mixed_cast_keeps_coin_faces_at_their_original_positions():
+    lines = [6, 8, 7, 9, 7, 8]
+    coins = [[2, 2, 2], None, [2, 2, 3], None, None, None]
+    payload = LiuyaoInput.model_validate({"method": "mixed", "lines": lines, "coins": coins})
+    result = build_liuyao(
+        payload.lines, EXAMPLE_TIME, BEIJING, coins=payload.model_dump(mode="json")["coins"]
+    )
+    assert result["coins"] == coins
+    assert [line["value"] for line in result["lines"]] == lines
+    assert result["moving_lines"] == [1, 4]
+    snapshot = make_snapshot("liuyao", payload.model_dump(mode="json"), result, result["analysis"]["version"])
+    assert snapshot["configuration"]["method"] == "mixed"
+    assert [row["path"] for row in snapshot["evidence"] if row["path"].startswith("/coins/")] == ["/coins/0", "/coins/2"]
+
+    with pytest.raises(ValidationError, match="铜钱"):
+        LiuyaoInput.model_validate({"method": "mixed", "lines": lines, "coins": [[3, 3, 3], *coins[1:]]})
+    with pytest.raises(ValidationError, match="铜钱"):
+        LiuyaoInput.model_validate({"method": "coins", "lines": lines, "coins": coins})
+    assert LiuyaoInput.model_validate({"method": "coins", "lines": lines}).coins is None

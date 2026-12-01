@@ -44,6 +44,11 @@ def daily_almanac(day: date) -> dict:
         "day_pillar": lunar.getDayInGanZhi(),
         "yi": lunar.getDayYi(sect=1),
         "ji": lunar.getDayJi(sect=1),
+        "duty": {
+            "name": lunar.getDayTianShen(),
+            "type": lunar.getDayTianShenType(),
+            "fortune": lunar.getDayTianShenLuck(),
+        },
         "clash": lunar.getDayChongDesc(),
         "sha": lunar.getDaySha(),
         "directions": [

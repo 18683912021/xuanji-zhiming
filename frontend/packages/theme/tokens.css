@@ -13,6 +13,10 @@
   --error: #e7a5ba;
   --success: #a8c5b0;
   --matte-purple: #211629;
+  --reading-surface: #21172b;
+  --reading-light: #2d2036;
+  --reading-fill: linear-gradient(150deg, var(--reading-light), var(--reading-surface) 70%);
+  --reading-contrast: #17111f;
   --silk-weave:
     repeating-linear-gradient(0deg, #d9bcd506 0 1px, transparent 1px 4px),
     repeating-linear-gradient(90deg, #0d071014 0 1px, transparent 1px 3px);

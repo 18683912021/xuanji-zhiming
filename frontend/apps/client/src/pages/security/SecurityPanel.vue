@@ -2,13 +2,13 @@
 import { onHide } from '@dcloudio/uni-app'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import NavLink from '../../components/NavLink.vue'
-import { apiMessage, authStatus, bindEmail, identity, live, resetPassword, restoreIdentity, sendEmailCode, updateCredentials, type EmailPurpose } from '../../shared/api'
+import { apiMessage, authStatus, bindEmail, bindWechat, identity, live, resetPassword, restoreIdentity, sendEmailCode, updateCredentials, type EmailPurpose } from '../../shared/api'
 import { destination, go, toast, type Query } from '../../shared/navigation'
 import AuthField from '../../features/account/AuthField.vue'
 import AuthLayout from '../../features/account/AuthLayout.vue'
 import { emailPattern, finishAuth, minPasswordLength, usernamePattern } from '../../features/account/authFlow'
 
-const props = defineProps<{ view: 'credentials' | 'email' | 'reset'; query: Query }>()
+const props = defineProps<{ view: 'credentials' | 'email' | 'reset' | 'wechat'; query: Query }>()
 const dataReady = ref(false)
 const checking = ref(false)
 const status = ref<{ email_codes: boolean; wechat_login: boolean }>()
@@ -16,6 +16,12 @@ const member = computed(() => identity.value && !identity.value.is_guest ? ident
 const setting = computed(() => props.view === 'credentials')
 const binding = computed(() => props.view === 'email')
 const recovering = computed(() => props.view === 'reset')
+const linking = computed(() => props.view === 'wechat')
+const changingEmail = computed(() => Boolean(binding.value && member.value?.email))
+let mini = false
+// #ifdef MP-WEIXIN
+mini = true
+// #endif
 const onboarding = computed(() => props.query.onboarding === '1' && setting.value)
 const needsUsername = computed(() => setting.value && !member.value?.username)
 const needsNewPassword = computed(() => recovering.value || (setting.value && (!member.value?.password_set || !needsUsername.value)))
@@ -30,9 +36,10 @@ const canWechatVerify = computed(() => {
 })
 const withWechat = computed(() => setting.value && (!member.value?.password_set || wechatProof.value))
 const needsCurrentPassword = computed(() => binding.value || (setting.value && !withWechat.value))
-const title = computed(() => recovering.value ? '找回密码' : binding.value ? '绑定邮箱' : needsUsername.value ? '设置登录账号' : '更新密码')
+const title = computed(() => recovering.value ? '找回密码' : linking.value ? '绑定微信' : binding.value ? changingEmail.value ? '更换邮箱' : '绑定邮箱' : needsUsername.value ? '设置登录账号' : '更新密码')
 const description = computed(() => {
   if (recovering.value) return '通过已绑定的邮箱验证身份。微信用户也可在小程序的账号设置中通过微信验证更新密码。'
+  if (linking.value) return '验证当前微信后，可在小程序用它登录这个账号。'
   if (binding.value) return '绑定后可用此邮箱登录，也可通过它重设密码。'
   if (needsUsername.value) return '设置用户名和密码，即可在 PC、H5 和小程序登录同一账号。'
   return '更新密码后，其他设备需重新登录。'
@@ -52,6 +59,12 @@ onHide(() => {
 const pending = ref(false)
 const sending = ref(false)
 const error = ref('')
+const fieldError = ref<{ id: string; message: string; request: number }>()
+let validationRequest = 0
+
+function invalid(id: string, message: string) {
+  fieldError.value = { id, message, request: ++validationRequest }
+}
 const notice = ref('')
 const now = ref(Date.now())
 const cooldowns = ref<Record<string, number>>({})
@@ -60,7 +73,7 @@ const countdown = computed(() => Math.max(0, Math.ceil(((cooldowns.value[emailKe
 const validEmail = computed(() => emailPattern.test(emailKey.value))
 const settingsPage = destination('account', 'settings')
 const loginPage = computed(() => destination('login', undefined,
-  recovering.value ? props.query : { nextView: 'settings' },
+  recovering.value ? props.query : { next: 'security', nextView: props.view },
 ))
 let timer: ReturnType<typeof setInterval> | undefined
 
@@ -94,7 +107,7 @@ async function requestCode() {
   const purpose: EmailPurpose = binding.value ? 'bind_email' : 'reset_password'
   sending.value = true
   try {
-    const result = await sendEmailCode(address, purpose)
+    const result = await sendEmailCode(address, purpose, changingEmail.value)
     tick()
     cooldowns.value[address] = now.value + result.cooldown * 1000
     timer ||= setInterval(tick, 500)
@@ -111,30 +124,31 @@ async function requestCode() {
 async function submit() {
   if (pending.value || sending.value) return
   error.value = ''
-  if (needsUsername.value && !usernamePattern.test(username.value.trim())) { error.value = '请填写符合规则的用户名。'; return }
-  if (needsCurrentPassword.value && !currentPassword.value) { error.value = '请输入当前密码。'; return }
+  fieldError.value = undefined
+  if (needsUsername.value && !usernamePattern.test(username.value.trim())) return invalid('security-username', '请填写符合规则的用户名。')
+  if (needsCurrentPassword.value && !currentPassword.value) return invalid('security-current-password', '请输入当前密码。')
   if (needsNewPassword.value) {
     if ([...password.value].length < minPasswordLength) {
-      error.value = '新密码至少需要 ' + minPasswordLength + ' 个字符。'
-      return
+      return invalid('security-new-password', '新密码至少需要 ' + minPasswordLength + ' 个字符。')
     }
-    if (confirmation.value !== password.value) { error.value = '两次输入的密码不一致。'; return }
+    if (confirmation.value !== password.value) return invalid('security-confirm-password', '两次输入的密码不一致。')
   }
   if (!setting.value) {
-    if (!validEmail.value) { error.value = '请输入有效的邮箱。'; return }
-    if (!/^[0-9]{6}$/.test(code.value)) { error.value = '请输入 6 位验证码。'; return }
+    if (!validEmail.value) return invalid('security-email', '请输入有效的邮箱。')
+    if (!/^[0-9]{6}$/.test(code.value)) return invalid('security-code', '请输入 6 位验证码。')
   }
   if (withWechat.value && !canWechatVerify.value) { error.value = '请在微信小程序中完成验证。'; return }
   pending.value = true
   try {
     if (recovering.value) {
       await resetPassword(emailKey.value, code.value, password.value)
-      go(destination('login', undefined, { ...props.query, identifier: undefined, reset: 'done' }), 'replace')
+      go(destination('login', undefined, { ...props.query, identifier: usernamePattern.test(props.query.identifier || '') ? props.query.identifier : undefined, reset: 'done' }), 'replace')
       return
     }
     if (binding.value) {
-      await bindEmail(emailKey.value, code.value, currentPassword.value)
-      toast('邮箱已绑定。')
+      const changing = changingEmail.value
+      await bindEmail(emailKey.value, code.value, currentPassword.value, changing)
+      toast(changing ? '邮箱已更换。' : '邮箱已绑定。')
     } else {
       const newUsername = needsUsername.value
       await updateCredentials({
@@ -152,6 +166,18 @@ async function submit() {
     pending.value = false
   }
 }
+
+async function confirmWechat() {
+  if (pending.value || !mini || !member.value || !status.value?.wechat_login) return
+  pending.value = true
+  error.value = ''
+  const owner = member.value.id
+  try {
+    await bindWechat()
+    if (identity.value?.id === owner) { toast('微信账号已绑定。'); await go(settingsPage, 'replace') }
+  } catch (cause) { error.value = apiMessage(cause) }
+  finally { pending.value = false }
+}
 </script>
 
 <template>
@@ -161,11 +187,16 @@ async function submit() {
       <text class="auth-advice">{{ live ? '请先登录账号。' : '当前为本机体验模式。' }}</text>
       <NavLink class="auth-secondary" :to="loginPage" mode="redirect">返回登录</NavLink>
     </view>
-    <view v-else-if="binding && (member?.email || !member?.password_set)" class="credential-form">
-      <text class="auth-advice">{{ member?.email ? '当前账号已绑定 ' + member.email : '请先设置登录密码。' }}</text>
-      <NavLink class="auth-secondary" :to="member?.email ? settingsPage : destination('security', 'credentials')" mode="redirect">
-        {{ member?.email ? '返回设置' : '设置登录账号' }}
-      </NavLink>
+    <view v-else-if="linking" class="credential-form">
+      <text v-if="member?.wechat_linked" class="auth-advice">当前账号已绑定微信。</text>
+      <text v-else-if="!mini || !status?.wechat_login" class="auth-advice">微信绑定需要在已启用微信登录的小程序中完成。当前可使用账号密码登录。</text>
+      <button v-else class="auth-submit" :disabled="pending" @tap="confirmWechat">{{ pending ? '正在验证…' : '验证并绑定当前微信' }}</button>
+      <text v-if="error" class="auth-error" role="alert">{{ error }}</text>
+      <NavLink class="auth-secondary" :to="settingsPage" mode="redirect">返回设置</NavLink>
+    </view>
+    <view v-else-if="binding && !member?.password_set" class="credential-form">
+      <text class="auth-advice">请先设置登录密码。</text>
+      <NavLink class="auth-secondary" :to="destination('security', 'credentials')" mode="redirect">设置登录账号</NavLink>
     </view>
     <view v-else-if="(withWechat && !canWechatVerify) || (!setting && !status?.email_codes)" class="credential-form">
       <text class="auth-advice">{{ error || (withWechat ? '请在已开通微信验证的小程序中设置登录账号。' : '邮箱验证服务暂未启用。') }}</text>
@@ -176,20 +207,33 @@ async function submit() {
     </view>
     <form v-else @submit="submit">
       <view class="credential-form">
-        <AuthField v-if="needsUsername" v-model="username" id="security-username" autocomplete="username" label="用户名"
+        <AuthField v-if="needsUsername" v-model="username" id="security-username"
+          :error="fieldError?.id === 'security-username' ? fieldError.message : undefined"
+          :focus-request="fieldError?.id === 'security-username' ? fieldError.request : undefined" autocomplete="username" label="用户名"
           :limit="24" placeholder="输入用户名" hint="以英文字母开头，3–24 位字母、数字或下划线。" />
         <template v-if="!setting">
-          <AuthField v-model="email" id="security-email" autocomplete="email" label="邮箱" placeholder="输入邮箱" :limit="254" />
-          <AuthField v-model="code" id="security-code" autocomplete="one-time-code" label="邮箱验证码" placeholder="输入 6 位验证码" kind="number" :limit="6">
+          <text v-if="changingEmail" class="auth-advice">当前邮箱 · {{ member?.email }}。保存后，找回密码将使用新邮箱。</text>
+          <AuthField v-model="email" id="security-email"
+          :error="fieldError?.id === 'security-email' ? fieldError.message : undefined"
+          :focus-request="fieldError?.id === 'security-email' ? fieldError.request : undefined" autocomplete="email" kind="email" :label="changingEmail ? '新邮箱' : '邮箱'" placeholder="输入邮箱" :limit="254" />
+          <AuthField v-model="code" id="security-code"
+          :error="fieldError?.id === 'security-code' ? fieldError.message : undefined"
+          :focus-request="fieldError?.id === 'security-code' ? fieldError.request : undefined" autocomplete="one-time-code" label="邮箱验证码" placeholder="输入 6 位验证码" kind="number" :limit="6">
             <button class="auth-code-button" :disabled="sending || pending || !validEmail || countdown > 0"
               @tap="requestCode">{{ sending ? '发送中…' : countdown ? countdown + ' 秒后重发' : '获取验证码' }}</button>
           </AuthField>
         </template>
-        <AuthField v-if="needsCurrentPassword" v-model="currentPassword" id="security-current-password" autocomplete="current-password"
+        <AuthField v-if="needsCurrentPassword" v-model="currentPassword" id="security-current-password"
+          :error="fieldError?.id === 'security-current-password' ? fieldError.message : undefined"
+          :focus-request="fieldError?.id === 'security-current-password' ? fieldError.request : undefined" autocomplete="current-password"
           label="当前密码" kind="password" placeholder="输入当前密码" />
-        <AuthField v-if="needsNewPassword" v-model="password" id="security-new-password" autocomplete="new-password" label="新密码"
+        <AuthField v-if="needsNewPassword" v-model="password" id="security-new-password"
+          :error="fieldError?.id === 'security-new-password' ? fieldError.message : undefined"
+          :focus-request="fieldError?.id === 'security-new-password' ? fieldError.request : undefined" autocomplete="new-password" label="新密码"
           kind="password" :placeholder="'至少 ' + minPasswordLength + ' 个字符'" />
-        <AuthField v-if="needsNewPassword" v-model="confirmation" id="security-confirm-password" autocomplete="new-password" label="确认新密码"
+        <AuthField v-if="needsNewPassword" v-model="confirmation" id="security-confirm-password"
+          :error="fieldError?.id === 'security-confirm-password' ? fieldError.message : undefined"
+          :focus-request="fieldError?.id === 'security-confirm-password' ? fieldError.request : undefined" autocomplete="new-password" label="确认新密码"
           kind="password" placeholder="再输入一次密码" @confirm="submit" />
         <button v-if="canWechatVerify && member?.password_set" class="auth-text-link" :disabled="pending"
           @tap="wechatProof = !wechatProof">{{ wechatProof ? '改用当前密码验证' : '改用微信验证' }}</button>

@@ -5,7 +5,8 @@ import { signs } from '../../features/catalog/zodiac'
 
 const props = defineProps<{
   planets: AstroPlanet[]; cusps?: number[]; ascendant?: number | null; midheaven?: number | null; aspects?: AstroAspect[]
-  transit?: AstroPlanet[]; highlight?: { first: string; second: string; transit?: boolean }
+  transit?: AstroPlanet[]; highlight?: { first: string; second: string; angle?: number; transit?: boolean }
+  selection?: { id: string; moving?: boolean }; selectedHouse?: number
 }>()
 const emit = defineEmits<{ planet: [id: string, moving: boolean]; house: [index: number] }>()
 const center = computed(() => props.ascendant ?? 0)
@@ -43,7 +44,7 @@ const axes = computed(() => [
 ]))
 const connections = computed(() => {
   const select = props.highlight
-  const aspects: { first: string; second: string; angle?: number }[] = select ? [{ first: select.first, second: select.second }] : props.aspects?.slice(0, 26) || []
+  const aspects: { first: string; second: string; angle?: number }[] = select ? [select] : props.aspects?.slice(0, 26) || []
   return aspects.flatMap(item => {
     const first = (select?.transit ? movingPoints.value : natalPoints.value).find(planet => planet.planet.id === item.first)
     const second = natalPoints.value.find(planet => planet.planet.id === item.second)
@@ -63,20 +64,23 @@ const connections = computed(() => {
     <view v-for="axis in axes" :key="axis.label" class="wheel-axis" :style="segment(point(axis.degree, 42), point(axis.degree, 23))" />
     <text v-for="axis in axes" :key="axis.label" class="wheel-axis-label" :style="place(axis.degree, 39)">{{ axis.label }}</text>
     <button v-for="(cusp, index) in cusps || []" :key="'label' + index" class="wheel-house-label"
+      :class="{ selected: selectedHouse === index + 1 }" :aria-pressed="selectedHouse === index + 1"
       :aria-label="'第 ' + (index + 1) + ' 宫'" :style="place(cusp + (((cusps?.[(index + 1) % 12] || 0) - cusp + 360) % 360) / 2, 18)"
       @tap="emit('house', index + 1)" @keydown.enter.prevent="emit('house', index + 1)">{{ index + 1 }}</button>
     <text v-for="(sign,index) in signs" :key="sign.id" class="sign-glyph" :style="place(index * 30 + 15, 44)">{{ sign.glyph.replace(/[\uFE0E\uFE0F]/g,'') + '\uFE0E' }}</text>
     <view v-for="link in connections" :key="link.id" class="aspect-connector" :class="{ highlighted: !!highlight, tense: link.angle === 90 || link.angle === 180, harmonic: link.angle === 60 || link.angle === 120 }" :style="link.style" />
     <view v-for="item in natalPoints" :key="'n' + item.planet.id">
       <text class="point-core" :style="place(item.degree, 22)" />
-      <button class="planet-marker" :class="{ selected: highlight?.second === item.planet.id || (!highlight?.transit && highlight?.first === item.planet.id) }"
-        :aria-label="item.planet.name" :style="place(item.degree, item.radius)" @tap="emit('planet', item.planet.id, false)">
+      <button class="planet-marker" :class="{ selected: (selection?.id === item.planet.id && !selection.moving) || highlight?.second === item.planet.id || (!highlight?.transit && highlight?.first === item.planet.id) }"
+        :aria-label="item.planet.name" :aria-pressed="selection?.id === item.planet.id && !selection.moving"
+        :style="place(item.degree, item.radius)" @tap="emit('planet', item.planet.id, false)" @keydown.enter.prevent="emit('planet', item.planet.id, false)">
         {{ astroGlyphs[item.planet.id] || item.planet.name }}<text v-if="item.planet.retrograde" class="motion-mark">R</text>
       </button>
     </view>
     <button v-for="item in movingPoints" :key="'t' + item.planet.id" class="planet-marker transit-marker"
-      :class="{ selected: highlight?.transit && highlight.first === item.planet.id }" :aria-label="'行运' + item.planet.name"
-      :style="place(item.degree, item.radius)" @tap="emit('planet', item.planet.id, true)">
+      :class="{ selected: (selection?.id === item.planet.id && selection.moving) || (highlight?.transit && highlight.first === item.planet.id) }"
+      :aria-label="'行运' + item.planet.name" :aria-pressed="selection?.id === item.planet.id && Boolean(selection.moving)"
+      :style="place(item.degree, item.radius)" @tap="emit('planet', item.planet.id, true)" @keydown.enter.prevent="emit('planet', item.planet.id, true)">
       {{ astroGlyphs[item.planet.id] || item.planet.name }}<text v-if="item.planet.retrograde" class="motion-mark">R</text>
     </button>
   </view>
@@ -93,8 +97,9 @@ const connections = computed(() => {
 .wheel-axis-label,.wheel-house-label { position:absolute; transform:translate(-50%,-50%); font-size:10px; color:#ffe3a3; white-space:nowrap; }
 .wheel-axis-label { pointer-events:none; }
 .wheel-house-label { display:grid; place-items:center; margin:0; padding:0; width:19px; height:19px; min-height:0; border-radius:50%; background:#2b1c37; line-height:1; }
-.aspect-connector.tense { background:#d884875f; }
+.aspect-connector.tense { background:repeating-linear-gradient(90deg, #d88487 0 4px, transparent 4px 7px); }
 .aspect-connector.harmonic { background:#90bbb272; }
+.wheel-house-label.selected { outline: 1px solid #ffe3a4; }
 .sign-glyph,.planet-marker,.point-core { position:absolute; transform:translate(-50%,-50%); }
 .sign-glyph { color:#eed49c; font:400 clamp(12px,2.6vw,27px)/1 "Times New Roman",serif; pointer-events:none; }
 .planet-marker { display:grid; place-items:center; width:31px; height:31px; min-height:0; border-radius:50%; padding:0; margin:0; color:#ffdda0; font:400 17px/1 "Times New Roman",serif; background:#30213c; border:1px solid #bb986bab; box-shadow:0 3px 8px #0f081a9c; }

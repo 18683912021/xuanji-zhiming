@@ -17,7 +17,7 @@ const tabs = [
   { id: 'chat', label: '真人私聊' }, { id: 'interaction', label: '关注互动' },
   { id: 'invitation', label: '合盘邀请' }, { id: 'activity', label: '活动与私人事件' },
 ] as const
-const storedView = accountStore<{ category: InboxCategory; unread: boolean }>('social-inbox-view', { category: 'chat', unread: false })
+const storedView = accountStore<{ category: InboxCategory; unread?: boolean; filters?: Partial<Record<InboxCategory, boolean>> }>('social-inbox-view', { category: 'chat', filters: {} })
 const category = ref<InboxCategory>('chat')
 const unread = ref(false)
 const roomRows = shallowRef<ChatRoom[]>([])
@@ -38,12 +38,16 @@ const scrollTarget = ref('')
 const updated = ref(false)
 const peerActions = ref(false)
 const settings = ref(props.query.settings === '1')
+const finding = ref(false)
+const findError = ref('')
 const error = ref('')
 const chatError = ref('')
 const changing = ref(false)
 const reportTarget = ref<{ id?: string }>()
 const reportReason = ref('harassment')
 const receivedReport = ref('')
+const reportedId = ref('')
+const lastSent = ref('')
 const selectedShare = ref('')
 const shares = shallowRef<ShareChoice[]>()
 const card = shallowRef<Pick<ShareChoice,'title'|'summary'|'expires_at'>>()
@@ -53,7 +57,7 @@ const owner = computed(() => identity.value && !identity.value.is_guest ? identi
 const draft = computed(() => room.value && chatOutbox.state.value[room.value.id])
 const selectedCard = computed(() => shares.value?.find(item => item.id === selectedShare.value))
 const loginTarget = computed(() => destination('login', undefined, {
-  next: 'social', nextView: props.view, id: props.query.id, peer: props.query.peer,
+  next: 'social', nextView: props.view, id: props.query.id, peer: props.query.peer, category: props.query.category,
 }))
 const reasons = [
   { value: 'harassment', label: '骚扰或攻击' }, { value: 'spam', label: '垃圾消息' },
@@ -66,6 +70,9 @@ let polling = false
 let latestScroll = 0
 let listScrollTop = 0
 let loadedMore = false
+let entryRun = 0
+let syncedThrough: number | undefined
+const positions = new Map<InboxCategory, { top: number; unread: boolean; cursor?: InboxCursor; rooms: ChatRoom[]; notices: InboxNotice[]; loadedMore: boolean }>()
 const recovering = ref(false)
 
 function time(value: string) {
@@ -78,7 +85,12 @@ function merge<T extends { id: string }>(first: T[], second: T[]) {
   const seen = new Set(first.map(item => item.id))
   return [...first, ...second.filter(item => !seen.has(item.id))]
 }
-function recordFilters() { storedView.write({ category: category.value, unread: unread.value }) }
+function recordFilters() { storedView.write({ category: category.value, filters: { ...storedView.state.value.filters, [category.value]: unread.value } }) }
+
+function applyPosition(top: number) {
+  listScrollTop = top
+  void nextTick(() => { uni.pageScrollTo({ scrollTop: top, duration: 0 }) })
+}
 
 async function list(append = false, retain = false) {
   if (!owner.value || (append && (!cursor.value || loading.value))) return
@@ -105,32 +117,46 @@ async function list(append = false, retain = false) {
   finally { if (stamp === revision) loading.value = false }
 }
 
-function filter(next: InboxCategory, onlyUnread = unread.value) {
+function filter(next: InboxCategory, onlyUnread?: boolean) {
+  if (next === category.value && (onlyUnread === undefined || onlyUnread === unread.value)) return
+  const sameCategory = next === category.value
+  if (!sameCategory) positions.set(category.value, { top: listScrollTop, unread: unread.value, cursor: cursor.value, rooms: roomRows.value, notices: noticeRows.value, loadedMore })
+  const previous = sameCategory ? undefined : positions.get(next)
   category.value = next
-  unread.value = onlyUnread
-  roomRows.value = []
-  noticeRows.value = []
-  cursor.value = undefined
-  loadedMore = false
+  unread.value = onlyUnread ?? previous?.unread ?? storedView.state.value.filters?.[next] ?? false
+  roomRows.value = previous?.rooms || []
+  noticeRows.value = previous?.notices || []
+  cursor.value = previous?.cursor
+  loadedMore = previous?.loadedMore || false
   recordFilters()
-  void list()
+  const actor = owner.value
+  void list(false, Boolean(previous)).then(() => {
+    if (actor === owner.value && next === category.value) applyPosition(previous?.top || 0)
+  })
 }
 
 async function startRoom() {
   if (changing.value || !username.value.trim()) return
-  error.value = ''
+  findError.value = ''
+  const actor = owner.value
   changing.value = true
   try {
     const item = await openRoom({ username: username.value.trim() })
+    if (actor !== owner.value) return
     username.value = ''
+    finding.value = false
+    await nextTick()
     await go(destination('social','chat',{ id: item.id }))
-  } catch (cause) { error.value = apiMessage(cause) }
-  finally { changing.value = false }
+  } catch (cause) { if (actor === owner.value) findError.value = apiMessage(cause) }
+  finally { if (actor === owner.value) changing.value = false }
 }
 
 async function mark(id: string) {
+  const actor = owner.value
+  const tab = category.value
   try {
     await markNoticeRead(id)
+    if (actor !== owner.value || tab !== category.value) return
     noticeRows.value = unread.value ? noticeRows.value.filter(item => item.id !== id)
       : noticeRows.value.map(item => item.id === id ? { ...item, unread: false } : item)
     await refreshSocialStats()
@@ -145,7 +171,9 @@ function noticeLink(item: InboxNotice) {
   }
 }
 async function openNotice(item: InboxNotice) {
+  const actor = owner.value
   if (item.unread) await mark(item.id)
+  if (actor !== owner.value) return
   const target = noticeLink(item)
   if (target) await go(target)
 }
@@ -178,9 +206,10 @@ function updateBlock(peer: ChatPeer, value: boolean) {
 async function markLatest() {
   const current = room.value
   const last = messages.value.at(-1)
-  if (!current || !last || !active || !following.value || !current.unread || last.sequence <= current.read_through) return
+  const actor = owner.value
+  if (!current || !last || !active || !following.value || !current.unread || last.sequence <= current.read_through || last.sequence > (syncedThrough || 0)) return
   const result = await markRoomRead(current.id, last.sequence)
-  if (room.value?.id === current.id) {
+  if (room.value?.id === current.id && actor === owner.value) {
     room.value = { ...room.value, read_through: result.through, unread: room.value.received_through > result.through }
     void refreshSocialStats().catch(() => undefined)
   }
@@ -205,19 +234,20 @@ async function readOlder() {
   const current = room.value
   const first = messages.value[0]
   if (!current || !first || olderLoading.value) return
+  const actor = owner.value
   olderLoading.value = true
   chatError.value = ''
   try {
     const data = await readMessages(current.id, { before: first.sequence })
-    if (room.value?.id !== current.id) return
+    if (room.value?.id !== current.id || actor !== owner.value) return
     following.value = false
     messages.value = merge(data.items, messages.value)
     older.value = data.more
     scrollTarget.value = ''
     await nextTick()
     scrollTarget.value = 'dm-' + first.sequence
-  } catch (cause) { chatError.value = apiMessage(cause) }
-  finally { olderLoading.value = false }
+  } catch (cause) { if (actor === owner.value) chatError.value = apiMessage(cause) }
+  finally { if (actor === owner.value) olderLoading.value = false }
 }
 async function refreshRoom(initial = false) {
   if (!owner.value) return
@@ -225,9 +255,10 @@ async function refreshRoom(initial = false) {
   const id = room.value?.id || props.query.id
   if (!id) return
   const current = await roomDetails(id)
-  const after = messages.value.at(-1)?.sequence
+  const after = syncedThrough
   const data = await readMessages(id, initial || after == null ? undefined : { after })
   if (owner.value !== member) return
+  syncedThrough = initial ? data.items.at(-1)?.sequence : Math.max(syncedThrough || 0, data.items.at(-1)?.sequence || 0)
   room.value = current
   if (initial) { messages.value = data.items; older.value = data.more }
   else messages.value = merge(messages.value, data.items).sort((a, b) => a.sequence - b.sequence)
@@ -246,20 +277,28 @@ async function send(cardId?: string) {
   sending.value = true
   chatError.value = ''
   receivedReport.value = ''
+  reportedId.value = ''
+  lastSent.value = ''
   try {
-    await sendChatMessage(current.id, pending)
+    const sent = await sendChatMessage(current.id, pending)
     if (member !== owner.value) return
     chatOutbox.write({ ...chatOutbox.state.value, [current.id]: undefined })
     input.value = ''
     selectedShare.value = ''
     shares.value = undefined
     following.value = true
-    await refreshRoom()
+    lastSent.value = sent.id
+    await refreshRoom().catch(() => { if (member === owner.value) recovering.value = true })
+    if (member === owner.value && !messages.value.some(item => item.id === sent.id)) {
+      messages.value = merge(messages.value, [sent]).sort((a, b) => a.sequence - b.sequence)
+      await nextTick()
+      if (member === owner.value && active) end()
+    }
   } catch (cause) {
     if (member !== owner.value) return
     chatError.value = apiMessage(cause)
     if (cause instanceof ApiError && cause.code === 'social_pair_unavailable') void refreshRoom().catch(() => undefined)
-  } finally { sending.value = false }
+  } finally { if (member === owner.value) sending.value = false }
 }
 function discard() {
   const current = room.value
@@ -301,12 +340,15 @@ async function showCard(message: ChatMessage) {
 async function report() {
   if (!room.value || !reportTarget.value || changing.value) return
   changing.value = true
+  const actor = owner.value
   try {
-    await reportChat(room.value.id, reportReason.value, reportTarget.value.id)
+    const result = await reportChat(room.value.id, reportReason.value, reportTarget.value.id)
+    if (actor !== owner.value) return
     reportTarget.value = undefined
     receivedReport.value = '举报已收到。'
-  } catch (cause) { chatError.value = apiMessage(cause) }
-  finally { changing.value = false }
+    reportedId.value = result.id
+  } catch (cause) { if (actor === owner.value) chatError.value = apiMessage(cause) }
+  finally { if (actor === owner.value) changing.value = false }
 }
 
 async function poll() {
@@ -323,28 +365,31 @@ async function poll() {
   finally { polling = false }
 }
 async function initialize() {
+  const run = ++entryRun
   ready.value = false
   error.value = ''
   try {
     await restoreIdentity()
-    if (!owner.value) return
+    const actor = owner.value
+    if (run !== entryRun || !actor) return
     if (props.view === 'blocks') await loadBlocks()
     else if (props.view === 'chat') {
       if (!props.query.id && props.query.peer) {
         const opened = await openRoom({ peer_id: props.query.peer })
-        await go(destination('social', 'chat', { id: opened.id }), 'replace')
+        if (run === entryRun && actor === owner.value) await go(destination('social', 'chat', { ...props.query, id: opened.id, peer: undefined }), 'replace')
         return
       }
       await refreshRoom(true)
       void list()
     } else {
       category.value = tabs.find(tab => tab.id === props.query.category)?.id || storedView.state.value.category
-      unread.value = storedView.state.value.unread
+      unread.value = storedView.state.value.filters?.[category.value]
+        ?? (storedView.state.value.category === category.value && Boolean(storedView.state.value.unread))
       await list()
     }
     void refreshSocialStats().catch(() => undefined)
-  } catch (cause) { error.value = apiMessage(cause) }
-  finally { ready.value = true }
+  } catch (cause) { if (run === entryRun) error.value = apiMessage(cause) }
+  finally { if (run === entryRun) ready.value = true }
 }
 function resume() {
   const scrollTop = listScrollTop
@@ -359,30 +404,40 @@ function rememberScroll(scrollTop: number) {
 defineExpose({ resume, pause, rememberScroll })
 onMounted(() => { void initialize(); pollTimer = setInterval(() => { void poll() }, 6000) })
 watch(owner, (current, previous) => {
-  if (current === previous || !ready.value) return
+  if (current === previous || !previous && !ready.value) return
+  entryRun++
   revision++
   room.value = undefined
   messages.value = []
+  syncedThrough = undefined
   roomRows.value = []
   noticeRows.value = []
   blocked.value = []
   cursor.value = undefined
   loadedMore = false
+  positions.clear()
+  listScrollTop = 0
   input.value = ''
   username.value = ''
+  finding.value = false
+  settings.value = props.query.settings === '1'
+  changing.value = sending.value = olderLoading.value = false
   card.value = undefined
   cardOpen.value = false
   shares.value = undefined
   reportTarget.value = undefined
   chatError.value = ''
   receivedReport.value = ''
+  reportedId.value = ''
+  lastSent.value = ''
   if (current) void initialize()
+  else ready.value = true
 }, { flush: 'sync' })
-onUnmounted(() => { pause(); clearInterval(pollTimer); revision++ })
+onUnmounted(() => { pause(); clearInterval(pollTimer); revision++; entryRun++ })
 </script>
 
 <template>
-  <view class="stack messages-workspace">
+  <view class="stack messages-workspace" :class="{ 'messages-chat': view === 'chat' }">
     <text v-if="!ready" class="panel muted" role="status">正在读取消息…</text>
     <view v-else-if="!owner" class="panel stack">
       <text>登录后可查看真人私聊、关注互动和邀请。</text>
@@ -394,17 +449,17 @@ onUnmounted(() => { pause(); clearInterval(pollTimer); revision++ })
       <view v-if="view === 'blocks'" class="panel stack">
         <text class="panel-head">已拉黑的用户</text>
         <view v-for="peer in blocked" :key="peer.id" class="row">
-          <text>{{ peer.name }}</text><button class="btn" @tap="updateBlock(peer,false)">解除拉黑</button>
+          <view class="inbox-room"><CommunityAvatar :avatar="peer.avatar" /><text>{{ peer.name }}</text></view><button class="btn" @tap="updateBlock(peer,false)">解除拉黑</button>
         </view>
         <text v-if="!blocked.length" class="muted">还没有拉黑用户。</text>
-        <NavLink class="link" :to="destination('social','messages')">返回消息中心</NavLink>
+        <NavLink v-if="query.from === 'settings'" class="link" :to="destination('account','settings')">返回设置与隐私</NavLink>
+        <NavLink v-else class="link" :to="destination('social','messages')">返回消息中心</NavLink>
       </view>
 
       <template v-else-if="view === 'messages'">
         <view class="panel stack">
           <view class="inbox-heading"><text class="panel-head">消息分类</text>
-            <button class="link" :aria-expanded="settings" @tap="settings = !settings">通知设置</button>
-            <NavLink class="link" :to="destination('social','blocks')">拉黑列表</NavLink>
+            <button class="link" aria-haspopup="dialog" @tap="settings = true">更多</button>
           </view>
           <view class="chips" aria-label="消息分类">
             <button v-for="tab in tabs" :key="tab.id" class="chip inbox-category" :class="{ selected: category === tab.id }"
@@ -412,21 +467,10 @@ onUnmounted(() => { pause(); clearInterval(pollTimer); revision++ })
               {{ tab.label }}{{ socialStats?.unread[tab.id] ? ' · ' + socialStats.unread[tab.id] + (tab.id === 'chat' ? ' 个未读会话' : ' 条未读') : '' }}
             </button>
           </view>
-          <view v-if="settings" class="notice stack">
-            <view class="row"><text>站内未读提醒</text>
-              <AppSwitch label="站内未读提醒" :checked="socialStats?.enabled !== false" :disabled="changing || !socialStats" @change="setNoticePreference" /></view>
-            <text class="muted small">关闭后，导航入口会隐藏消息提醒，仍可在这里查看和标记未读消息。</text>
-          </view>
-        </view>
-        <view v-if="category === 'chat'" class="panel stack">
-          <view class="inbox-heading"><text class="panel-head">发起真人私聊</text><NavLink class="link" :to="destination('ai')">去 AI 对话</NavLink></view>
-          <view class="chat-find actions">
-            <input v-model="username" class="field" maxlength="24" placeholder="输入对方的完整用户名" aria-label="对方用户名" @confirm="startRoom" />
-            <button class="btn primary chat-open" :disabled="changing || !username.trim()" @tap="startRoom">打开会话</button>
-          </view>
         </view>
         <view class="panel stack">
           <view class="inbox-heading"><text class="panel-head">{{ tabs.find(item => item.id === category)?.label }}</text>
+            <button v-if="category === 'chat'" class="link" aria-haspopup="dialog" @tap="findError = ''; finding = true">新建会话</button>
             <NavLink v-if="category === 'invitation'" class="link" :to="destination('social','pair-invites')">查看邀请记录</NavLink>
             <button class="chip unread-filter" :class="{ selected: unread }" role="button" tabindex="0" :aria-pressed="unread"
               @tap="filter(category,!unread)" @keydown.enter.prevent="filter(category,!unread)">仅看未读</button>
@@ -461,7 +505,7 @@ onUnmounted(() => { pause(); clearInterval(pollTimer); revision++ })
         <view class="panel private-chat">
           <view class="inbox-heading chat-heading">
             <CommunityAvatar :avatar="room.peer.avatar" />
-            <view class="inbox-copy"><text class="panel-head">{{ room.peer.name }}</text></view>
+            <view class="inbox-copy"><text class="panel-head">{{ room.peer.name }}</text><text class="muted small">真人私聊</text></view>
             <button class="btn mobile-peer" @tap="peerActions = !peerActions">会话操作</button>
           </view>
           <scroll-view class="private-transcript" scroll-y :scroll-into-view="scrollTarget" :lower-threshold="38" @scroll="scroll" @scrolltolower="reachEnd">
@@ -475,7 +519,7 @@ onUnmounted(() => { pause(); clearInterval(pollTimer); revision++ })
                     {{ entry.card?.available && room.can_send ? (entry.card.title || '授权卡片') + ' · 查看摘要' : '卡片已失效' }}
                   </button>
                 </view>
-                <view class="chat-meta"><text>{{ time(entry.sent_at) }}</text><button v-if="!entry.mine" class="link report-entry"
+                <view class="chat-meta"><text>{{ time(entry.sent_at) }}</text><text v-if="lastSent === entry.id">已发送</text><button v-if="!entry.mine" class="link report-entry"
                   @tap="reportTarget = { id: entry.id }">举报消息</button></view>
               </view>
               <view id="dm-end-a" /><view id="dm-end-b" />
@@ -485,20 +529,22 @@ onUnmounted(() => { pause(); clearInterval(pollTimer); revision++ })
             <button v-if="updated" class="link" @tap="end">回到最新消息</button>
             <text v-if="recovering" class="muted small" role="status">连接暂时中断，恢复后会补读消息。</text>
             <text v-if="chatError" class="error" role="alert">{{ chatError }}</text>
-            <text v-if="receivedReport" class="muted small" role="status">{{ receivedReport }}</text>
+            <view v-if="receivedReport" class="actions" role="status"><text class="muted small">{{ receivedReport }}</text>
+              <NavLink v-if="reportedId" class="link" :to="destination('social', 'reports', { id: reportedId })">查看举报进度</NavLink></view>
             <text v-if="!room.can_send" class="notice" role="status">当前关系状态下已暂停发送。</text>
             <template v-else>
               <view v-if="draft" class="notice stack">
                 <text class="small">{{ sending ? '正在发送…' : '消息待确认，可沿用原编号重试。' }}</text>
                 <view v-if="!sending" class="actions"><button class="btn primary" @tap="send()">重试发送</button><button class="btn" @tap="discard">取消重试</button></view>
               </view>
-              <template v-else>
-                <textarea v-model="input" class="field area dm-input" aria-label="私聊消息" placeholder="写一条文字消息…" maxlength="1200" :adjust-position="true" />
+              <view v-else class="dm-entry">
+                <textarea v-model="input" class="field area dm-input" aria-label="私聊消息" placeholder="写一条文字消息…" maxlength="1200" :adjust-position="false" />
                 <view class="actions">
-                  <button class="btn primary dm-send" :disabled="sending || !input.trim()" @tap="send()">发送</button>
-                  <button class="btn" @tap="chooseShare">授权卡片</button>
+                  <button class="btn primary dm-send" role="button" tabindex="0" :disabled="sending || !input.trim()"
+                    @tap="send()" @keydown.enter.prevent="send()" @keydown.space.prevent="send()">发送</button>
+                  <button class="btn dm-share" @tap="chooseShare">授权卡片</button>
                 </view>
-              </template>
+              </view>
             </template>
           </view>
         </view>
@@ -512,6 +558,22 @@ onUnmounted(() => { pause(); clearInterval(pollTimer); revision++ })
       </view>
       <text v-else-if="view === 'chat' && !error" class="panel muted">这条会话当前不可访问。</text>
     </template>
+
+    <DetailDialog v-if="finding" title="发起真人私聊" category="消息中心" return-label="返回消息" @close="finding = false">
+      <view class="stack">
+        <input v-model="username" class="field" maxlength="24" placeholder="输入对方的完整用户名" aria-label="对方用户名" @confirm="startRoom" />
+        <text v-if="findError" class="notice" role="alert">{{ findError }}</text>
+        <button class="btn primary chat-open" :disabled="changing || !username.trim()" @tap="startRoom">打开会话</button>
+      </view>
+    </DetailDialog>
+    <DetailDialog v-if="view === 'messages' && settings && owner" title="消息设置" return-label="返回消息" @close="settings = false">
+      <view class="stack">
+        <view class="row"><text>站内未读提醒</text>
+          <AppSwitch label="站内未读提醒" :checked="socialStats?.enabled !== false" :disabled="changing || !socialStats" @change="setNoticePreference" /></view>
+        <text class="muted small">设置导航入口是否显示提醒。消息中心仍可读消息、标已读。</text>
+        <NavLink class="btn" :to="destination('social','blocks')">查看拉黑列表</NavLink>
+      </view>
+    </DetailDialog>
 
     <DetailDialog v-if="shares" title="选择授权卡片" category="真人私聊" return-label="返回会话" @close="shares = undefined">
       <view class="stack">
@@ -554,11 +616,10 @@ onUnmounted(() => { pause(); clearInterval(pollTimer); revision++ })
 .inbox-meta, .chat-meta { display: flex; gap: 7px; align-items: center; flex-wrap: wrap; }
 .inbox-notice .inbox-copy { justify-items: start; }
 .inbox-notice .inbox-copy text { pointer-events: none; }
-.chat-find { display: flex; align-items: center; }.chat-find .field { flex: 1; min-width: 145px; max-width: 400px; }
 .live-chat-layout { display: grid; grid-template-columns: minmax(135px,.65fr) minmax(0,2fr) minmax(140px,.63fr); align-items: start; gap: 12px; }
 .private-chat { display: grid; grid-template-rows: auto minmax(100px,1fr) auto; min-width: 0; height: min(70vh,720px); padding: 0; overflow: hidden; }
 .chat-heading { padding: 12px 14px; border-bottom: 1px solid #ae8a5c42; }
-.private-transcript { height: 100%; min-height: 0; }
+.private-transcript { height: 100%; min-height: 0; overscroll-behavior: contain; }
 .private-transcript-content { padding: 12px 14px; gap: 10px; }
 .chat-message { max-width: min(84%, 510px); justify-self: start; min-width: 0; }
 .chat-message.own { justify-self: end; }
@@ -567,6 +628,7 @@ onUnmounted(() => { pause(); clearInterval(pollTimer); revision++ })
 .chat-meta { margin-top: 4px; color: #c7b3ce; font-size: 12px; }
 .own .chat-meta { justify-content: flex-end; }
 .private-compose { padding: 10px 14px; border-top: 1px solid #ae8a5c42; gap: 7px; background: #24182e; }
+.dm-entry { display: grid; gap: 7px; }
 .dm-input { min-height: 62px; height: 70px; }
 .chat-share-option { display: flex; justify-content: space-between; gap: 10px; margin: 0; padding: 10px 12px;
   text-align: left; color: inherit; background: #32243f; border: 1px solid #bb97ce68; border-radius: 8px; font-size: 14px; }
@@ -579,5 +641,24 @@ onUnmounted(() => { pause(); clearInterval(pollTimer); revision++ })
   .conversation-nav, .chat-person:not(.mobile-open) { display: none; }
   .chat-person { grid-row: 2; }.mobile-peer { display: inline-flex; }
   .private-chat { height: min(67vh, 610px); height: min(67dvh, 610px); min-height: 310px; }
+}
+@media (max-width: 767px) {
+  .messages-chat { display: flex; flex-direction: column; height: 100%; min-height: 0; gap: 4px; }
+  .live-chat-layout { flex: 1; min-height: 0; position: relative; }
+  .private-chat { height: 100%; min-height: 0; grid-template-rows: auto minmax(0, 1fr) auto; }
+  .chat-person.mobile-open {
+    position: absolute;
+    top: 60px;
+    right: 10px;
+    z-index: 1;
+    max-height: calc(100% - 65px);
+    overflow: auto;
+  }
+  .dm-entry { grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
+  .dm-entry .actions { gap: 4px; }
+  .private-compose { padding: 8px; }
+  .dm-input { height: 48px; min-height: 44px; }
+  .keyboard-open .dm-share, .keyboard-open .chat-person.mobile-open { display: none; }
+  .keyboard-open .chat-heading { padding: 4px 8px; }
 }
 </style>

@@ -1,12 +1,14 @@
 <script setup lang="ts">
+import { ref } from 'vue'
 import ExplorePage from '../explore/ExplorePage.vue'
 import { usePageMotion } from '../../shared/pageMotion'
-import { useExploreViewport } from '../explore/pageViewport'
+import { usePageViewport } from '../../shared/listViewport'
 
 const entering = usePageMotion()
-const { appearance, readScroll } = useExploreViewport()
+const page = ref<InstanceType<typeof ExplorePage>>()
+const { appearance, readScroll } = usePageViewport(top => page.value?.rememberDeparture(top))
 </script>
 
 <template>
-  <ExplorePage :entering="entering" :appearance="appearance" :read-scroll="readScroll" />
+  <ExplorePage ref="page" :entering="entering" :appearance="appearance" :read-scroll="readScroll" />
 </template>

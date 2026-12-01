@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     commerce_benefits_enabled: bool = True
     commerce_demo_enabled: bool = False
     commerce_demo_account_ids: tuple[UUID, ...] = ()
+    participation_excluded_account_ids: tuple[UUID, ...] = ()
+    participation_min_accounts: int = Field(default=5, ge=2)
 
     auth_code_secret: SecretStr | None = None
     smtp_host: str = ""

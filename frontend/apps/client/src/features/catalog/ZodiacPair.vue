@@ -1,21 +1,33 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import SelectField from '../../components/SelectField.vue'
 import DetailDialog from '../../components/DetailDialog.vue'
 import NavLink from '../../components/NavLink.vue'
 import { destination } from '../../shared/navigation'
 import ZodiacBadge from './ZodiacBadge.vue'
+import FortuneSignPicker from './FortuneSignPicker.vue'
 import { pairEditorialVersion, signById, signs, zodiacPair } from './zodiac'
 
 const props = defineProps<{ initial?: string; partner?: string; readScroll?: () => number }>()
 const initial = signs.find(sign => sign.id === props.initial)?.id || ''
 const partner = signs.find(sign => sign.id === props.partner)?.id || ''
-const mode = ref<'browse' | 'known'>(initial && partner ? 'known' : 'browse')
+const mode = ref<'browse' | 'known'>('known')
 const browseFirst = ref(initial)
 const first = ref(initial)
 const second = ref(partner)
 const comparison = ref(initial && partner ? { first: initial, second: partner } : undefined)
 const evidence = ref(false)
+const choosingSide = ref<'first' | 'second'>()
+const slots = computed(() => [
+  { key: 'first' as const, label: 'A · 第一位', id: first.value },
+  { key: 'second' as const, label: 'B · 第二位', id: second.value },
+])
+watch([first, second], ([a, b]) => {
+  if (mode.value === 'known' && comparison.value && (comparison.value.first !== a || comparison.value.second !== b)) {
+    comparison.value = undefined
+    evidence.value = false
+  }
+})
 let candidateTop: number | undefined
 
 const groups = [
@@ -54,6 +66,7 @@ function setMode(next: typeof mode.value) {
   comparison.value = undefined
   candidateTop = undefined
   if (next === 'known' && !first.value) first.value = browseFirst.value
+  if (next === 'browse' && !browseFirst.value) browseFirst.value = first.value
 }
 function changeBrowseSign(id: string) {
   browseFirst.value = id
@@ -86,21 +99,37 @@ function swap() {
     second.value = swapped.second
   }
 }
+function choose(id: string) {
+  if (choosingSide.value === 'first') first.value = id
+  else if (choosingSide.value === 'second') second.value = id
+  choosingSide.value = undefined
+}
+function chartTarget(view: 'match-astro' | 'match-bazi') {
+  return destination('charts', view, { from: 'zodiac-pair', firstSign: comparison.value?.first, secondSign: comparison.value?.second })
+}
 </script>
 
 <template>
   <view class="stack">
-    <view class="panel stack">
-      <view class="chips" aria-label="配对方式">
-        <button class="chip" :class="{ selected: mode === 'browse' }" :aria-pressed="mode === 'browse'" @tap="setMode('browse')">只知道自己</button>
-        <button class="chip" :class="{ selected: mode === 'known' }" :aria-pressed="mode === 'known'" @tap="setMode('known')">已知道两座</button>
+    <view class="panel reading-panel stack">
+      <view v-if="mode === 'known'" class="pair-grid" aria-label="选择两位的太阳星座">
+        <button v-for="slot in slots" :key="slot.key" class="pair-slot" :class="{ chosen: slot.id }"
+          role="button" tabindex="0" aria-haspopup="dialog" @tap="choosingSide = slot.key"
+          @keydown.enter.prevent="choosingSide = slot.key" @keydown.space.prevent="choosingSide = slot.key">
+          <text class="muted small">{{ slot.label }}</text>
+          <ZodiacBadge v-if="slot.id" :sign="signById(slot.id)" contrast />
+          <text class="pair-slot-name">{{ slot.id ? signById(slot.id).name : '选择星座' }}</text>
+          <text v-if="slot.id" class="muted small">{{ signById(slot.id).range }}</text>
+        </button>
       </view>
-      <view v-if="mode === 'known'" class="pair-grid">
-        <SelectField v-model="first" label="第一位星座" :options="options" />
-        <SelectField v-model="second" label="第二位星座" :options="options" />
-      </view>
-      <button v-if="mode === 'known'" class="btn primary pair-action" :disabled="!first || !second" @tap="compare(first, second)">查看配对</button>
       <SelectField v-else :model-value="browseFirst" label="我的星座" :options="options" @update:model-value="changeBrowseSign" />
+      <view class="actions">
+        <button v-if="mode === 'known'" class="btn primary pair-action" role="button" :tabindex="first && second ? 0 : -1"
+          :disabled="!first || !second" @tap="compare(first, second)" @keydown.enter.prevent="compare(first, second)">看相处提示</button>
+        <button class="link" role="button" tabindex="0" @tap="setMode(mode === 'known' ? 'browse' : 'known')"
+          @keydown.enter.prevent="setMode(mode === 'known' ? 'browse' : 'known')">{{ mode === 'known' ? '只知道自己的星座' : '选择两位星座' }}</button>
+      </view>
+      <text v-if="mode === 'known' && (!first || !second)" class="muted small">选出两位的太阳星座就能查看提示。</text>
     </view>
 
     <view class="pair-layout" :class="{ 'pair-browse': mode === 'browse' && details }">
@@ -125,36 +154,49 @@ function swap() {
           </button>
         </view>
       </view>
-      <view v-if="details" class="panel stack comparison-panel">
+      <view v-if="details" class="panel reading-panel stack comparison-panel">
         <view id="zodiac-comparison" class="page-scroll-anchor" aria-hidden="true" />
-        <view class="actions">
-          <button v-if="mode === 'browse'" class="btn" @tap="returnToCandidates">返回候选</button>
-          <button class="btn" @tap="swap">互换双方</button>
-        </view>
         <text class="panel-head" aria-live="polite">{{ details.a.name }} × {{ details.b.name }}</text>
-        <text>{{ details.result.theme }}</text>
-        <view class="notice stack"><text class="gold small">可以试一次</text><text>{{ details.result.action }}</text></view>
+        <view class="stack pair-takeaway">
+          <text><text class="gold">共同点</text>　{{ details.result.common }}</text>
+          <text><text class="gold">易卡住的地方</text>　{{ details.result.friction }}</text>
+          <text><text class="gold">可以这样说</text>　「{{ details.result.line }}」</text>
+        </view>
+        <view class="actions">
+          <button class="btn" aria-haspopup="dialog" role="button" tabindex="0" @tap="evidence = true"
+            @keydown.enter.prevent="evidence = true" @keydown.space.prevent="evidence = true">查看配对依据</button>
+          <button class="btn" role="button" tabindex="0" @tap="swap" @keydown.enter.prevent="swap">互换 A/B</button>
+          <button v-if="mode === 'browse'" class="link" @tap="returnToCandidates">返回候选</button>
+        </view>
         <view class="pair-grid">
           <view v-for="(sign, index) in [details.a, details.b]" :key="index" class="pair-person stack">
             <view class="candidate-heading">
               <ZodiacBadge :sign="sign" contrast />
-              <view><text>{{ index === 0 ? '第一位' : '第二位' }} · {{ sign.name }}</text>
+              <view><text>{{ index === 0 ? 'A' : 'B' }} · {{ sign.name }}</text>
                 <text class="muted small">{{ sign.element }}象 · {{ sign.quality }}</text></view>
             </view>
             <text>{{ sign.relationship }}</text>
           </view>
         </view>
-        <view class="actions">
-          <button class="btn" aria-haspopup="dialog" role="button" tabindex="0" @tap="evidence = true"
-            @keydown.enter.prevent="evidence = true" @keydown.space.prevent="evidence = true">查看共同点、差异与依据</button>
-          <NavLink class="btn" :to="destination('charts', 'match-astro')">用出生档案做西洋合盘</NavLink>
+        <view class="stack pair-tools">
+          <text class="muted small">想比较个人出生盘时，需要两份出生档案。</text>
+          <view class="actions">
+            <NavLink class="btn" :to="chartTarget('match-astro')">西洋比较盘</NavLink>
+            <NavLink class="btn" :to="chartTarget('match-bazi')">八字合盘</NavLink>
+          </view>
         </view>
       </view>
     </view>
+    <DetailDialog v-if="choosingSide" :title="choosingSide === 'first' ? '选择 A 的星座' : '选择 B 的星座'"
+      category="星座配对" return-label="返回配对" @close="choosingSide = undefined">
+      <FortuneSignPicker :selected="choosingSide === 'first' ? first : second" grid @select="choose" />
+    </DetailDialog>
     <DetailDialog v-if="evidence && details" title="配对依据" category="传统星座编辑参考" return-label="返回配对" @close="evidence = false">
       <view class="stack">
         <text class="gold">{{ details.result.name }} · {{ details.result.angle }}°</text>
         <text>用十二星座在回归黄道上每段 30° 的起点计算最短角距，用来讨论星座之间的象征关系。</text>
+        <text>A · {{ details.a.name }} · {{ details.a.element }}象 · {{ details.a.quality }}</text>
+        <text>B · {{ details.b.name }} · {{ details.b.element }}象 · {{ details.b.quality }}</text>
         <text>{{ details.result.sameElement ? '共同元素 · ' + details.a.element + '象' : '元素差异 · ' + details.a.name + details.a.element + '象、' + details.b.name + details.b.element + '象' }}</text>
         <text>{{ details.result.sameQuality ? '共同属性 · ' + details.a.quality : '属性差异 · ' + details.a.name + ' ' + details.a.quality + '、' + details.b.name + ' ' + details.b.quality }}</text>
         <text class="muted small">玄机知命星座配对编辑规则 · {{ pairEditorialVersion }}。个人星体相位以实际星盘为准。</text>
@@ -167,6 +209,11 @@ function swap() {
 .pair-action { justify-self: start; }
 .pair-grid, .pair-layout, .candidate-grid { display: grid; gap: 10px; }
 .pair-grid, .candidate-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.pair-slot { display: grid; justify-items: center; align-content: center; gap: 5px; min-height: 96px; padding: 9px 5px; margin: 0; border: 1px dashed var(--gilt-edge); border-radius: 9px; background: var(--reading-contrast); }
+.pair-slot.chosen { border-style: solid; border-color: var(--gold); }
+.pair-slot-name { color: var(--text); }
+.pair-takeaway { padding: 10px 12px; border-inline-start: 2px solid var(--gilt-edge); background: var(--reading-contrast); }
+.pair-tools { padding-top: 10px; border-top: 1px solid var(--gilt-edge); }
 .candidate-heading { display: flex; gap: 8px; align-items: center; }
 .candidate-heading text { display: block; }
 .candidate { display: grid; justify-items: start; gap: 6px; min-width: 0; min-height: 74px; width: 100%; margin: 0; padding: 10px; border: 1px solid #9d7c6170; border-radius: 9px; text-align: left; color: #f5e9ef; background: #251a30; line-height: 1.45; }
@@ -180,8 +227,5 @@ function swap() {
 }
 @media (max-width: 899px) {
   .pair-browse .candidate-panel { display: none; }
-}
-@media (max-width: 520px) {
-  .pair-grid { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

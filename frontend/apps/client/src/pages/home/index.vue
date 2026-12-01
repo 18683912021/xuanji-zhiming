@@ -24,7 +24,7 @@ import ZodiacBadge from '../../features/catalog/ZodiacBadge.vue'
 import { useCalendar, useFortunePeriod, type FortunePeriod } from '../../features/catalog/remote'
 import { todaySignOptions, useTodaySubject } from '../../features/calendar/todaySubject'
 import { activateToday, todayClock } from '../../features/calendar/todayClock'
-import { aspectTitle, clockText, leadMark, markLabels, usePersonalDaily } from '../../features/charts/personalDaily'
+import { usePersonalDaily } from '../../features/charts/personalDaily'
 import { useDailyTarot } from '../../features/divination/dailyTarot'
 import ResultLinks from '../../features/divination/ResultLinks.vue'
 import { loadReadingSummaries, readings, type Reading } from '../../features/divination/records'
@@ -38,16 +38,14 @@ import { ApiError, api, apiMessage, identity, live, restoreIdentity } from '../.
 import { destination, go } from '../../shared/navigation'
 import { dateKey, displayDate, parseDate } from '../../shared/storage'
 
-const { day: date, daily } = useDailyTarot()
+const { day: date, record: daily, action: dailyAction, loading: dailyLoading, error: dailyError, reload: reloadDaily } = useDailyTarot()
 const term = computed(() => currentTerm(parseDate(date.value)))
-const { sign, personal, chooseSign, togglePersonal } = useTodaySubject()
+const { sign, personal, subject, chooseSign, togglePersonal } = useTodaySubject()
 const signOptions = todaySignOptions
-const { result: fortune, loading: fortuneLoading, failed: fortuneFailed } = useFortunePeriod(sign, date, ref<FortunePeriod>('today'))
+const { result: fortune, loading: fortuneLoading, failed: fortuneFailed, retry: retryFortune } = useFortunePeriod(sign, date, ref<FortunePeriod>('today'))
 const calendar = useCalendar(date)
 const analysisZone = computed(() => todayClock.value.timezone)
-const { result: personalResult, issue: personalIssue } = usePersonalDaily(date, analysisZone, defaultProfile, personal)
-const personalEvent = computed(() => personalResult.value?.facts.events[0])
-const personalMark = computed(() => personalEvent.value && leadMark(personalEvent.value))
+const { result: personalResult, pending: personalLoading, issue: personalIssue, retry: retryPersonal } = usePersonalDaily(date, analysisZone, defaultProfile, personal)
 const personalTarget = computed(() => destination('today', 'personal', {
   date: date.value, timezone: analysisZone.value, id: defaultProfile.value?.id, sample: defaultProfile.value ? undefined : '1', from: 'home',
 }))
@@ -58,11 +56,10 @@ const annualTarget = computed(() => destination('charts', 'bazi', {
 }))
 const fortuneTarget = computed(() => destination('today', 'fortune', {
   sign: sign.value.id, date: date.value, timezone: analysisZone.value, from: 'home',
+  revision: fortune.value?.revision ? String(fortune.value.revision) : undefined,
 }))
 const calendarTarget = computed(() => destination('today', 'calendar', { date: date.value, timezone: analysisZone.value, from: 'home' }))
-const dailyTarget = computed(() => daily.value
-  ? destination('account', 'result', { id: daily.value.id, from: 'home' })
-  : destination('divination', 'daily'))
+const dailyTarget = destination('divination', 'daily', { from: 'home' })
 
 const draftItems = computed(() => continuableDrafts().slice(0, 3))
 const latest = shallowRef<Reading[]>()
@@ -94,7 +91,7 @@ const quickTools = computed(() => [
 ])
 const reportAvailable = ref(false)
 const discoveries = computed(() => [
-  { title: '星座配对', description: '按元素、属性和角距比较两种表达方式', glyph: '♈', to: destination('explore', 'compatibility') },
+  { title: '星座配对', description: '按元素、属性和角距比较两种表达方式', glyph: '◎', to: destination('explore', 'compatibility') },
   { title: '六爻对照例盘', description: '查看家人之贲的世应、旬空和取用依据', glyph: '䷀', to: destination('divination', 'liuyao', { example: '1' }) },
   ...(reportAvailable.value ? [{ title: '报告目录', description: '查看开放的报告样例及所需记录', glyph: '▧', to: destination('ai', 'reports') }] : []),
 ])
@@ -179,7 +176,7 @@ function seeTools() {
         <view class="nebula-band" />
         <view class="nebula-band nebula-lower" />
         <!-- #endif -->
-        <view class="hero-art"><SceneImage scene="home" /></view>
+        <view class="hero-art"><SceneImage scene="home" priority /></view>
       </view>
     </template>
 
@@ -190,53 +187,66 @@ function seeTools() {
             <text class="title-line">知人生万象</text>
           </text>
           <view class="actions hero-actions">
-            <NavLink class="btn primary" :to="dailyTarget">{{ daily ? '回看今日日签' : '翻开今日塔罗' }}</NavLink>
+            <button v-if="!daily && (dailyLoading || dailyError)" class="btn primary" :disabled="dailyLoading" @tap="reloadDaily">
+              {{ dailyLoading ? '正在读取日签…' : '重试读取日签' }}
+            </button>
+            <NavLink v-else class="btn primary" :to="dailyTarget">{{ dailyAction }}</NavLink>
             <button class="btn secondary-button" @tap="seeTools">常用工具</button>
           </view>
+          <text v-if="dailyError" class="block small hero-daily-status" role="status">
+            {{ daily ? '当前显示 ' + displayDate(date) + ' 的日签缓存。' : '暂时无法读取今天的日签。' }}
+          </text>
         </view>
 
         <view class="home-panel today-card">
           <view class="today-heading">
-            <text class="section-title">今日一览</text>
-            <text class="gold small today-date">{{ displayDate(date) }} · {{ calendar?.solar_term || term.title }}</text>
+            <text class="gold small today-date">{{ displayDate(date) }}</text>
+            <text class="section-title today-subject">{{ subject }}</text>
           </view>
           <view class="today-main">
-            <AppIcon v-if="personal" name="chart" class="today-glyph" />
+            <AppIcon v-if="personal" name="personal" class="today-glyph" />
             <ZodiacBadge v-else :sign="sign" small />
-            <view>
-              <text class="block today-label">
-                {{ personal ? defaultProfile?.name + ' · 个人每日' : sign.name + ' · 星座今日' }}
-              </text>
-              <text v-if="!personal" class="gold small">{{ fortune?.availability === 'published' ? '今日编辑稿' : '星座图鉴 · 常驻内容' }}</text>
-              <text v-else class="gold small">西洋个人行运 · {{ analysisZone }}</text>
-              <text class="block muted">{{ personal ? personalResult?.editorial.theme || personalIssue || '正在读取当天主题…' : fortune?.summary || sign.prompt }}</text>
-              <text v-if="live && !personal && !fortuneLoading && fortune?.availability !== 'published'" class="block muted small">
-                {{ fortuneFailed ? '今日稿件暂时无法读取。' : '今日暂无发布稿。' }}
-              </text>
-              <text v-if="personal && personalEvent && personalMark" class="block muted small">{{ aspectTitle(personalEvent) }} · {{ markLabels[personalMark.kind] }} {{ clockText(personalMark.local) }}</text>
+            <view class="today-copy">
+              <template v-if="personal">
+                <text v-if="personalResult" class="block today-result">{{ personalResult.editorial.focus }}</text>
+                <text v-if="personalIssue" class="block muted small" role="status">{{ personalIssue }}</text>
+                <text v-else-if="personalLoading && !personalResult" class="muted" role="status">正在读取当天行运…</text>
+              </template>
+              <template v-else>
+                <text v-if="fortuneLoading" class="muted" role="status">正在读取今日指引…</text>
+                <template v-else>
+                  <text class="block today-result">{{ fortune?.summary || sign.prompt }}</text>
+                  <text v-if="fortune?.availability !== 'published'" class="block muted small">
+                    {{ fortuneFailed ? '今日稿件暂不可读 · 星座图鉴' : live ? '今日暂无发布稿 · 星座图鉴' : '星座图鉴 · 常驻指引' }}
+                  </text>
+                </template>
+              </template>
             </view>
           </view>
           <view class="today-controls">
+            <view class="today-actions">
+              <NavLink class="link today-detail" :to="personal ? personalTarget : fortuneTarget">看今日详情</NavLink>
+              <button v-if="defaultProfile" class="link today-switch" @tap="togglePersonal">{{ personal ? '切到星座' : '切到我的行运' }}</button>
+              <NavLink v-else-if="!member" class="link today-switch" :to="destination('login', undefined, { next: 'home' })">登录看我的行运</NavLink>
+              <NavLink v-else class="link today-switch" :to="personalTarget">看行运样例</NavLink>
+              <button v-if="personal ? personalIssue : fortuneFailed" class="link" @tap="personal ? retryPersonal() : retryFortune()">重试读取</button>
+            </view>
             <SelectField
               v-if="!personal"
+              class="today-sign"
               label="星座"
               :model-value="sign.id"
               :options="signOptions"
               @update:model-value="chooseSign"
             />
-            <view class="today-actions">
-              <NavLink class="link" :to="personal ? personalTarget : fortuneTarget">{{ personal ? '查看当天相位' : '查看星座运势' }}</NavLink>
-              <button v-if="defaultProfile" class="link" @tap="togglePersonal">{{ personal ? '切回星座今日' : '切到个人每日' }}</button>
-              <NavLink v-else class="link" :to="personalTarget">查看个人每日示例</NavLink>
-            </view>
           </view>
           <view class="today-shortcuts">
             <NavLink class="today-shortcut" :to="calendarTarget">
-              <AppIcon name="today" class="shortcut-icon" />
+              <AppIcon name="calendar" class="shortcut-icon" />
               <view><text class="block">星象日历</text><text class="muted small">{{ calendar?.moon_phase?.name || term.title }}</text></view>
             </NavLink>
             <NavLink class="today-shortcut" :to="destination('account', 'events')">
-              <AppIcon name="note" class="shortcut-icon" />
+              <AppIcon name="write" class="shortcut-icon" />
               <view><text class="block">私人事件</text><text class="muted small">{{ member ? '今日 ' + eventCount + ' 条' : '登录后查看' }}</text></view>
             </NavLink>
             <NavLink class="today-shortcut" :to="annualTarget">
@@ -411,6 +421,7 @@ function seeTools() {
 }
 .title-line + .title-line { color: #f4dfbd; }
 .hero-actions { margin-top: 23px; }
+.hero-daily-status { margin-top: 5px; color: #f7e8d5; }
 .hero-actions .btn {
   min-height: 51px;
   padding: 0 21px;
@@ -473,17 +484,16 @@ function seeTools() {
   height: 49px;
 }
 .home-shell .today-glyph { filter: drop-shadow(0 2px 3px #0a050d) drop-shadow(0 0 9px #dba8624d); }
-.today-label {
-  font-weight: 650;
-  margin-bottom: 3px;
-}
+.today-copy { min-width: 0; }
+.today-result { color: #f9ecd9; line-height: 1.55; overflow-wrap: anywhere; }
+.today-subject { overflow-wrap: anywhere; }
 .today-controls {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 12px;
 }
-.today-controls :deep(.select-field) { flex: 1; min-width: 132px; }
+.today-sign { flex: 1; min-width: 132px; }
 .today-actions {
   display: flex;
   flex-wrap: wrap;
@@ -491,6 +501,8 @@ function seeTools() {
   gap: 0 12px;
 }
 .today-actions .link { min-height: 36px; display: inline-flex; align-items: center; }
+.today-detail { font-weight: 650; }
+.today-switch.link { color: var(--muted); }
 .today-shortcuts {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -551,12 +563,14 @@ function seeTools() {
     display: none;
   }
   .hero-art {
-    top: -12vw;
+    /* Keep the brass instrument inside the space above the title at every phone width. */
+    top: 0;
     left: 50%;
-    width: max(100%, min(112vw, 650px));
-    height: min(160vw, 950px);
-    -webkit-mask-image: none;
-    mask-image: none;
+    width: min(76vw, 420px);
+    height: min(114vw, 630px);
+    filter: none;
+    -webkit-mask-image: radial-gradient(ellipse 50% 65% at 50% 26%, #000 68%, transparent);
+    mask-image: radial-gradient(ellipse 50% 65% at 50% 26%, #000 68%, transparent);
   }
   .hero-layout {
     grid-template-columns: minmax(0, 1fr);
@@ -615,6 +629,7 @@ function seeTools() {
   .today-card { grid-column: 1 / -1; grid-template-columns: minmax(126px, .7fr) minmax(0, 1.85fr) minmax(0, 1.7fr); column-gap: clamp(12px, 2.6vw, 37px); }
   .today-heading { display: grid; justify-content: start; gap: 6px; }
   .today-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 14px; }
+  .today-sign { grid-column: 1; grid-row: 1; }
   .today-controls .today-actions:only-child { grid-column: 1 / -1; }
   .today-actions { display: grid; gap: 3px; }
   .today-actions .link { min-height: 28px; }

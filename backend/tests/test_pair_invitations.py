@@ -113,6 +113,9 @@ def test_pair_concurrent_acceptance_access_and_revocation(client, monkeypatch):
     assert view.status_code == 200, view.text
     result = view.json()
     assert result["details"]
+    assert result["coverage"]["recipient"] == ["年柱", "月柱", "日柱"]
+    assert result["observation"]["rule"] in {item["type"] for item in result["details"]}
+    assert result["observation"]["question"].endswith("？")
     assert all(item["right"] != "时柱" for item in result["details"])
     assert "私人出生档案" not in view.text and choice["profile_id"] not in view.text
     assert result["share_token"]
@@ -210,6 +213,8 @@ def test_pair_change_profile_decline_expire_and_restrict_scope(client):
         .values(expires_at=utc_now() - timedelta(seconds=1)),
     )
     assert client.get(expired, headers=receiver).json()["status"] == "expired"
+    assert client.get(ROUTE + "?direction=received&status=expired", headers=receiver).json()[0]["id"] == expired_item["id"]
+    assert all(row["status"] == "pending" for row in client.get(ROUTE + "?status=pending", headers=receiver).json())
     for path, body in (("/accept", choice), ("/decline", None)):
         response = client.post(expired + path, headers=receiver, json=body)
         assert response.json()["error"]["code"] == "pair_invitation_expired"

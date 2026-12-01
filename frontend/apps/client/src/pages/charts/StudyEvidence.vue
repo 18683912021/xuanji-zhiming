@@ -2,8 +2,10 @@
 import DetailDialog from '../../components/DetailDialog.vue'
 import { computed, ref } from 'vue'
 import { pillarKeys, type PillarKey } from '../../features/charts/bazi'
+import { birthTimezoneLabel } from '../../features/account/birth'
+import { placePrecision } from '../../features/charts/chartBirth'
 import type { Insight, StudyMember } from '../../features/charts/study'
-const props = defineProps<{ insight: Insight; members: StudyMember[] }>()
+const props = defineProps<{ insight: Insight; members: StudyMember[]; version: string; sample?: boolean }>()
 defineEmits<{ close: [] }>()
 const selected = ref(0)
 const fact = computed(() => props.insight.evidence[selected.value])
@@ -19,18 +21,33 @@ const terms: Record<string, string> = {
   岁: '流年每逢立春交替，要与原局和这段时间的大运一起读。',
   调候: '调候关心生月的寒暖燥湿，与取格、扶抑分别核对。',
 }
-const related = computed(() => props.members.filter((m) => fact.value?.refs.some((r) => r.member === m.id)))
+const related = computed(() => fact.value?.refs.length
+  ? props.members.filter((m) => fact.value?.refs.some((r) => r.member === m.id))
+  : props.members)
+const precision = { unknown: '出生日期级', minute: '出生时刻精确至分钟', second: '出生时刻精确至秒' }
 function active(id: string, key: PillarKey) {
   return fact.value?.refs.some((r) => r.member === id && r.pillar === key)
 }
 </script>
 <template>
-  <DetailDialog :title="insight.title" category="盘面依据" return-label="返回解读" side @close="$emit('close')">
+  <DetailDialog :title="insight.title" :category="sample ? '公开示例 · 盘面依据' : '盘面依据'" return-label="返回解读" @close="$emit('close')">
     <view v-if="fact" class="evidence-list">
       <text class="current-rule">{{ fact.rule }}</text><text class="statement">{{ fact.value }}</text>
-      <view v-for="m in related" :key="m.id" class="e-person"
-        ><text>{{ m.name }}</text
-        ><view class="e-pillars">
+      <view v-for="m in related" :key="m.id" class="e-person">
+        <text>{{ m.name }} · {{ m.chart.solar_date }}</text>
+        <text class="source">
+          {{ birthTimezoneLabel(m.chart.timezone) }}（{{ m.chart.timezone }}）
+          <text v-if="m.chart.time_precision"> · {{ precision[m.chart.time_precision] }}</text>
+        </text>
+        <text class="source">
+          {{ m.chart.day_boundary === 'local_23' ? '23 时换日' : m.chart.hour_stem_basis === 'split_zi' ? '零点换日 · 早晚子时' : '零点换日' }}
+          <text v-if="m.chart.solar_term_basis"> · 节气基准 {{ m.chart.solar_term_basis }}</text>
+        </text>
+        <text v-if="m.chart.longitude != null" class="source">
+          真太阳时（近似） · {{ m.chart.birth_city ? m.chart.birth_city + ' · ' : '' }}经度 {{ m.chart.longitude }}°
+          <text v-if="m.chart.place_source"> · {{ placePrecision(m.chart.place_source) }} {{ m.chart.place_source.version || '' }}</text>
+        </text>
+        <view class="e-pillars">
           <view v-for="(key, i) in pillarKeys" :key="key" :class="['e-cell', { lit: active(m.id, key) }]">
             <text>{{ ['年柱', '月柱', '日柱', '时柱'][i] }}</text><text>{{
               m.chart.pillars[key]?.ganzhi || '待定'
@@ -42,7 +59,8 @@ function active(id: string, key: PillarKey) {
         ><text>{{ p.label }} · {{ p.value }}</text
         ><text>{{ p.range }} · 北京时间</text></view
       >
-      <text class="definition">{{ terms[fact.rule] }}</text><text class="source">{{ fact.source }}</text>
+      <text class="definition">{{ terms[fact.rule] }}</text>
+      <text class="source">{{ fact.source }} · 规则版本 {{ version }}</text>
       <button
         v-for="(e, i) in insight.evidence"
         :key="i"
@@ -89,6 +107,8 @@ function active(id: string, key: PillarKey) {
   font-size: 13px;
 }
 .e-person {
+  display: grid;
+  gap: 3px;
   color: #e2d4ec;
 }
 .e-pillars {

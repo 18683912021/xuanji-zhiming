@@ -5,6 +5,7 @@ interface RecordReturn {
   owner: string
   routeKind?: string
   routeMode?: string
+  routeChapter?: string
   search: string
   kind: string
   day: string
@@ -14,6 +15,7 @@ interface RecordReturn {
   offset: number | null
   listTop: number
   pageTop: number
+  item?: string
 }
 
 let previous: RecordReturn | undefined
@@ -23,8 +25,8 @@ export function rememberRecordReturn(value: RecordReturn) {
   previous = value
 }
 
-export function takeRecordReturn(owner: string, routeKind?: string, routeMode?: string) {
-  if (previous?.owner !== owner || previous.routeKind !== routeKind || previous.routeMode !== routeMode) return
+export function takeRecordReturn(owner: string, routeKind?: string, routeMode?: string, routeChapter?: string) {
+  if (previous?.owner !== owner || previous.routeKind !== routeKind || previous.routeMode !== routeMode || previous.routeChapter !== routeChapter) return
   const value = previous
   previous = undefined
   return value

@@ -3,22 +3,29 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AppIcon from '../../components/AppIcon.vue'
 import DateField from '../../components/DateField.vue'
 import NavLink from '../../components/NavLink.vue'
-import { apiMessage, live, restoreIdentity } from '../../shared/api'
+import { accountStore, ApiError, apiMessage, identity, live, restoreIdentity } from '../../shared/api'
 import { confirmAction, destination, go, type Query } from '../../shared/navigation'
 import { dateKey, makeId } from '../../shared/storage'
+import { useVisibleViewport } from '../../shared/visibleViewport'
 import { fetchReading, readings } from '../divination/records'
 import { holdLoginDraft, takeLoginDraft } from './authFlow'
 import { account, deleteJournal, fetchJournalDay, journal, searchJournal, storeJournal, type JournalEntry } from './state'
 
 const props = defineProps<{ view: string; query: Query }>()
 const editing = computed(() => props.view === 'journal-edit')
+const { keyboardBottom } = useVisibleViewport(() => editing.value)
 const entry = ref<JournalEntry>()
 const results = ref<JournalEntry[]>([])
 const loading = ref(live)
 const saving = ref(false)
 const error = ref('')
 const loadFailed = ref(false)
+const conflict = ref(false)
 const keyword = ref('')
+const today = ref<JournalEntry>()
+const todayKey = dateKey()
+const journalReturn = accountStore('journal-search', { keyword: '', id: '' })
+const highlight = ref('')
 const more = ref(false)
 const date = ref(props.query.date || journal.state.value.find(item => item.id === props.query.id)?.date || props.query.id || dateKey())
 const title = ref('')
@@ -43,6 +50,7 @@ async function loadDay() {
       : journal.state.value.find(item => item.date === date.value)
     if (round !== revision) return
     entry.value = found
+    conflict.value = false
     const draft = drafts.get(date.value)
     restored.value = !!draft
     title.value = draft?.title ?? found?.title ?? ''
@@ -76,17 +84,43 @@ async function loadList(before?: string) {
   }
 }
 
+async function loadToday() {
+  const owner = identity.value?.id
+  try {
+    const current = live && account.state.value ? await fetchJournalDay(todayKey) : journal.state.value.find(item => item.date === todayKey)
+    if (identity.value?.id === owner) today.value = current
+  } catch { /* The list has a separate retry for network failures. */ }
+}
+
+function remember(id: string) {
+  highlight.value = id
+  journalReturn.write({ keyword: keyword.value, id })
+}
+
+function stashDay() {
+  drafts.set(date.value, { title: title.value, content: content.value, source: sourceId.value, detached: detached.value })
+}
+
+function refreshDraft() {
+  if (content.value.trim() || title.value.trim() || detached.value) stashDay()
+  void loadDay()
+}
+
 function changeDate(next: string) {
-  drafts.set(date.value, {
-    title: title.value, content: content.value, source: sourceId.value, detached: detached.value,
-  })
+  if (loading.value || saving.value || next === date.value) return
+  stashDay()
   date.value = next
   void loadDay()
 }
 
 onMounted(async () => {
   if (live) await restoreIdentity()
-  if (props.view === 'journal') return void loadList()
+  if (props.view === 'journal') {
+    keyword.value = journalReturn.state.value.keyword
+    highlight.value = journalReturn.state.value.id
+    void loadToday()
+    return void loadList()
+  }
   const draft = editing.value && account.state.value ? takeLoginDraft(props.query.resume) : undefined
   if (draft?.kind === 'journal') {
     date.value = draft.date
@@ -104,16 +138,45 @@ watch(keyword, () => {
   clearTimeout(timer)
   timer = setTimeout(loadList, 220)
 })
+watch(() => journal.state.value, () => {
+  if (props.view === 'journal') { void loadToday(); void loadList() }
+})
+watch(() => identity.value?.id, (owner, before) => {
+  if (!before || before === owner) return
+  ++revision
+  drafts.clear()
+  title.value = ''
+  content.value = ''
+  sourceId.value = ''
+  detached.value = false
+  entry.value = undefined
+  today.value = undefined
+  if (props.view === 'journal') { keyword.value = ''; void loadList(); void loadToday() }
+  else void loadDay()
+})
 onBeforeUnmount(() => { clearTimeout(timer); revision++ })
 
-async function save() {
-  if (saving.value || loading.value || loadFailed.value || !content.value.trim()) return
+function save(confirmed = false) {
+  if (saving.value || loading.value || loadFailed.value || conflict.value || !content.value.trim()) return
   if (live && !account.state.value) {
     const resume = holdLoginDraft({ kind: 'journal', title: title.value, text: content.value, date: date.value })
     return void go(destination('login', undefined, { nextView: 'journal-edit', date: date.value, source: sourceId.value || undefined, resume }))
   }
+  if (!confirmed && entry.value && props.query.id !== date.value) {
+    const day = date.value
+    const owner = identity.value?.id
+    return confirmAction('更新这一天的日记？', day + ' 已有「' + entry.value.title + '」。确认后用当前草稿更新。', () => {
+      if (day === date.value && owner === identity.value?.id) save(true)
+    })
+  }
+  void submit()
+}
+
+async function submit() {
   saving.value = true
   error.value = ''
+  const owner = identity.value?.id
+  const day = date.value
   try {
     const linkedId = !live || source.value?.online || sourceId.value === entry.value?.sourceId ? sourceId.value : ''
     const saved = await storeJournal({
@@ -121,14 +184,18 @@ async function save() {
       title: title.value.trim() || content.value.trim().slice(0, 18),
       content: content.value.trim(),
       updated: dateKey(),
-      date: date.value,
+      date: day,
       sourceId: linkedId || undefined,
       orphanedSource: !detached.value && entry.value?.orphanedSource,
-    }, Boolean(linkedId), detached.value)
-    drafts.delete(date.value)
+    }, Boolean(linkedId), detached.value, entry.value?.updated ?? null)
+    if (identity.value?.id !== owner || date.value !== day) return
+    drafts.delete(day)
     void go(destination('account', 'journal-entry', { id: saved.id }), 'replace')
   } catch (cause) {
-    error.value = apiMessage(cause)
+    if (identity.value?.id === owner) {
+      conflict.value = cause instanceof ApiError && cause.code === 'journal_changed'
+      error.value = apiMessage(cause)
+    }
   } finally {
     saving.value = false
   }
@@ -137,7 +204,7 @@ async function save() {
 function remove() {
   if (!entry.value) return
   const item = entry.value
-  confirmAction('删除日记', '删除这一天的私人记录。', async () => {
+  confirmAction('删除日记「' + item.title + '」？', item.date + ' 的私人记录将被删除。', async () => {
     try {
       await deleteJournal(item)
       void go(destination('account', 'journal'), 'replace')
@@ -157,14 +224,16 @@ function chooseSource(id: string) {
   <view class="content-width stack">
     <template v-if="view === 'journal'">
       <view class="actions">
-        <NavLink class="btn primary" :to="destination('account', 'journal-edit', { date: dateKey() })">写今天的日记</NavLink>
+        <NavLink v-if="today" class="btn primary" :to="destination('account', 'journal-entry', { id: today.id })" @tap="remember(today.id)" @click="remember(today.id)">回看今天</NavLink>
+        <NavLink v-else class="btn primary" :to="destination('account', 'journal-edit', { date: todayKey })">写今天的日记</NavLink>
       </view>
       <input v-model="keyword" class="field journal-search" aria-label="搜索日记" placeholder="搜索日期、标题或正文" maxlength="120" />
       <view class="panel stack">
         <text v-if="loading" class="muted" role="status">正在读取日记…</text>
         <text v-else-if="!results.length && !error" class="muted">{{ keyword ? '没有符合条件的日记。' : '还没有日记。每个日期可以写一篇私人记录。' }}</text>
-        <NavLink v-for="item in results" :key="item.id" class="row-link" :to="destination('account', 'journal-entry', { id: item.id })">
-          <text>{{ item.title }}</text><text class="muted">{{ item.date }}</text>
+        <NavLink v-for="item in results" :key="item.id" class="row-link journal-row" :class="{ highlighted: highlight === item.id }"
+          :to="destination('account', 'journal-entry', { id: item.id })" @tap="remember(item.id)" @click="remember(item.id)">
+          <text>{{ item.title }}</text><text class="muted small">{{ item.date }} · {{ item.content.slice(0, 72) }}</text>
         </NavLink>
         <button v-if="more" class="btn" :disabled="loading" @tap="loadList(results[results.length - 1]?.date)">查看更多</button>
       </view>
@@ -175,16 +244,17 @@ function chooseSource(id: string) {
       <text class="muted small">每个日期一篇。切换时保留当前页的草稿。</text>
       <text v-if="restored" class="gold small">已恢复这一天的草稿。</text>
       <text v-if="entry" class="gold small">这一天已有日记，保存时会更新原记录。</text>
-      <view><text class="field-label">标题</text><input v-model="title" class="field" maxlength="120" placeholder="给记录起个名字" /></view>
-      <view><text class="field-label">日记正文</text><textarea v-model="content" class="field area" maxlength="8000" placeholder="今天，你观察到了什么？" /></view>
+      <view><text class="field-label">日记正文</text><textarea v-model="content" :cursor-spacing="80" class="field area" aria-label="日记正文" maxlength="8000" placeholder="今天，你观察到了什么？" /></view>
+      <button class="btn primary journal-save" :class="{ 'above-keyboard': keyboardBottom }" :style="{ '--keyboard-bottom': keyboardBottom }" :disabled="saving || !content.trim() || loadFailed || conflict" @tap="save()">
+        {{ saving ? '正在保存…' : '保存日记' }}
+      </button>
+      <view><text class="field-label">标题（可选）</text><input v-model="title" class="field" maxlength="120" placeholder="给记录起个名字" /></view>
       <view v-if="sourceId || (entry?.orphanedSource && !detached)" class="row">
-        <text>{{ live && source && !source.online ? '这份本机体验无法关联到在线日记' : source ? '关联体验 · ' + source.title : '原关联体验已不可用' }}</text>
+        <NavLink v-if="source?.online || (!live && source)" class="link" :to="destination('account', 'result', { id: source?.id })">关联体验 · {{ source?.title }}</NavLink>
+        <text v-else>{{ source ? '这份本机体验无法关联到在线日记' : '原关联体验已不可用' }}</text>
         <button class="link" @tap="chooseSource('')">移除关联</button>
       </view>
       <button v-if="proposed && proposed.id !== sourceId" class="btn" @tap="chooseSource(proposed.id)">关联本次体验</button>
-      <button class="btn primary" :disabled="saving || !content.trim() || loadFailed" @tap="save">
-        {{ saving ? '正在保存…' : '保存日记' }}
-      </button>
     </view>
     <view v-else-if="entry" class="panel stack journal-sheet">
       <AppIcon name="note" class="journal-mark" />
@@ -204,7 +274,7 @@ function chooseSource(id: string) {
     </view>
     <view v-if="error && (editing || view === 'journal')" class="notice">
       <text role="alert" class="error">{{ error }}</text>
-      <button class="link" @tap="view === 'journal' ? loadList() : loadDay()">重新读取</button>
+      <button class="link" @tap="view === 'journal' ? loadList() : refreshDraft()">{{ editing ? '保留草稿，读取最新日记' : '重新读取' }}</button>
     </view>
   </view>
 </template>
@@ -213,4 +283,13 @@ function chooseSource(id: string) {
 .journal-sheet { border-color: #aa906369; background: linear-gradient(145deg, #34253d, #1c1427); }
 .journal-mark { width: 34px; height: 34px; }
 .journal-body { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.75; }
+.journal-row { display:grid; gap:4px; }
+.journal-row.highlighted { outline:1px solid #bd986b; }
+.journal-save { justify-self:start; }
+.journal-save.above-keyboard {
+  position: fixed;
+  z-index: 24;
+  left: 16px;
+  bottom: calc(var(--keyboard-bottom) + 8px);
+}
 </style>

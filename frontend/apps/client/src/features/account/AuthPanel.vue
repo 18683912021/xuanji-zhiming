@@ -27,6 +27,12 @@ onHide(() => {
 const pending = ref(false)
 const status = ref<{ email_codes: boolean; wechat_login: boolean }>()
 const error = ref('')
+const fieldError = ref<{ id: string; message: string; request: number }>()
+let validationRequest = 0
+
+function invalid(id: string, message: string) {
+  fieldError.value = { id, message, request: ++validationRequest }
+}
 const carry = ref(true)
 const statusProblem = ref(false)
 const switching = ref(false)
@@ -59,6 +65,7 @@ onMounted(() => {
 async function submit(withWechat = false) {
   if (pending.value || (live && member.value && (registering.value || !switching.value))) return
   error.value = ''
+  fieldError.value = undefined
   const name = identifier.value.trim()
   if (!live) {
     if (name && login(name)) finishAuth(props.query)
@@ -66,20 +73,17 @@ async function submit(withWechat = false) {
   }
   if (!withWechat) {
     if (registering.value ? !usernamePattern.test(name) : !(usernamePattern.test(name) || emailPattern.test(name))) {
-      error.value = registering.value ? '请填写符合规则的用户名。' : '请输入用户名或有效的邮箱。'
-      return
+      return invalid('account-identifier', registering.value ? '请填写符合规则的用户名。' : '请输入用户名或有效的邮箱。')
     }
     if (registering.value && [...password.value].length < minPasswordLength) {
-      error.value = '密码至少需要 ' + minPasswordLength + ' 个字符。'
-      return
+      return invalid('account-password', '密码至少需要 ' + minPasswordLength + ' 个字符。')
     }
-    if (!password.value) { error.value = '请输入密码。'; return }
-    if (registering.value && confirmation.value !== password.value) { error.value = '两次输入的密码不一致。'; return }
+    if (!password.value) return invalid('account-password', '请输入密码。')
+    if (registering.value && confirmation.value !== password.value) return invalid('account-confirm-password', '两次输入的密码不一致。')
   }
   const inviteCode = invite.value.trim().toUpperCase() || undefined
   if ((registering.value || withWechat) && inviteCode && !/^[A-F0-9]{12}$/.test(inviteCode)) {
-    error.value = '邀请码是 12 位字母或数字，可以留空。'
-    return
+    return invalid('account-invite', '邀请码是 12 位字母或数字，可以留空。')
   }
   pending.value = true
   try {
@@ -123,25 +127,25 @@ async function submit(withWechat = false) {
     </view>
     <form v-else @submit="submit()">
       <view class="credential-form">
-        <!-- #ifdef MP-WEIXIN -->
-        <button v-if="live && (!registering || invite) && status?.wechat_login" class="auth-secondary wechat-action" :disabled="pending"
-          @tap="submit(true)">{{ registering ? '使用微信继续' : '微信登录' }}</button>
-        <view v-else-if="live && !registering && !statusPending" class="auth-options">
-          <text class="auth-advice">{{ statusProblem ? '暂时无法检查微信登录状态。' : '微信登录暂不可用，可使用账号密码。' }}</text>
-          <button v-if="statusProblem" class="auth-text-link" @tap="checkStatus">重新检查</button>
-        </view>
-        <!-- #endif -->
-        <AuthField v-model="identifier" id="account-identifier" autocomplete="username" :label="!live ? '体验昵称' : registering ? '用户名' : '用户名或邮箱'"
+        <AuthField v-model="identifier" id="account-identifier"
+          :error="fieldError?.id === 'account-identifier' ? fieldError.message : undefined"
+          :focus-request="fieldError?.id === 'account-identifier' ? fieldError.request : undefined" autocomplete="username" :label="!live ? '体验昵称' : registering ? '用户名' : '用户名或邮箱'"
           :limit="registering ? 24 : 254" :placeholder="registering ? '输入用户名' : '输入用户名或已绑定的邮箱'"
           :hint="live && registering ? '以英文字母开头，3–24 位字母、数字或下划线。' : undefined" />
         <template v-if="live">
           <AuthField v-if="registering" v-model="nickname" id="account-nickname" label="昵称（选填）"
             :limit="48" placeholder="默认使用用户名" />
-          <AuthField v-if="registering || inviteFromLink" v-model="invite" id="account-invite" label="邀请码（选填）"
+          <AuthField v-if="registering || inviteFromLink" v-model="invite" id="account-invite"
+          :error="fieldError?.id === 'account-invite' ? fieldError.message : undefined"
+          :focus-request="fieldError?.id === 'account-invite' ? fieldError.request : undefined" label="邀请码（选填）"
             :limit="12" placeholder="输入好友提供的 12 位邀请码" />
-          <AuthField v-model="password" id="account-password" :autocomplete="registering ? 'new-password' : 'current-password'" kind="password" label="密码"
+          <AuthField v-model="password" id="account-password"
+          :error="fieldError?.id === 'account-password' ? fieldError.message : undefined"
+          :focus-request="fieldError?.id === 'account-password' ? fieldError.request : undefined" :autocomplete="registering ? 'new-password' : 'current-password'" kind="password" label="密码"
             :placeholder="registering ? '至少 ' + minPasswordLength + ' 个字符' : '输入密码'" @confirm="!registering && submit()" />
-          <AuthField v-if="registering" v-model="confirmation" id="account-confirm-password" autocomplete="new-password"
+          <AuthField v-if="registering" v-model="confirmation" id="account-confirm-password"
+          :error="fieldError?.id === 'account-confirm-password' ? fieldError.message : undefined"
+          :focus-request="fieldError?.id === 'account-confirm-password' ? fieldError.request : undefined" autocomplete="new-password"
             kind="password" label="确认密码" placeholder="再输入一次密码" @confirm="submit()" />
           <view v-else class="auth-options">
             <text v-if="query.reset === 'done'" class="auth-advice">密码已更新。</text>
@@ -159,6 +163,14 @@ async function submit(withWechat = false) {
         <button class="auth-submit" form-type="submit" @tap="submit()" :disabled="pending">
           {{ pending ? '正在处理…' : !live ? '进入体验' : registering ? '注册并登录' : '登录' }}
         </button>
+        <!-- #ifdef MP-WEIXIN -->
+        <button v-if="live && (!registering || invite) && status?.wechat_login" class="auth-secondary wechat-action" :disabled="pending"
+          @tap="submit(true)">{{ registering ? '使用微信继续' : '微信登录' }}</button>
+        <view v-else-if="live && !registering && !statusPending" class="auth-options">
+          <text class="auth-advice">{{ statusProblem ? '暂时无法检查微信登录状态。' : '微信登录暂不可用，可使用账号密码。' }}</text>
+          <button v-if="statusProblem" class="auth-text-link" @tap="checkStatus">重新检查</button>
+        </view>
+        <!-- #endif -->
         <view v-if="live" class="auth-options auth-footer">
           <text>{{ registering ? '已有账号？' : '还没有账号？' }}</text>
           <NavLink class="auth-text-link" mode="redirect" :to="destination(registering ? 'login' : 'register', undefined, redirectQuery)">

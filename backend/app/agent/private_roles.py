@@ -56,11 +56,13 @@ async def create_private_role(
 
 @router.put("/{role_id}")
 async def update_private_role(
-    role_id: UUID, payload: PrivateRoleProfile, db: DbSession, account: Member
+    role_id: UUID, payload: PrivateRoleProfile, db: DbSession, account: Member, version: int | None = None
 ) -> PrivateRoleSnapshot:
     row = await owned_role(role_id, db, account, lock=True)
     profile = payload.model_dump()
     if row.profile != profile:
+        if version is not None and row.version != version:
+            raise ApiError(409, "private_role_version_changed", "此角色已有更新。请重新读取角色后再保存。")
         row.profile = profile
         row.version += 1
         row.updated_at = utc_now()

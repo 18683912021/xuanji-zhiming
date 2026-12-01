@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import { computed, onActivated, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import AppSwitch from '../../components/AppSwitch.vue'
 import DateField from '../../components/DateField.vue'
 import DetailDialog from '../../components/DetailDialog.vue'
@@ -8,6 +8,8 @@ import SelectField from '../../components/SelectField.vue'
 import { api, apiMessage, live } from '../../shared/api'
 import { destination, type Query } from '../../shared/navigation'
 import { displayDate, makeId, offsetDate } from '../../shared/storage'
+import { restorePageViewport } from '../../shared/listViewport'
+import { todayClock } from './todayClock'
 import AlmanacPanel from './AlmanacPanel.vue'
 import {
   auspiciousSearches, fetchAuspicious, saveAuspiciousSearch,
@@ -16,14 +18,14 @@ import {
 import { calendarSelection, dateInZone, validZone } from './astronomy'
 import { supportedCalendarDate } from './calendar'
 
-const props = defineProps<{ query: Query }>()
+const props = defineProps<{ query: Query; appearance?: number; readScroll?: () => number }>()
 const cached = auspiciousSearches.state.value.find(item => item.id === props.query.search)
 const calendar = calendarSelection.state.value
-const requestedZone = props.query.timezone || props.query.tz || calendar.timezone
+const requestedZone = props.query.timezone || props.query.tz || (calendar.date && calendar.timezone) || todayClock.value.timezone
 const timezone = cached?.timezone || (validZone(requestedZone) ? requestedZone : 'Asia/Shanghai')
 const anchor = cached?.anchor || (supportedCalendarDate(props.query.date) ? props.query.date
   : supportedCalendarDate(calendar.date) ? calendar.date : dateInZone(timezone))
-const latest = auspiciousSearches.state.value.find(item => item.anchor === anchor && item.timezone === timezone)
+const latest = computed(() => auspiciousSearches.state.value.find(item => item.anchor === anchor && item.timezone === timezone))
 const defaultEnd = offsetDate(anchor, 28)
 const draft = ref<AuspiciousQuery>(cached ? { ...cached.page.query } : {
   start: anchor, end: defaultEnd > '2099-12-31' ? '2099-12-31' : defaultEnd,
@@ -72,10 +74,18 @@ onMounted(() => mobile.addEventListener('change', resize))
 onBeforeUnmount(() => mobile.removeEventListener('change', resize))
 // #endif
 
+function restoreResults() {
+  const top = snapshot.value?.pageTop
+  if (top !== undefined) void restorePageViewport(top)
+}
+onMounted(restoreResults)
+onActivated(restoreResults)
+watch(() => props.appearance, restoreResults)
+
 function restoreLatest() {
-  if (!latest) return
-  snapshot.value = latest
-  draft.value = { ...latest.page.query }
+  if (!latest.value) return
+  snapshot.value = latest.value
+  draft.value = { ...latest.value.page.query }
   error.value = ''
   filters.value = false
 }
@@ -115,26 +125,34 @@ async function search(more = false) {
 
 function selectCandidate(day: string) {
   if (!snapshot.value || pending.value) return
-  snapshot.value = { ...snapshot.value, selected: day }
+  snapshot.value = { ...snapshot.value, selected: day, pageTop: props.readScroll?.() }
   saveAuspiciousSearch(snapshot.value)
   previewOpen.value = compact.value
+}
+
+function rememberCandidate() {
+  if (snapshot.value && !previewOpen.value) {
+    snapshot.value = { ...snapshot.value, pageTop: props.readScroll?.() ?? snapshot.value.pageTop }
+    saveAuspiciousSearch(snapshot.value)
+  }
+  previewOpen.value = false
 }
 </script>
 
 <template>
   <view class="auspicious-layout">
     <view class="panel stack auspicious-filters" :class="{ collapsed: !filters }">
-      <view class="row"><text class="panel-head">查询条件</text><button class="btn small-button" :aria-expanded="filters" @tap="filters = !filters">{{ filters ? '收起条件' : '调整条件' }}</button></view>
+      <view class="row"><text class="panel-head">想查什么事？</text><button class="btn small-button" :aria-expanded="filters" @tap="filters = !filters">{{ filters ? '收起条件' : '调整条件' }}</button></view>
       <text class="muted small">天象时区 {{ timezone }}</text>
       <text v-if="!live" class="muted">连接服务后可以按传统宜忌查询日期。</text>
       <view v-else-if="setupError" class="stack"><text class="notice error">{{ setupError }}</text><button class="btn" @tap="loadOptions">重试读取条件</button></view>
       <view v-else-if="options" class="stack filter-body">
-        <SelectField v-model="draft.activity" label="传统事项" :options="options.activities.map(value => ({ value, label: value }))" />
+        <SelectField v-model="draft.activity" label="事项" :options="options.activities.map(value => ({ value, label: value }))" />
         <DateField v-model="draft.start" label="起始日期" start="1901-01-01" end="2099-12-31" />
         <DateField v-model="draft.end" label="截止日期" start="1901-01-01" end="2099-12-31" />
         <view class="switch-row"><text>仅查看周末</text><AppSwitch label="仅查看周末" :checked="draft.weekends_only" @change="draft.weekends_only = $event" /></view>
         <text class="muted small">每次可查询 {{ options.max_days }} 天，含首尾日期。周末按公历周六、周日筛选。</text>
-        <button class="btn primary" :disabled="pending" @tap="search()">查询日期</button>
+        <button class="btn primary" :disabled="pending" @tap="search()">查找候选日</button>
       </view>
       <text v-else class="muted" role="status">正在读取查询配置…</text>
     </view>
@@ -149,7 +167,10 @@ function selectCandidate(day: string) {
           <text class="muted small">传统宜忌按 {{ result.source.timezone }} 同名公历日 · {{ result.source.rule_version }}</text>
           <text v-if="edited" class="muted small">条件已修改，提交后更新结果。</text>
         </view>
-        <text v-if="result.status === 'empty'" class="notice">没有符合全部条件的日期，可调整事项、区间或周末限制。</text>
+        <view v-if="result.status === 'empty'" class="notice stack">
+          <text>没有符合全部条件的日期。</text>
+          <button class="link" @tap="filters = true">调整事项或日期范围</button>
+        </view>
         <view v-for="item in result.items" :key="item.date" class="candidate">
           <button class="row-link candidate-button" :class="{ 'selected-candidate': item.date === selectedDay }"
             :aria-pressed="item.date === selectedDay" :disabled="pending" role="button" tabindex="0"
@@ -160,7 +181,8 @@ function selectCandidate(day: string) {
             </view>
           </button>
           <AlmanacPanel v-if="item.date === selectedDay && !compact" class="candidate-preview" :date="item.date"
-            :timezone="timezone" :rule="result.source.rule_version" :details-to="selectedLink" summary preview />
+            :timezone="timezone" :rule="result.source.rule_version" :details-to="selectedLink" summary preview
+            @leaving="rememberCandidate" />
         </view>
         <view class="actions">
           <button v-if="result.next_offset !== null" class="btn" :disabled="pending" @tap="search(true)">加载下一页</button>
@@ -170,7 +192,8 @@ function selectCandidate(day: string) {
         <DetailDialog v-if="previewOpen && selectedItem" :title="displayDate(selectedItem.date)" category="候选日期" return-label="返回候选" @close="previewOpen = false">
           <view class="stack">
             <text>{{ selectedItem.matched.join(' · ') }}</text>
-            <AlmanacPanel :date="selectedItem.date" :timezone="timezone" :rule="result.source.rule_version" :details-to="selectedLink" summary preview />
+            <AlmanacPanel :date="selectedItem.date" :timezone="timezone" :rule="result.source.rule_version" :details-to="selectedLink" summary preview
+            @leaving="rememberCandidate" />
           </view>
         </DetailDialog>
         <DetailDialog v-if="exclusionOpen" title="排除依据" category="择吉查询" return-label="返回结果" @close="exclusionOpen = false">

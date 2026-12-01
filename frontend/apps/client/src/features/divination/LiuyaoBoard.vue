@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import DetailDialog from '../../components/DetailDialog.vue'
-import { changed, isMoving, isYin, yaoLabels, yaoNames, type CoinRound, type LiuyaoResult, type Yao } from './liuyao'
+import { changed, isMoving, isYin, yaoLabels, yaoNames, type CastCoins, type LiuyaoResult, type Yao } from './liuyao'
 
-const props = defineProps<{ lines: Yao[]; coins?: CoinRound[]; result?: LiuyaoResult; editable?: boolean; editing?: number }>()
+const props = defineProps<{ lines: Yao[]; coins?: CastCoins; result?: LiuyaoResult; editable?: boolean; editing?: number }>()
 const emit = defineEmits<{ edit: [index: number] }>()
 const active = ref<number>()
 const changedLines = computed(() => props.result?.changedHexagram ? changed(props.lines) : [])
@@ -33,7 +33,7 @@ function label(index: number) {
         :class="{ focused: row.index === editing, recorded: lines[row.index] !== undefined }"
         role="button" :tabindex="(result || editable) && lines[row.index] !== undefined ? 0 : -1"
         :disabled="(!result && !editable) || lines[row.index] === undefined"
-        :aria-label="row.name + '，' + label(row.index)"
+        :aria-label="row.name + '，' + label(row.index)" :aria-haspopup="result ? 'dialog' : undefined"
         @tap="inspect(row.index)" @keydown.enter.prevent="inspect(row.index)" @keydown.space.prevent="inspect(row.index)">
         <text class="yao-position">{{ row.name }}</text>
         <view class="yao-shape" :class="{ yin: lines[row.index] !== undefined && isYin(lines[row.index]!), empty: lines[row.index] === undefined }" aria-hidden="true" />

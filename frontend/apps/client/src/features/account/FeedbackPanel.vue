@@ -4,15 +4,17 @@ import AppIcon from '../../components/AppIcon.vue'
 import AppSwitch from '../../components/AppSwitch.vue'
 import NavLink from '../../components/NavLink.vue'
 import SelectField from '../../components/SelectField.vue'
-import { api, apiMessage, identity, live, restoreIdentity } from '../../shared/api'
+import { api, apiMessage, identity, live, requestId, restoreIdentity } from '../../shared/api'
 import { destination, go, toast } from '../../shared/navigation'
 import { dateKey, makeId } from '../../shared/storage'
+import { useVisibleViewport } from '../../shared/visibleViewport'
 import { holdLoginDraft, takeLoginDraft } from './authFlow'
 import { account, feedback } from './state'
 
-const props = defineProps<{ resume?: string }>()
+const props = defineProps<{ resume?: string; privacy?: boolean }>()
+const { keyboardBottom } = useVisibleViewport()
 const options = ['使用反馈', '资料问题', '内容纠错', '隐私请求'].map(value => ({ value, label: value }))
-const subject = ref('使用反馈')
+const subject = ref(props.privacy ? '隐私请求' : '使用反馈')
 const text = ref('')
 const includePlatform = ref(false)
 const sending = ref(false)
@@ -21,8 +23,10 @@ const listError = ref('')
 const submitError = ref('')
 type FeedbackItem = { id: string; category: string; body: string; created_at: string; status: 'received' | 'reviewing' | 'resolved' }
 const history = ref<FeedbackItem[]>([])
+const receipt = ref<FeedbackItem>()
 const labels = { received: '已收到', reviewing: '处理中', resolved: '已处理' }
 let request = 0
+let attempt: { body: string; key: string } | undefined
 
 async function refresh() {
   const revision = ++request
@@ -51,7 +55,16 @@ onMounted(async () => {
   }
   await refresh()
 })
-watch(() => identity.value?.id, () => void refresh())
+watch(() => identity.value?.id, (owner, previous) => {
+  if (previous && owner !== previous) {
+    attempt = undefined
+    text.value = ''
+    includePlatform.value = false
+    receipt.value = undefined
+    submitError.value = ''
+  }
+  void refresh()
+})
 
 async function submit() {
   if (!text.value.trim() || sending.value) return
@@ -74,12 +87,18 @@ async function submit() {
   // #ifdef MP-WEIXIN
   platform = 'mp-weixin'
   // #endif
+  const payload = { category: subject.value, body, platform: includePlatform.value ? platform : undefined }
+  const fingerprint = JSON.stringify(payload)
+  if (attempt?.body !== fingerprint) attempt = { body: fingerprint, key: requestId() }
+  const key = attempt.key
   try {
-    await api('/me/feedback', {
+    const saved = await api<FeedbackItem>('/me/feedback', {
       method: 'POST',
-      body: { category: subject.value, body, platform: includePlatform.value ? platform : undefined },
+      body: { ...payload, request_id: key },
     })
     if (identity.value?.id !== owner) return
+    receipt.value = saved
+    attempt = undefined
     if (text.value.trim() === body) text.value = ''
     toast('反馈已收到。')
     await refresh()
@@ -96,17 +115,18 @@ async function submit() {
     <view class="panel stack support-form">
       <AppIcon name="note" class="support-mark" />
       <text class="panel-head">提交反馈</text>
+      <textarea v-model="text" :cursor-spacing="80" class="field area" aria-label="反馈内容" maxlength="600" placeholder="描述你遇到的情况" />
+      <button class="btn primary feedback-save" :class="{ 'above-keyboard': keyboardBottom }" :style="{ '--keyboard-bottom': keyboardBottom }" :disabled="sending || !text.trim()" @tap="submit">
+        {{ sending ? '正在提交…' : !live ? '保存本机反馈' : account.state.value ? '提交反馈' : '登录后提交反馈' }}
+      </button>
       <SelectField v-model="subject" label="反馈类型" :options="options" />
-      <textarea v-model="text" class="field area" aria-label="反馈内容" maxlength="600" placeholder="描述你遇到的情况" />
       <view v-if="live" class="switch-row">
         <text>附上使用端</text>
         <AppSwitch label="附上使用端" :checked="includePlatform" @change="includePlatform = $event" />
       </view>
       <text v-if="live" class="muted small">反馈仅包含所填内容和你选择附上的使用端。</text>
       <text v-if="submitError" role="alert" class="error">{{ submitError }}</text>
-      <button class="btn primary" :disabled="sending || !text.trim()" @tap="submit">
-        {{ sending ? '正在提交…' : !live ? '保存本机反馈' : account.state.value ? '提交反馈' : '登录后提交反馈' }}
-      </button>
+      <view v-if="receipt" class="stack" role="status"><text class="gold">{{ labels[receipt.status] }} · 反馈单号</text><text class="support-body" selectable>{{ receipt.id }}</text></view>
     </view>
     <view class="panel stack">
       <text class="panel-head">我的反馈</text>
@@ -121,6 +141,7 @@ async function submit() {
         <view v-for="item in history" :key="item.id" class="stack support-entry">
           <view class="row"><text>{{ item.category }} · {{ item.created_at.slice(0, 10) }}</text><text class="gold small">{{ labels[item.status] }}</text></view>
           <text class="support-body">{{ item.body }}</text>
+          <text class="muted small support-body" selectable>单号 {{ item.id }}</text>
         </view>
       </template>
       <template v-else>
@@ -141,4 +162,10 @@ async function submit() {
 .support-mark { width: 34px; height: 34px; }
 .support-entry { border-top: 1px solid #9b739e3d; padding-top: 12px; gap: 8px; }
 .support-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+.feedback-save.above-keyboard {
+  position: fixed;
+  z-index: 24;
+  left: 16px;
+  bottom: calc(var(--keyboard-bottom) + 8px);
+}
 </style>

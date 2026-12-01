@@ -1,7 +1,7 @@
 from datetime import date, datetime, time
 from hashlib import sha256
 from typing import Annotated, Literal
-from uuid import UUID
+from uuid import UUID, uuid5
 
 from fastapi import APIRouter, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -44,6 +44,7 @@ from app.accounts.models import (
     PasswordAttempt,
 )
 from app.accounts.verification import COOLDOWN, consume_code, issue_code, password_window
+from app.benefits.quota import lock_account
 from app.benefits.rewards import credit_inviter
 from app.core.config import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH
 from app.core.db import DbSession, utc_now
@@ -122,7 +123,11 @@ class CredentialsInput(BaseModel):
         return self
 
 
-class BindEmailInput(EmailInput):
+class BindEmailCodeInput(EmailInput):
+    replace_existing: bool = False
+
+
+class BindEmailInput(BindEmailCodeInput):
     code: Code
     current_password: CurrentPassword
 
@@ -153,10 +158,10 @@ async def send_reset_code(payload: EmailInput, request: Request, db: DbSession) 
 
 @router.post("/email/code")
 async def send_bind_code(
-    payload: EmailInput, request: Request, db: DbSession, member: Member
+    payload: BindEmailCodeInput, request: Request, db: DbSession, member: Member
 ) -> dict:
-    require_unbound_email(member)
     email = payload.email.casefold()
+    require_email_change(member, email, payload.replace_existing)
     exists = await db.scalar(select(Account.id).where(Account.email == email)) is not None
     if exists:
         raise ApiError(409, "email_in_use", "此邮箱已绑定其他账号。")
@@ -296,8 +301,8 @@ async def update_credentials(
         raise ApiError(409, "username_in_use", "该用户名已被使用，请换一个。") from error
 
 
-def require_unbound_email(account: Account):
-    if account.email is not None:
+def require_email_change(account: Account, email: str, replace_existing: bool):
+    if account.email is not None and (not replace_existing or account.email == email):
         raise ApiError(409, "email_already_bound", "当前账号已绑定邮箱。")
     if account.password_hash is None:
         raise ApiError(409, "password_required", "请先设置登录密码。")
@@ -310,9 +315,9 @@ async def bind_email(
     account = await db.get(Account, member.id, with_for_update=True, populate_existing=True)
     if account is None:
         raise ApiError(401, "session_expired", "当前会话已失效，请重新登录。")
-    require_unbound_email(account)
-    await verify_account_password(db, account, payload.current_password)
     email = payload.email.casefold()
+    require_email_change(account, email, payload.replace_existing)
+    await verify_account_password(db, account, payload.current_password)
     await consume_code(
         db, request.app.state.settings, email, "bind_email", payload.code, owner=account.id
     )
@@ -519,10 +524,6 @@ async def owned_profile(
     return profile
 
 
-async def lock_profile_preferences(db: DbSession, account: Account) -> None:
-    await db.scalar(select(Account.id).where(Account.id == account.id).with_for_update())
-
-
 @private.get("/profiles")
 async def list_profiles(
     db: DbSession, account: Member, limit: Annotated[int, Query(ge=1, le=100)] = 30
@@ -540,7 +541,7 @@ async def list_profiles(
 
 @private.post("/profiles", status_code=201)
 async def create_profile(payload: ProfileInput, db: DbSession, account: Member) -> ProfileOut:
-    await lock_profile_preferences(db, account)
+    await lock_account(db, account.id)
     current_default = await db.scalar(
         select(BirthProfile.id)
         .where(BirthProfile.account_id == account.id, BirthProfile.is_default)
@@ -567,7 +568,7 @@ async def read_profile(profile_id: UUID, db: DbSession, account: Member) -> Prof
 async def update_profile(
     profile_id: UUID, payload: ProfileInput, db: DbSession, account: Member
 ) -> ProfileOut:
-    await lock_profile_preferences(db, account)
+    await lock_account(db, account.id)
     profile = await owned_profile(db, account, profile_id, lock=True)
     profile.name = payload.name
     previous_zone = profile.birth.get("timezone", "Asia/Shanghai")
@@ -616,7 +617,7 @@ async def update_birth_settings(
 
 @private.put("/profiles/{profile_id}/default")
 async def set_default_profile(profile_id: UUID, db: DbSession, account: Member) -> ProfileOut:
-    await lock_profile_preferences(db, account)
+    await lock_account(db, account.id)
     profile = await owned_profile(db, account, profile_id, lock=True)
     if not profile.is_default:
         await db.execute(
@@ -631,7 +632,7 @@ async def set_default_profile(profile_id: UUID, db: DbSession, account: Member) 
 
 @private.delete("/profiles/{profile_id}", status_code=204)
 async def delete_profile(profile_id: UUID, db: DbSession, account: Member):
-    await lock_profile_preferences(db, account)
+    await lock_account(db, account.id)
     profile = await owned_profile(db, account, profile_id, lock=True)
     await db.delete(profile)
     if profile.is_default:
@@ -646,6 +647,15 @@ async def delete_profile(profile_id: UUID, db: DbSession, account: Member):
         if next_profile is not None:
             next_profile.is_default = True
     await db.commit()
+
+
+@private.get("/profiles/{profile_id}/deletion-preview")
+async def preview_profile_deletion(profile_id: UUID, db: DbSession, account: Member):
+    profile = await owned_profile(db, account, profile_id)
+    following = await db.scalar(select(BirthProfile).where(
+        BirthProfile.account_id == account.id, BirthProfile.id != profile_id,
+    ).order_by(BirthProfile.created_at, BirthProfile.id).limit(1))
+    return {"last": following is None, "next_default": following.name if profile.is_default and following else None}
 
 
 class AccountDetails(BaseModel):
@@ -680,6 +690,7 @@ class JournalInput(BaseModel):
 
 class JournalWrite(JournalInput):
     detach_source: bool = False
+    expected_updated_at: datetime | None = None
 
 
 class JournalOut(JournalInput):
@@ -728,6 +739,16 @@ async def journal_entry(entry_date: date, db: DbSession, account: Member) -> Jou
 async def put_journal(
     entry_date: date, payload: JournalWrite, db: DbSession, account: Member
 ) -> JournalOut:
+    await lock_account(db, account.id)
+    current = await db.scalar(select(JournalEntry).where(
+        JournalEntry.account_id == account.id, JournalEntry.entry_date == entry_date,
+    ).with_for_update())
+    if "expected_updated_at" in payload.model_fields_set and payload.expected_updated_at != (current.updated_at if current else None):
+        same_source = current and (current.reading_id == payload.reading_id if payload.reading_id is not None
+                                   else not payload.detach_source or not current.source_was_linked)
+        if current and same_source and (current.title, current.body) == (payload.title, payload.body):
+            return JournalOut.model_validate(current)
+        raise ApiError(409, "journal_changed", "这一天的日记已在其他设备更新或删除。请先读取最新状态。")
     if payload.reading_id is not None and not await db.scalar(
         select(Reading.id).where(Reading.id == payload.reading_id, Reading.account_id == account.id)
     ):
@@ -746,7 +767,7 @@ async def put_journal(
             select(JournalEntry).where(
                 JournalEntry.account_id == account.id,
                 JournalEntry.entry_date == entry_date,
-            )
+            ).execution_options(populate_existing=True)
         )
     ).one()
     await db.commit()
@@ -754,13 +775,16 @@ async def put_journal(
 
 
 @private.delete("/journal/{entry_date}", status_code=204)
-async def delete_journal(entry_date: date, db: DbSession, account: Member):
+async def delete_journal(entry_date: date, db: DbSession, account: Member, expected_updated_at: datetime | None = None):
+    await lock_account(db, account.id)
     entry = await db.scalar(
         select(JournalEntry).where(
             JournalEntry.account_id == account.id, JournalEntry.entry_date == entry_date
         )
     )
     if entry is not None:
+        if expected_updated_at is not None and entry.updated_at != expected_updated_at:
+            raise ApiError(409, "journal_changed", "这一天的日记已更新，请先回看最新内容。")
         await db.delete(entry)
         await db.commit()
 
@@ -779,6 +803,10 @@ class FeedbackOut(FeedbackIn):
     created_at: datetime
 
 
+class FeedbackWrite(FeedbackIn):
+    request_id: UUID | None = None
+
+
 @private.get("/feedback")
 async def feedback_history(db: DbSession, account: Member) -> list[FeedbackOut]:
     items = await db.scalars(
@@ -791,8 +819,17 @@ async def feedback_history(db: DbSession, account: Member) -> list[FeedbackOut]:
 
 
 @private.post("/feedback", status_code=201)
-async def submit_feedback(payload: FeedbackIn, db: DbSession, account: Member) -> FeedbackOut:
-    item = AccountFeedback(account_id=account.id, **payload.model_dump())
+async def submit_feedback(payload: FeedbackWrite, db: DbSession, account: Member) -> FeedbackOut:
+    details = payload.model_dump(exclude={"request_id"})
+    item = AccountFeedback(account_id=account.id, **details)
+    if payload.request_id is not None:
+        await lock_account(db, account.id)
+        item.id = uuid5(account.id, str(payload.request_id))
+        previous = await db.get(AccountFeedback, item.id, with_for_update=True)
+        if previous is not None:
+            if any(getattr(previous, field) != value for field, value in details.items()):
+                raise ApiError(409, "feedback_request_conflict", "提交编号已用于另一条反馈，请重新提交。")
+            return FeedbackOut.model_validate(previous)
     db.add(item)
     await db.commit()
     return FeedbackOut.model_validate(item)

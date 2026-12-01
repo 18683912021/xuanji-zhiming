@@ -1,7 +1,8 @@
 import { api, ApiError, identity, live } from '../../shared/api'
 import { destination, type Page } from '../../shared/navigation'
 import type { Reading } from '../divination/records'
-import { reports, type Report, type ReportSection } from './state'
+import type { Context } from './state'
+import { reports, type Report, type ReportEvidence, type ReportSection } from './state'
 
 export interface ReportSource {
   kind: string
@@ -11,6 +12,9 @@ export interface ReportSource {
   template_version?: string
   reading_id?: string
   reading_created_at?: string
+  reading_day?: string | null
+  next_action?: string | null
+  topic?: string | null
 }
 export interface ReportTemplate {
   id: string
@@ -27,6 +31,11 @@ export interface ReportTemplate {
   quota: string
   base_available: boolean
   ai_available: boolean
+}
+export interface ReportParticipation {
+  version: string
+  generated: Partial<Record<string, number>>
+  feedback: Partial<Record<string, { respondents: number; helpful: number }>>
 }
 interface ApiReport {
   id: string
@@ -51,10 +60,17 @@ export function allowsReport(template: ReportTemplate, item: Reading) {
   const source = template.source_kind || template.id
   if (!item.online) return false
   if (source === 'daily') return item.kind === 'daily'
-  return source === 'review' || templateForReading(item) === source
+  return source === 'review' ? item.saved : templateForReading(item) === source
+}
+
+export function reportEvidenceTarget(source: Context, reportId?: string, evidence?: ReportEvidence, insight?: string) {
+  const insightId = evidence?.insight_id || insight
+  if (insightId) return destination('charts', 'bazi', { snapshot: source.id, insight: insightId })
+  return destination('account', 'result', { id: source.id, report: reportId, fact: evidence?.path || undefined })
 }
 
 export const loadReportTemplates = () => api<ReportTemplate[]>('/reports/templates')
+export const loadReportParticipation = () => api<ReportParticipation>('/reports/participation')
 export const loadReportExample = (id: string) =>
   api<{ source: ReportSource; sections: ReportSection[] }>('/reports/templates/' + id + '/example')
 
@@ -67,15 +83,25 @@ function project(value: ApiReport): Report {
     } : undefined,
     sourceMeta: value.source,
     polish: value.polish?.notes,
-    sections: value.sections, createdAt: value.created_at.slice(0, 10), online: true,
+    sections: value.sections,
+    createdAt: new Date(Date.parse(value.created_at) + 8 * 3600_000).toISOString().slice(0, 10),
+    createdTime: value.created_at, online: true,
   }
 }
 
 function remember(item: Report, owner?: string) {
   if (identity.value?.id === owner) {
-    reports.write([item, ...reports.state.value.filter((value) => value.id !== item.id)])
+    reports.write([item, ...reports.state.value.filter((value) => value.id !== item.id)]
+      .sort((a, b) => (b.createdTime || b.createdAt).localeCompare(a.createdTime || a.createdAt)))
     return item
   }
+}
+
+export const reportPageSize = 24
+export async function loadReportHistory(search: string, category: string, offset: number) {
+  const query = `?limit=${reportPageSize}&offset=${offset}`
+    + (search ? '&search=' + encodeURIComponent(search) : '') + (category ? '&category=' + encodeURIComponent(category) : '')
+  return (await api<ApiReport[]>('/reports' + query)).map(project)
 }
 
 export async function refreshReports() {
@@ -98,10 +124,10 @@ export async function hydrateReport(id: string) {
   }
 }
 
-export async function generateRemoteReport(template: ReportTemplate, readingId: string, key: string) {
+export async function generateRemoteReport(template: string, version: string, readingId: string, key: string) {
   const owner = identity.value?.id
   return remember(project(await api<ApiReport>('/reports', {
-    method: 'POST', body: { template: template.id, template_version: template.version, reading_id: readingId }, key,
+    method: 'POST', body: { template, template_version: version, reading_id: readingId }, key,
   })), owner)
 }
 

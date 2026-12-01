@@ -40,7 +40,7 @@ def build(method, profile, **kwargs):
 
 @pytest.mark.parametrize(
     ("first", "second", "midpoint", "tie"),
-    [(359, 1, 0, False), (0, 180, 90, True), (271, 91, 1, True), (23, 31, 27, False)],
+    [(350, 10, 0, False), (359, 1, 0, False), (0, 180, 90, True), (271, 91, 1, True), (23, 31, 27, False)],
 )
 def test_midpoint_directions(first, second, midpoint, tie):
     assert circular_midpoint(first, second) == circular_midpoint(second, first) == (midpoint, tie)
@@ -58,9 +58,10 @@ def test_composite_keeps_member_order_independent_and_exposes_ambiguous_houses()
     assert first["chart"] == second["chart"]
     assert len(first["chart"]["cusps"]) == 12
     assert first["chart"]["planets"][0]["retrograde"] is None
-    raw = first["members"][0]["chart"]
+    raw = {**first["members"][0]["chart"], "place_source": {"source": "manual"}}
     other = {**raw, "cusps": [(value + 180) % 360 for value in raw["cusps"]]}
     chart, evidence = composite(raw, other)
+    assert "place_source" not in chart
     assert not chart["cusps"]
     assert not evidence["houses_defined"]
     assert len(evidence["tie_points"]) == 12
@@ -189,3 +190,23 @@ def test_relocation_retains_birth_instant_and_requires_coordinates_and_time():
         build("relocation", person(clock=None), location=location)
     with pytest.raises(ApiError, match="高纬度"):
         build("relocation", native, house_system="placidus", location=location | {"latitude": 80})
+
+
+def test_return_crosses_local_calendar_year_and_lunar_window_can_be_expanded():
+    native = person()
+    tokyo = {"latitude": 35.6762, "longitude": 139.6503, "timezone": "Asia/Tokyo"}
+    solar = build("solar-return", native, target_date=date(2025, 1, 1), location=tokyo)
+    assert solar["chart"]["utc"].startswith("2025-12-31T19:17:")
+    assert solar["chart"]["local_time"].startswith("2026-01-01T04:17:")
+    assert abs(solar["details"]["residual"]) < 0.000015
+    options = {"target_date": date(2025, 1, 1), "location": tokyo}
+    with pytest.raises(ApiError, match="没有找到返回时刻"):
+        build("lunar-return", native, window_days=1, **options)
+    assert build("lunar-return", native, window_days=30, **options)["details"]["window_days"] == 30
+
+
+@pytest.mark.parametrize("method", ("tertiary", "secondary", "solar-arc"))
+def test_progression_rejects_target_before_the_local_birthday(method):
+    native = person()
+    with pytest.raises(ApiError, match="出生日期当天或之后"):
+        build(method, native, target_date=date(1999, 12, 31))

@@ -3,7 +3,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Query, Request, Response
-from sqlalchemy import delete, exists, func, select
+from sqlalchemy import case, delete, exists, func, select
 from sqlalchemy.dialects.mysql import insert
 from sqlalchemy.orm import aliased
 
@@ -269,6 +269,15 @@ async def report_history(db: DbSession, account: Member, response: Response, lim
     return [ReportOut.model_validate(row) for row in rows]
 
 
+@router.get("/me/reports/{report_id}", response_model_exclude_none=True)
+async def report_receipt(report_id: UUID, db: DbSession, account: Member, response: Response) -> ReportOut:
+    no_store(response)
+    row = await db.scalar(select(CommunityReport).where(CommunityReport.id == report_id, CommunityReport.reporter_id == account.id))
+    if row is None:
+        raise ApiError(404, "community_report_missing", "举报记录不存在。")
+    return ReportOut.model_validate(row)
+
+
 @router.post("/me/reports", status_code=201, response_model_exclude_none=True)
 async def submit_report(payload: ReportInput, db: DbSession, account: Member) -> ReportOut:
     query = select(CommunityReport).where(
@@ -314,45 +323,76 @@ def require_reviewer(account: Member, request: Request):
         raise ApiError(403, "community_review_forbidden", "当前账号无审核权限。")
 
 
+def reviewable_reports(reviewer: UUID):
+    return select(CommunityReport).where(CommunityReport.reporter_id != reviewer, CommunityReport.target_account != reviewer)
+
+
 @router.get("/moderation/reports", response_model_exclude_none=True)
 async def review_queue(
     db: DbSession, account: Member, request: Request, response: Response, status: ReportStatus | None = None,
+    target_kind: Literal["profile", "post", "chat"] | None = None,
+    include_evidence: bool = True,
     limit: Limit = 30, offset: Offset = 0,
 ) -> list[ReviewRow]:
     no_store(response)
     require_reviewer(account, request)
-    query = select(CommunityReport)
+    query = reviewable_reports(account.id)
     if status is not None:
         query = query.where(CommunityReport.status == status)
-    rows = await db.scalars(query.order_by(CommunityReport.created_at.desc(), CommunityReport.id.desc())
+    if target_kind is not None:
+        query = query.where(CommunityReport.target_kind == target_kind)
+    priority = case((CommunityReport.status == "received", 0), (CommunityReport.status == "reviewing", 1), else_=2)
+    rows = await db.scalars(query.order_by(priority, CommunityReport.created_at.desc(), CommunityReport.id.desc())
                             .limit(limit).offset(offset))
-    return [ReviewRow.model_validate(row) for row in rows]
+    return [ReviewRow.model_validate(row) if include_evidence else ReviewRow(
+        **ReportOut.model_validate(row).model_dump(), target_id=row.target_id, evidence={}, details="",
+    ) for row in rows]
+
+
+@router.get("/moderation/reports/{report_id}", response_model_exclude_none=True)
+async def review_detail(report_id: UUID, db: DbSession, account: Member, request: Request, response: Response) -> ReviewRow:
+    no_store(response)
+    require_reviewer(account, request)
+    row = await db.scalar(reviewable_reports(account.id).where(CommunityReport.id == report_id))
+    if row is None:
+        raise ApiError(404, "community_report_missing", "举报记录不存在。")
+    return ReviewRow.model_validate(row)
 
 
 @router.put("/moderation/reports/{report_id}", response_model_exclude_none=True)
 async def review_report(report_id: UUID, payload: ReviewInput, db: DbSession, account: Member, request: Request) -> ReportOut:
     require_reviewer(account, request)
-    row = await db.get(CommunityReport, report_id, with_for_update=True)
+    row = await db.scalar(reviewable_reports(account.id).where(CommunityReport.id == report_id).with_for_update())
     if row is None:
         raise ApiError(404, "community_report_missing", "举报记录不存在。")
-    target_status = {"review": "reviewing", "hide": "resolved", "dismiss": "dismissed"}[payload.action]
-    if row.status in ("resolved", "dismissed") and row.status != target_status:
-        raise ApiError(409, "community_review_closed", "这条举报已处理。")
-    if row.status == target_status:
+    if payload.action == "hide" and row.target_kind == "chat":
+        raise ApiError(422, "community_review_action", "私聊举报可以记录处理结果或结案。")
+    target_status = {"review": "reviewing", "hide": "resolved", "resolve": "resolved", "dismiss": "dismissed"}[payload.action]
+    decision = {"hide": "hide", "resolve": "recorded", "dismiss": "no_action"}.get(payload.action)
+    if row.status == target_status and row.decision == decision:
         return ReportOut.model_validate(row)
+    if row.status in ("resolved", "dismissed"):
+        raise ApiError(409, "community_review_closed", "这条举报已处理。")
+    outcome = {"review": "进入审核", "hide": "隐藏相关内容", "resolve": "记录处理结果", "dismiss": "结束审核"}[payload.action]
     if payload.action == "hide":
         await lock_accounts(db, row.target_account)
         if row.target_kind == "profile":
             target = await db.get(CommunityProfile, row.target_id, with_for_update=True)
             if target:
                 target.suspended = True
+            else:
+                outcome = "主页已经不可访问"
         else:
             post = await db.get(CommunityPost, row.target_id, with_for_update=True)
             if post and post.status == "published":
                 post.status, post.updated_at = "removed", utc_now()
-        row.decision = "hide"
-    elif payload.action == "dismiss":
-        row.decision = "no_action"
-    row.status, row.updated_at, row.reviewer_id = target_status, utc_now(), account.id
+            else:
+                outcome = "动态已撤回或隐藏"
+    now = utc_now()
+    row.review_log = [*(row.review_log or []), {
+        "operator_id": str(account.id), "action": payload.action, "reason": payload.reason or outcome,
+        "status": target_status, "result": outcome, "at": now.isoformat(),
+    }]
+    row.status, row.decision, row.updated_at, row.reviewer_id = target_status, decision, now, account.id
     await db.commit()
     return ReportOut.model_validate(row)

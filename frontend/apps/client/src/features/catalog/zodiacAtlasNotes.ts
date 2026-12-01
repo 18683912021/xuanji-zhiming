@@ -1,16 +1,51 @@
-export const atlasNotesVersion = '1.1.0'
+export const atlasNotesVersion = '1.2.0'
 
-export const atlasNotes: Readonly<Record<string, { trait: string; expression: string }>> = {
-  aries: { trait: '遇到想做的事，白羊座常愿意先迈出一步。', expression: '先说最想推进的一件事，再问对方愿不愿意一起试。' },
-  taurus: { trait: '金牛座擅长把喜欢的事变成稳定的日常。', expression: '用时间、地点和具体安排讲清楚自己的期待。' },
-  gemini: { trait: '双子座喜欢从一个新问题追到更多线索。', expression: '分享新发现时，挑一条最有意思的线索先讲。' },
-  cancer: { trait: '巨蟹座常先留意大家在一处是否自在。', expression: '用一句「我现在需要一点……」说清当下的感受。' },
-  leo: { trait: '狮子座乐于让一份努力被大家看见。', expression: '讲出自己在意的部分，也邀请别人讲讲他们的经历。' },
-  virgo: { trait: '处女座容易发现哪一步稍作调整就能更顺。', expression: '给建议前先问对方卡在哪里，再说一条可执行的做法。' },
-  libra: { trait: '天秤座常愿意听完双方再找共同条件。', expression: '听过双方意见后，明确说出自己最想保留的条件。' },
-  scorpio: { trait: '天蝎座愿意给真正关心的问题多花一点时间。', expression: '用自己看到的事开场，再说这件事为何重要。' },
-  sagittarius: { trait: '射手座常靠一次新体验打开思路。', expression: '分享一个想试的点子，顺带说明能一起做的第一步。' },
-  capricorn: { trait: '摩羯座习惯把远一点的目标排成可跟进的步骤。', expression: '讲清楚谁负责哪一步、何时碰头，再听对方的安排。' },
-  aquarius: { trait: '水瓶座善于从意料之外的角度看熟悉的事。', expression: '说出新想法时，加一个具体例子供大家讨论。' },
-  pisces: { trait: '双鱼座常留意谈话里尚未说出口的感受。', expression: '先说自己听到的重点，再问这是否接近对方的意思。' },
+export const atlasNotes: Readonly<Record<string, { trait: string; connection: string; expression: string }>> = {
+  aries: { trait: '遇到想做的事，白羊座常愿意先迈出一步。', connection: '相处时往往先说想做什么，喜欢回应直接一点。', expression: '先说最想推进的一件事，再问对方愿不愿意一起试。' },
+  taurus: { trait: '金牛座擅长把喜欢的事变成稳定的日常。', connection: '相处上偏爱时间和地点都说清楚的小约定。', expression: '用时间、地点和具体安排讲清楚自己的期待。' },
+  gemini: { trait: '双子座喜欢从一个新问题追到更多线索。', connection: '相处时常从好奇提问开始，喜欢谈话来回有回应。', expression: '分享新发现时，挑一条最有意思的线索先讲。' },
+  cancer: { trait: '巨蟹座常先留意大家在一处是否自在。', connection: '相处时在意熟悉的环境，也留心彼此需要的空间。', expression: '用一句「我现在需要一点……」说清当下的感受。' },
+  leo: { trait: '狮子座乐于让一份努力被大家看见。', connection: '相处时愿意表达在意，也重视对方具体的回应。', expression: '讲出自己在意的部分，也邀请别人讲讲他们的经历。' },
+  virgo: { trait: '处女座容易发现哪一步稍作调整就能更顺。', connection: '和别人做事时，常先确认分工和能检查的细节。', expression: '给建议前先问对方卡在哪里，再说一条可执行的做法。' },
+  libra: { trait: '天秤座常愿意听完双方再找共同条件。', connection: '相处时会寻找两边都愿意接受的沟通方式。', expression: '听过双方意见后，明确说出自己最想保留的条件。' },
+  scorpio: { trait: '天蝎座愿意给真正关心的问题多花一点时间。', connection: '相处时重视信任，往往等彼此熟悉后再谈更深的话题。', expression: '用自己看到的事开场，再说这件事为何重要。' },
+  sagittarius: { trait: '射手座常靠一次新体验打开思路。', connection: '相处时常借共同的新体验打开话题。', expression: '分享一个想试的点子，顺带说明能一起做的第一步。' },
+  capricorn: { trait: '摩羯座习惯把远一点的目标排成可跟进的步骤。', connection: '相处时比较看重可以兑现的时间与承诺。', expression: '讲清楚谁负责哪一步、何时碰头，再听对方的安排。' },
+  aquarius: { trait: '水瓶座善于从意料之外的角度看熟悉的事。', connection: '相处时重视独处空间，也愿意交流不一样的想法。', expression: '说出新想法时，加一个具体例子供大家讨论。' },
+  pisces: { trait: '双鱼座常留意谈话里尚未说出口的感受。', connection: '相处时容易注意到语气里没讲明的情绪。', expression: '先说自己听到的重点，再问这是否接近对方的意思。' },
+}
+
+export const elementNotes: Readonly<Record<string, string>> = {
+  火: '火在传统分类中象征主动、热情和行动。',
+  土: '土在传统分类中象征稳定、物质安排和持续积累。',
+  风: '风在传统分类中象征信息、思考与交换观点。',
+  水: '水在传统分类中象征感受、想象和情绪流动。',
+}
+
+export const planetNotes: Readonly<Record<string, string>> = {
+  太阳: '太阳常用来谈自我表达和创造。',
+  月亮: '月亮常用来谈情绪、记忆和安全感。',
+  水星: '水星常用来谈思考、学习与表达。',
+  金星: '金星常用来谈审美、相处和取舍。',
+  火星: '火星常用来谈主动行动与面对冲突的方式。',
+  木星: '木星常用来谈探索、扩展和学习。',
+  土星: '土星常用来谈责任、约束和长期积累。',
+  天王星: '天王星常用来谈改变、独立和打破常规。',
+  海王星: '海王星常用来谈想象、感受与理想。',
+  冥王星: '冥王星常用来谈深入、转变和重新建立秩序。',
+}
+
+export const houseNotes: Readonly<Record<string, string>> = {
+  第一宫: '自我呈现与开始行动。',
+  第二宫: '拥有的资源、支出和价值取舍。',
+  第三宫: '日常通讯、学习和近距离往来。',
+  第四宫: '家、成长环境和归属。',
+  第五宫: '创作、乐趣和主动表达。',
+  第六宫: '日常习惯、工作流程和照料。',
+  第七宫: '关系、协商和一对一合作。',
+  第八宫: '共享资源、信任和深入的变化。',
+  第九宫: '远行、学习和看世界的角度。',
+  第十宫: '公共角色、责任与长期事业。',
+  第十一宫: '朋友、群体与共同目标。',
+  第十二宫: '独处、内在体验和暂未明朗的事。',
 }

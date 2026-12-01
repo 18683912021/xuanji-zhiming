@@ -46,7 +46,7 @@ const stateLabel = computed(() => {
   padding: 18px;
   border: 1px solid var(--gilt-edge);
   border-radius: 13px;
-  background: var(--silk-weave), radial-gradient(ellipse at 15% 0%, #3d2b43, transparent 76%), var(--matte-purple);
+  background: var(--reading-fill);
   box-shadow: var(--gilt-inset), 0 12px 28px #0c071443;
   text-align: left;
 }
@@ -56,7 +56,7 @@ const stateLabel = computed(() => {
 .result-title-group { display: grid; gap: 2px; }
 .result-title { color: #f5e4c6; font: 650 21px/1.35 var(--serif); }
 .result-status { display: flex; flex-wrap: wrap; gap: 5px; }
-.result-state, .result-selected { padding: 1px 7px; color: var(--muted); border: 1px solid currentColor; border-radius: 5px; font-size: 12px; white-space: nowrap; }
+.result-state, .result-selected { padding: 1px 7px; color: var(--muted); border: 1px solid currentColor; border-radius: 5px; font-size: 0.8em; }
 .is-error .result-state { color: var(--error); }
 .is-success .result-state { color: var(--success); }
 .result-selected { color: var(--gold); }

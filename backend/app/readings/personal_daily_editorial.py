@@ -30,5 +30,5 @@ def interpret(events: list[dict], has_birth_time: bool) -> dict:
             "note": None,
         }
     lead = events[0]
-    theme, focus = SUBJECTS[lead["second"]]
+    theme, focus = SUBJECTS.get(lead["second"], ("观察日常变化", "选一件在意的事，记下今天能核实的一处变化。"))
     return {"theme": theme, "focus": focus, "note": ANGLE_NOTES[lead["angle"]]}

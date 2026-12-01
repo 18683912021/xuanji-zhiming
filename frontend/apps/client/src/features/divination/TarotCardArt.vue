@@ -7,7 +7,9 @@ defineOptions({ options: { virtualHost: true } })
 const props = defineProps<{ index?: number; reversed?: boolean; lazy?: boolean; decorative?: boolean; localDeck?: boolean }>()
 const emit = defineEmits<{ ready: [] }>()
 const src = computed(() => tarotImage(props.index, props.localDeck))
-const label = computed(() => props.index === undefined ? '塔罗牌背' : cards[props.index]?.[0] || '塔罗牌面')
+const label = computed(() => props.index === undefined
+  ? '塔罗牌背'
+  : (cards[props.index]?.[0] || '塔罗牌面') + ' · ' + (props.reversed ? '逆位' : '正位'))
 const failed = ref(false)
 watch(src, () => { failed.value = false })
 
@@ -18,20 +20,30 @@ function imageFailed() {
 </script>
 
 <template>
-  <view class="tarot-card-art" :aria-hidden="decorative" :aria-label="decorative ? undefined : label">
+  <view class="tarot-card-art" :aria-hidden="decorative" :role="decorative ? undefined : 'img'" :aria-label="decorative ? undefined : label">
+    <!-- #ifdef H5 -->
+    <img
+      v-if="src && !failed"
+      class="tarot-card-image" :class="{ 'is-reversed': reversed }"
+      :src="src" :loading="lazy ? 'lazy' : 'eager'" decoding="async"
+      alt="" aria-hidden="true" @load="emit('ready')" @error="imageFailed"
+    />
+    <!-- #endif -->
+    <!-- #ifdef MP-WEIXIN -->
     <image
       v-if="src && !failed"
       class="tarot-card-image"
       :class="{ 'is-reversed': reversed }"
       :src="src"
-      :alt="decorative ? '' : label"
+      alt="" aria-hidden="true"
       :lazy-load="lazy"
       :webp="src.endsWith('.webp')"
       mode="aspectFit"
       @load="emit('ready')"
       @error="imageFailed"
     />
-    <view v-else class="tarot-card-fallback" aria-hidden="true">✧</view>
+    <!-- #endif -->
+    <view v-if="!src || failed" class="tarot-card-fallback" aria-hidden="true">✧</view>
   </view>
 </template>
 
@@ -46,7 +58,7 @@ function imageFailed() {
   background: #100b1c;
   box-shadow: 0 6px 15px #08050cb3;
 }
-.tarot-card-image { display: block; width: 100%; height: 100%; }
+.tarot-card-image { display: block; width: 100%; height: 100%; object-fit: contain; }
 .tarot-card-image.is-reversed { transform: rotate(180deg); }
 .tarot-card-fallback {
   position: absolute; inset: 4px; display: grid; place-items: center;

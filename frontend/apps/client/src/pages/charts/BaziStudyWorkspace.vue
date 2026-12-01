@@ -1,19 +1,22 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import DetailDialog from '../../components/DetailDialog.vue'
-import StudyCard from './StudyCard.vue'
+import NavLink from '../../components/NavLink.vue'
+import BaziBoard from '../../features/charts/BaziBoard.vue'
 import { displayDate } from '../../shared/storage'
 import AppIcon from '../../components/AppIcon.vue'
 import BirthProfilePicker from '../../features/account/BirthProfilePicker.vue'
-import { refreshBirthProfiles, savedProfiles } from '../../features/account/state'
+import { refreshBirthProfiles, saveChartBirth, savedProfiles, type BirthProfile } from '../../features/account/state'
 import { openChartProfileEditor } from '../../features/account/profileFlow'
+import { reportPreviewContext, reportReturn } from '../../features/ai/reportThemes'
+import ChartPlaceField from '../../features/charts/ChartPlaceField.vue'
+import { chartBirth, chartSite, type ChartSite } from '../../features/charts/chartBirth'
 import { api, ApiError, apiMessage, identity, requireVisitor, restoreIdentity } from '../../shared/api'
 import { destination, go, toast, type Query } from '../../shared/navigation'
-import { fetchReading, readings, updateReading } from '../../features/divination/records'
+import { fetchReading, performReading, readings, updateReading } from '../../features/divination/records'
 import { prepareAttempt, readingAttempts, submitAttempt } from '../../features/divination/readingAttempts'
 import ReadingEvidence from '../../features/divination/ReadingEvidence.vue'
-import { baziProfileLongitude, parseLongitude } from '../../features/charts/astro'
-import { baziBoundaryChoices } from '../../features/charts/bazi'
+import { baziBoundaryChoices, projectBazi } from '../../features/charts/bazi'
 import BaziPicker from './BaziPicker.vue'
 import StudyPersonal from './StudyPersonal.vue'
 import StudyRelations from './StudyRelations.vue'
@@ -22,6 +25,7 @@ import {
   chapters,
   sampleProfiles,
   maxRelationMembers,
+  relationPairStudy,
   scenes,
   studyQuery,
   topics,
@@ -42,7 +46,7 @@ const relation = q.view === 'match-bazi' || q.chapter === 'relations'
 const chapter = ref<Chapter>(
   relation
     ? 'relations'
-    : q.chapter === 'decade' || q.period === '大运'
+    : q.chapter === 'decade'
       ? 'decade'
       : q.chapter === 'annual' || q.view === 'cycles'
         ? 'annual'
@@ -57,49 +61,84 @@ const members = ref<string[]>([])
 const selectedYear = ref<number>()
 const selectedCycle = ref('')
 const mobileRailOpen = ref(false)
+const relationSetupOpen = ref(false)
 const detail = ref(false)
 const rulesOpen = ref(false)
 const boundary = ref(props.boundaryDefault)
 const solar = ref(props.solarDefault)
-const longitudes = ref<Record<string, string>>({})
+const rulesDraft = ref({ boundary: boundary.value, solar: solar.value })
+const placeDrafts = ref<Record<string, ChartSite>>({})
+const savingPlace = ref('')
+const placeError = ref('')
 const loading = ref(true)
 const error = ref('')
 const study = shallowRef<Study>()
 const reportId = ref('')
+const reportTarget = computed(() => reportId.value ? reportReturn(props.query, reportId.value) : undefined)
 const snapshot = ref('')
 const inspect = ref<Insight>()
 const pairPreview = shallowRef<Pair>()
 const filter = ref('')
-type Frame = {
-  scroll: number
-  study: Study
-  reportId: string
-  snapshot: string
-  filter: string
-  detailed: boolean
-  topic: string
-}
-const history = shallowRef<Frame[]>([])
+let personalSelection = ''
+let relationSelection: string[] = []
+const pairDirection = ref('')
+const rootDirection = ref('')
+const pairAnchor = ref('')
+const memberPreview = ref('')
+let pairTop = 0
 let generation = 0
 const relationMode = computed(() => chapter.value === 'relations')
-const isLocked = computed(() => Boolean(snapshot.value || history.value.length))
+const isLocked = computed(() => Boolean(snapshot.value))
+const selectedPair = computed(() => study.value && pairPreview.value ? relationPairStudy(study.value, pairPreview.value) : undefined)
+const member = computed(() => (selectedPair.value || study.value)?.members.find(item => item.id === memberPreview.value))
+const memberBoard = computed(() => member.value ? projectBazi(member.value.chart) : undefined)
+const selectedIds = computed(() => members.value.filter(Boolean))
 const activeProfiles = computed(() =>
-  members.value.map((id) => profiles.value.find((p) => p.id === id)).filter((p) => !!p),
+  selectedIds.value.map((id) => profiles.value.find((p) => p.id === id)).filter((p) => !!p),
 )
-const readyCount = computed(() => members.value.length >= (relationMode.value ? 2 : 1))
+const readyCount = computed(() => Boolean(members.value[0] && (!relationMode.value || members.value[1])))
+const pairSlots = [{ index: 0, label: '甲方' }, { index: 1, label: '乙方' }] as const
 const savedRecord = computed(() => readings.state.value.find((r) => r.id === reportId.value))
 const saved = computed(() => savedRecord.value?.saved)
-const ruleLabel = computed(() => baziBoundaryChoices.find((o) => o.value === boundary.value)?.label || '')
-const relationStatus = computed(() => demo.value ? '公开示例' : history.value.length ? '从原盘查看' : snapshot.value ? '历史快照' : '当前解读')
+const ruleLabel = computed(() => baziBoundaryChoices.find((o) => o.value === rulesDraft.value.boundary)?.label || '')
+const relationStatus = computed(() => demo.value ? '公开示例' : snapshot.value ? '历史快照' : '当前解读')
 const pageTitle = computed(() => (study.value ? study.value.members.map((m) => m.name).join('、') : ''))
-const pendingLongitude = computed(
-  () => !isLocked.value && solar.value && activeProfiles.value.some((p) => longitudeFor(p.id) === undefined),
-)
+const missingLongitude = computed(() => activeProfiles.value.some(p => p.longitude === undefined))
+const pendingLongitude = computed(() => !isLocked.value && solar.value && missingLongitude.value)
 const queryYear = Number(q.year || (q.date && q.date.slice(0, 4)))
-function longitudeFor(id: string) {
-  const saved = profiles.value.find((p) => p.id === id)
-  const typed = longitudes.value[id]?.trim()
-  return typed ? parseLongitude(typed) : saved ? baziProfileLongitude(saved) : undefined
+
+function slotOptions(index: number) {
+  return profiles.value.filter(p => p.id === members.value[index] || !selectedIds.value.includes(p.id))
+}
+
+function selectSlot(index: number, id: string, reread = true) {
+  if (id && !slotOptions(index).some(p => p.id === id)) return
+  if ((members.value[index] || '') === id) return
+  const refresh = relationMode.value && Boolean(study.value || loading.value)
+  resetResult()
+  filter.value = ''
+  members.value = [members.value[0] || '', members.value[1] || '', ...members.value.slice(2)]
+  members.value[index] = id
+  if (reread && refresh && readyCount.value) void read()
+}
+
+async function confirmPlace(profile: BirthProfile) {
+  const site = placeDrafts.value[profile.id]
+  if (!site || !chartSite(site) || savingPlace.value) return
+  savingPlace.value = profile.id
+  placeError.value = ''
+  try {
+    await saveChartBirth(profile, { ...chartBirth(profile), site }, true)
+    delete placeDrafts.value[profile.id]
+    if (readyCount.value && !pendingLongitude.value) {
+      restart = true
+      void read()
+    }
+  } catch (cause) {
+    placeError.value = apiMessage(cause)
+  } finally {
+    savingPlace.value = ''
+  }
 }
 function resetResult() {
   generation++
@@ -108,6 +147,9 @@ function resetResult() {
   reportId.value = ''
   inspect.value = undefined
   pairPreview.value = undefined
+  memberPreview.value = ''
+  pairAnchor.value = ''
+  rootDirection.value = ''
   error.value = ''
 }
 function useStudy(value: Study, id = '') {
@@ -116,6 +158,7 @@ function useStudy(value: Study, id = '') {
   members.value = value.members.map((m) => m.id)
   chapter.value = value.chapter
   scene.value = value.scene
+  if (value.chapter === 'relations') relationSetupOpen.value = false
   if (value.chapter === 'annual') selectedYear.value = value.year
   if (value.chapter === 'decade') selectedCycle.value = value.period?.start || ''
 }
@@ -125,7 +168,7 @@ async function read() {
   const turn = generation
   loading.value = true
   const opts = {
-    members: [...members.value],
+    members: [...selectedIds.value],
     chapter: chapter.value,
     scene: scene.value,
     boundary: boundary.value,
@@ -134,7 +177,7 @@ async function read() {
     source_id: !demo.value && snapshot.value ? snapshot.value : undefined,
     longitudes:
       solar.value && (demo.value || !snapshot.value)
-        ? Object.fromEntries(members.value.map((id) => [id, longitudeFor(id)]))
+        ? Object.fromEntries(activeProfiles.value.map((profile) => [profile.id, profile.longitude]))
         : {},
   }
   try {
@@ -144,11 +187,9 @@ async function read() {
     } else {
       const account = await requireVisitor()
       if (turn !== generation) return
-      const prior = readingAttempts.state.value['bazi-study']
-      const attempt = !restart && prior && JSON.stringify(prior.payload) === JSON.stringify(opts)
-        ? prior : prepareAttempt('bazi-study', opts)
-      restart = false
-      const record = await submitAttempt('bazi-study', attempt, account.id)
+      const record = opts.chapter === 'relations'
+        ? await readRelationship(opts, account.id)
+        : await performReading('bazi-study', opts, undefined, undefined, undefined, account.id)
       if (!record.study) throw new Error('study')
       if (turn === generation && identity.value?.id === account.id) useStudy(record.study, record.id)
     }
@@ -161,22 +202,35 @@ async function read() {
     ) {
       selectedYear.value = undefined
       await read()
-      toast('原选年份超出此档案范围，已定位到可读流年。')
+      toast(cause.code === 'year_before_birth' ? '所选流年早于出生，已定位到可读流年。' : '原选年份超出此档案范围，已定位到可读流年。')
     } else error.value = apiMessage(cause)
   } finally {
     if (turn === generation) loading.value = false
   }
 }
+function readRelationship(opts: object, accountId: string) {
+  const prior = readingAttempts.state.value['bazi-study']
+  const attempt = !restart && prior && JSON.stringify(prior.payload) === JSON.stringify(opts)
+    ? prior : prepareAttempt('bazi-study', opts)
+  restart = false
+  return submitAttempt('bazi-study', attempt, accountId)
+}
 async function init(useSample = demo.value, fromLink = true, retain?: string[]) {
   resetResult()
   const turn = generation
   loading.value = true
+  if (demo.value !== useSample) {
+    personalSelection = ''
+    relationSelection = []
+  }
   demo.value = useSample
-  history.value = []
   filter.value = ''
+  placeDrafts.value = {}
+  placeError.value = ''
   snapshot.value = ''
   solar.value = demo.value ? false : props.solarDefault
   boundary.value = props.boundaryDefault
+  rulesDraft.value = { boundary: boundary.value, solar: solar.value }
   try {
     if (!demo.value) {
       await restoreIdentity()
@@ -205,8 +259,8 @@ async function init(useSample = demo.value, fromLink = true, retain?: string[]) 
         useStudy(archive.study, archive.id)
         const pair = archive.study.pairs.find((p) => 'pair:' + p.ids.join(',') === q.insight)
         if (pair) {
-          await drill(pair.ids)
-          inspect.value = study.value?.cards[0]
+          if (archive.study.members.length > 2) openPair(pair)
+          inspect.value = selectedPair.value?.cards[0] || pair.overview?.[0] || archive.study.cards[0]
         } else if (q.insight)
           inspect.value = [
             ...archive.study.cards,
@@ -218,32 +272,35 @@ async function init(useSample = demo.value, fromLink = true, retain?: string[]) 
     }
     if (turn !== generation) return
     const requested = fromLink
-      ? q.members
+      ? q.members !== undefined
         ? q.members.split(/[,~]/)
-        : [q.id, q.second].filter((k): k is string => !!k)
+        : relationMode.value ? [q.id || '', q.second || ''] : [q.id || '']
       : retain || []
-    const chosen = [...new Set(requested)].filter((k) => profiles.value.some((p) => p.id === k))
-    if ((fromLink || retain) && requested.some((id) => !chosen.includes(id))) {
-      members.value = retain ? chosen : []
-      error.value = '所选档案已不可用，可从档案列表重新选择。'
-      return
-    }
-    if (relationMode.value && (requested.length > maxRelationMembers || requested.length !== new Set(requested).size)) {
-      members.value = chosen.slice(0, maxRelationMembers)
-      error.value = '请选择两至' + maxRelationMembers + '份不同档案。'
-      return
-    }
-    members.value = chosen.length
-      ? relationMode.value
-        ? chosen
-        : chosen.slice(0, 1)
-      : profiles.value.slice(0, 1).map((p) => p.id)
+    const nonempty = requested.filter(Boolean)
+    const duplicate = new Set(nonempty).size !== nonempty.length
+    const tooMany = relationMode.value && nonempty.length > maxRelationMembers
+    const seen = new Set<string>()
+    const chosen = requested.map(id => {
+      if (!id || seen.has(id) || !profiles.value.some(p => p.id === id)) return ''
+      seen.add(id)
+      return id
+    })
+    const preferred = profiles.value[0]?.id || ''
+    members.value = relationMode.value
+      ? [chosen[0] || (requested.some(Boolean) ? '' : preferred), chosen[1] || '', ...chosen.slice(2).filter(Boolean)].slice(0, maxRelationMembers)
+      : [chosen[0] || (requested.some(Boolean) ? '' : preferred)].filter(Boolean)
     selectedYear.value =
       fromLink && Number.isInteger(queryYear) && queryYear >= 1900 && queryYear <= 2199
         ? queryYear
         : undefined
     selectedCycle.value = fromLink ? q.cycle || '' : ''
-    if (readyCount.value && (!relationMode.value || chosen.length >= 2)) await read()
+    if (tooMany) {
+      error.value = '最多选择 6 名参与者。请核对成员后再查看。'
+    } else if (duplicate) {
+      error.value = '参与者档案重复，请为每个位置选择不同的人。'
+    } else if (requested.some((id, index) => id && !chosen[index])) {
+      error.value = '一份或多份档案不可用，请重新选择对应位置。'
+    } else if (readyCount.value) await read()
   } catch (cause) {
     if (turn === generation) error.value = apiMessage(cause)
   } finally {
@@ -253,6 +310,8 @@ async function init(useSample = demo.value, fromLink = true, retain?: string[]) 
 onMounted(() => init())
 watch(() => identity.value?.id, (current, previous) => {
   if (previous && current !== previous && !demo.value) {
+    personalSelection = ''
+    relationSelection = []
     members.value = []
     void init(false, false)
   }
@@ -262,20 +321,21 @@ onUnmounted(() => {
 })
 function setMode(value: 'natal' | 'relations') {
   if ((value === 'relations') === relationMode.value && !isLocked.value) return
+  if (relationMode.value) relationSelection = [...members.value]
+  else personalSelection = members.value[0] || personalSelection
+  const valid = (id: string) => id && profiles.value.some(profile => profile.id === id)
+  const start = members.value.find(valid) || profiles.value[0]?.id || ''
   resetResult()
-  history.value = []
   snapshot.value = ''
   filter.value = ''
   chapter.value = value
   topic.value = ''
   selectedYear.value = undefined
   selectedCycle.value = ''
-  members.value = profiles.value
-    .filter((p) => members.value.includes(p.id))
-    .slice(0, 1)
-    .map((p) => p.id)
-  if (!members.value.length) members.value = profiles.value.slice(0, 1).map((p) => p.id)
-  if (value === 'natal') void read()
+  members.value = value === 'relations'
+    ? (relationSelection.length ? relationSelection.map(id => valid(id) ? id : '') : [start])
+    : [valid(personalSelection) ? personalSelection : start]
+  if (readyCount.value) void read()
 }
 function changeChapter(next: Chapter, year?: number) {
   chapter.value = next
@@ -293,10 +353,12 @@ function chooseProfile(id: string) {
   void read()
 }
 function toggleMember(id: string) {
-  if (!members.value.includes(id) && members.value.length >= maxRelationMembers) return
+  if (members.value.slice(0, 2).includes(id) || (!selectedIds.value.includes(id) && selectedIds.value.length >= maxRelationMembers)) return
+  const refresh = Boolean(study.value || loading.value)
   resetResult()
   filter.value = ''
   members.value = members.value.includes(id) ? members.value.filter((k) => k !== id) : [...members.value, id]
+  if (refresh && readyCount.value) void read()
 }
 function changeScene(s: string) {
   if (scene.value === s) return
@@ -304,63 +366,50 @@ function changeScene(s: string) {
   if (readyCount.value && (study.value || loading.value)) void read()
 }
 function openPair(pair: Pair) {
-  if (pair.overview?.length) pairPreview.value = pair
-  else void drill(pair.ids)
+  pairTop = props.currentScroll()
+  pairDirection.value = ''
+  pairAnchor.value = ''
+  pairPreview.value = pair
 }
-
-async function drill(ids: string[]) {
-  if (!study.value) return
-  history.value = [
-    ...history.value,
-    {
-      study: study.value,
-      scroll: props.currentScroll(),
-      reportId: reportId.value,
-      snapshot: snapshot.value,
-      filter: filter.value,
-      detailed: detail.value,
-      topic: topic.value,
-    },
-  ]
-  snapshot.value = reportId.value || snapshot.value
-  members.value = ids
-  chapter.value = ids.length === 1 ? 'natal' : 'relations'
-  selectedCycle.value = ''
-  selectedYear.value = undefined
-  detail.value = false
-  topic.value = ''
-  filter.value = ''
-  uni.pageScrollTo({ scrollTop: 0, duration: 0 })
-  await read()
+function closePair() {
+  pairPreview.value = undefined
+  void nextTick(() => uni.pageScrollTo({ scrollTop: pairTop, duration: 0 }))
 }
-function returnToParent() {
-  const previous = history.value.at(-1)
-  if (!previous) return
-  resetResult()
-  history.value = history.value.slice(0, -1)
-  snapshot.value = previous.snapshot
-  filter.value = previous.filter
-  detail.value = previous.detailed
-  topic.value = previous.topic
-  useStudy(previous.study, previous.reportId)
-  void nextTick(() => uni.pageScrollTo({ scrollTop: previous.scroll, duration: 0 }))
+function openPairEvidence(insight: Insight) {
+  pairAnchor.value = insight.id.startsWith('from-') ? 'pair-relation-direction' : 'pair-relation-' + insight.id
+  inspect.value = insight
 }
-function edit(id?: string) {
+function openMember(id: string) {
+  pairAnchor.value = 'pair-relation-members'
+  memberPreview.value = id
+}
+function edit(id?: string, slot?: number) {
   if (demo.value) return toast('当前为示例档案。切换到个人档案后可编辑。')
   if (id && !profiles.value.some((p) => p.id === id)) return toast('原档案已删除，这份历史解读仍可查看。')
-  const target = destination('charts', q.view === 'match-bazi' ? 'match-bazi' : 'bazi', {
+  const target = destination('charts', q.view === 'match-bazi' ? 'match-bazi' : q.view === 'cycles' ? 'cycles' : 'bazi', {
+    ...reportPreviewContext(props.query),
     chapter: chapter.value,
     year: selectedYear.value ? String(selectedYear.value) : undefined,
-    topic: topic.value,
+    cycle: selectedCycle.value || undefined,
+    date: q.date,
+    timezone: q.timezone,
+    from: q.from,
+    firstSign: q.firstSign,
+    secondSign: q.secondSign,
+    topic: q.from === 'concern' ? q.topic : topic.value,
     scene: scene.value,
     members: members.value.join('~'),
   })
   void openChartProfileEditor(target, 'first', (savedId) => {
-    if (relationMode.value) members.value = [...new Set([...members.value, savedId])].slice(0, maxRelationMembers)
-    else members.value = [savedId]
+    // A new profile revision must produce a new reading even when the IDs are unchanged.
+    restart = true
+    if (relationMode.value) {
+      const position = slot ?? (members.value[0] ? 1 : 0)
+      if (slot !== undefined || !members.value[position]) selectSlot(position, savedId, false)
+    } else members.value = [savedId]
     if (readyCount.value) void read()
     else resetResult()
-  }, id)
+  }, id, relationMode.value ? slot ?? (members.value[0] ? 1 : 0) : undefined)
 }
 async function bookmark() {
   if (!reportId.value) return
@@ -372,38 +421,47 @@ async function bookmark() {
   }
 }
 function goToSelection() {
-  uni.pageScrollTo({ selector: '#study-selection', duration: 0 })
+  relationSetupOpen.value = true
+  void nextTick(() => uni.pageScrollTo({ selector: '#study-selection', duration: 0 }))
 }
 function applyRules() {
+  boundary.value = rulesDraft.value.boundary
+  solar.value = rulesDraft.value.solar
   rulesOpen.value = false
   if (readyCount.value) void read()
 }
 function resetForMode() {
-  chapter.value = 'natal'
   detail.value = false
-  void init(!demo.value, false)
+  const publicPair = !demo.value && relationMode.value ? sampleProfiles.slice(0, 2).map(profile => profile.id) : undefined
+  void init(!demo.value, false, publicPair)
 }
 </script>
 <template>
-  <view class="study-space content-width" :class="{ 'has-personal-result': study && !relationMode }">
+  <view class="study-space content-width" :class="{ 'has-personal-result': study && !relationMode, 'relation-mode': relationMode }">
     <view class="study-mast"
       ><view class="mast-mark"><AppIcon :name="relationMode ? 'match' : 'bazi'" /></view
       ><view
-        ><text class="mast-title">八字运势</text
-        ><text class="mast-sub">读自己的命盘，也看彼此怎样相处。</text></view
+        ><text class="mast-title">{{ relationMode ? '八字合盘' : '八字运势' }}</text
+        ><text v-if="!relationMode" class="mast-sub">读自己的命盘，也看彼此怎样相处。</text></view
       ></view
     >
     <view v-if="study && study.chapter !== 'relations'" class="study-mobile-actions">
       <button class="rail-btn" :aria-expanded="mobileRailOpen" @tap="mobileRailOpen = !mobileRailOpen">
-        {{ mobileRailOpen ? '收起档案与设置' : '档案与计算设置' }}
+        {{ mobileRailOpen ? '收起档案与设置' : isLocked ? '档案快照 · ' + pageTitle : (demo ? '公开示例 · ' : '当前档案 · ') + pageTitle }}
       </button>
       <button v-if="!isLocked" class="rail-btn" @tap="setMode('relations')">看关系</button>
     </view>
     <view class="study-layout" :class="{ 'relations-ready': relationMode && study && !loading }">
       <view id="study-selection" class="study-rail"
         :class="{ 'mobile-rail-collapsed': study && study.chapter !== 'relations' && !mobileRailOpen }">
+        <view v-if="relationMode && study && !relationSetupOpen && !isLocked" class="relation-selection">
+          <text class="snapshot-names">{{ pageTitle }}</text>
+          <text class="rail-caption">{{ scene }}</text>
+          <button class="rail-btn" role="button" tabindex="0" @tap="goToSelection" @keydown.enter.prevent="goToSelection">调整参与者与场景</button>
+        </view>
+        <template v-else>
         <view class="rail-head"
-          ><text class="rail-caption">{{ demo ? '示例档案' : '出生档案' }}</text
+          ><text class="rail-caption">{{ demo ? '公开示例' : relationMode ? '选两个人开始' : '出生档案' }}</text
           ><button v-if="demo || profiles.length" class="link-action" @tap="resetForMode">
             {{ demo ? '使用个人档案' : '看示例' }}
           </button></view
@@ -416,10 +474,7 @@ function resetForMode() {
         >
         <template v-if="isLocked">
           <text class="snapshot-names">{{ pageTitle || '档案快照' }}</text>
-          <button v-if="history.length" class="rail-btn return-parent" @tap="returnToParent">
-            {{ history[history.length - 1]!.study.members.length > 2 ? '返回整组' : '返回双人对照' }}
-          </button>
-          <button v-else class="rail-btn" @tap="init(false, false, [...members])">用当前档案重新查看</button>
+          <button class="rail-btn" @tap="init(false, false, [...members])">用当前档案重新查看</button>
         </template>
         <template v-else-if="profiles.length">
           <BirthProfilePicker
@@ -431,20 +486,27 @@ function resetForMode() {
             @update:model-value="chooseProfile"
           />
           <view v-else class="member-selection">
-            <text class="rail-caption">选参与者 · {{ members.length }} / {{ maxRelationMembers }} 人</text>
-            <button
-              v-for="p in profiles"
-              :key="p.id"
-              class="member-choice"
-              :class="{ chosen: members.includes(p.id) }"
-              :aria-pressed="members.includes(p.id)"
-              :disabled="members.length >= maxRelationMembers && !members.includes(p.id)"
-              @tap="toggleMember(p.id)"
-            >
-              <text>{{ p.name }}</text><text>{{ members.includes(p.id) ? '已选' : '选择' }}</text>
-            </button>
+            <view v-for="slot in pairSlots" :key="slot.index" class="stack">
+              <BirthProfilePicker v-if="slotOptions(slot.index).length" compact clearable empty-label="请选择档案"
+                :label="slot.label" :items="slotOptions(slot.index)" :model-value="members[slot.index] || ''"
+                :show-manage="false" @update:model-value="selectSlot(slot.index, $event)" />
+              <view v-else class="member-choice"><text>{{ slot.label }}</text><text>待添加档案</text></view>
+              <button v-if="!demo" class="link-action" @tap="edit(members[slot.index] || undefined, slot.index)">
+                {{ members[slot.index] ? '编辑' + slot.label + '档案' : '为' + slot.label + '添加出生档案' }}
+              </button>
+            </view>
+            <template v-if="readyCount && profiles.length > 2">
+              <text class="rail-caption">其他参与者 · 已选 {{ selectedIds.length }} / {{ maxRelationMembers }} 人</text>
+              <button v-for="p in profiles.filter(item => !members.slice(0, 2).includes(item.id))" :key="p.id"
+                class="member-choice" :class="{ chosen: members.includes(p.id) }" :aria-pressed="members.includes(p.id)"
+                :disabled="selectedIds.length >= maxRelationMembers && !members.includes(p.id)" @tap="toggleMember(p.id)">
+                <text>{{ p.name }} · {{ p.date }}</text><text>{{ members.includes(p.id) ? '已选' : '选择' }}</text>
+              </button>
+            </template>
+            <button v-if="readyCount && !demo && selectedIds.length < maxRelationMembers" class="link-action"
+              @tap="edit(undefined, members.length)">添加其他参与者档案</button>
           </view>
-          <button v-if="!demo" class="link-action add-profile" @tap="edit()">添加档案</button>
+          <button v-if="!demo && !relationMode" class="link-action add-profile" @tap="edit()">添加出生档案</button>
           <template v-if="relationMode">
             <text class="rail-caption">相处场景</text
             ><view class="scene-row"
@@ -463,37 +525,37 @@ function resetForMode() {
               :disabled="!readyCount || loading || pendingLongitude"
               @tap="read"
             >
-              {{ members.length > 2 ? '查看整组关系' : '查看双人对照' }}
+              {{ selectedIds.length > 2 ? '查看整组关系' : '查看双人对照' }}
             </button>
           </template>
           <button class="link-action" @tap="rulesOpen = !rulesOpen">计算口径</button>
           <view v-if="rulesOpen || pendingLongitude" class="rules-box"
-            ><BaziPicker
+            ><text class="rail-caption">子时和真太阳时影响日柱、时柱。年月柱依交节时刻。</text>
+            <BaziPicker
               label="子时规则"
               :display="ruleLabel"
-              :value="boundary"
+              :value="rulesDraft.boundary"
               :options="baziBoundaryChoices"
-              @update:model-value="boundary = $event"
+              @update:model-value="rulesDraft.boundary = $event"
             />
-            <button class="rail-btn" @tap="solar = !solar">
-              {{ solar ? '真太阳时（近似）' : '出生地民用时间' }} · 切换
+            <button v-if="!demo" class="rail-btn" @tap="rulesDraft.solar = !rulesDraft.solar">
+              {{ rulesDraft.solar ? '真太阳时（近似）' : '出生地民用时间' }} · 切换
             </button>
-            <view v-if="solar" v-for="p in activeProfiles" :key="p.id"
-              ><text class="rail-caption">{{ p.name }}出生地经度</text
-              ><input
-                class="field"
-                v-model="longitudes[p.id]"
-                :placeholder="String(baziProfileLongitude(p) ?? '东经为正，西经为负')"
-            /></view>
-            <button class="rail-btn" :disabled="pendingLongitude" @tap="applyRules">按此口径重排</button>
+            <view v-if="rulesDraft.solar && !demo">
+              <view v-for="p in activeProfiles" :key="p.id" class="stack">
+                <ChartPlaceField :label="p.name + '的出生地'" :model-value="placeDrafts[p.id] || chartBirth(p).site"
+                  :disabled="Boolean(savingPlace)" @update:model-value="placeDrafts[p.id] = $event" />
+                <button v-if="placeDrafts[p.id]" class="btn" :disabled="Boolean(savingPlace) || !chartSite(placeDrafts[p.id]!)"
+                  @tap="confirmPlace(p)">{{ savingPlace === p.id ? '正在保存…' : '确认出生地并更新档案' }}</button>
+              </view>
+              <text v-if="placeError" class="error" role="alert">{{ placeError }}</text>
+            </view>
+            <button class="rail-btn" :disabled="rulesDraft.solar && missingLongitude" @tap="applyRules">按此口径重排</button>
           </view>
+        </template>
         </template>
       </view>
       <view class="study-paper">
-        <button v-if="history.length" class="rail-btn mobile-rel-action" @tap="returnToParent">
-          {{ history[history.length - 1]!.study.members.length > 2 ? '返回整组' : '返回双人对照' }}
-        </button>
-        <button v-else-if="relationMode && study && !isLocked" class="rail-btn mobile-rel-action" @tap="goToSelection">调整参与者与场景</button>
         <view v-if="!relationMode && (profiles.length || isLocked)" class="chapter-tabs">
           <button
             v-for="tab in chapters"
@@ -515,28 +577,24 @@ function resetForMode() {
           ><text>只需先填姓名和出生日期，时辰可稍后补充。</text
           ><button class="btn primary" @tap="edit()">
             {{ identity && !identity.is_guest ? '添加出生档案' : '登录并添加档案' }}</button
-          ><button class="rail-btn see-demo" @tap="init(true, false)">先看示例</button></view
+          ><button class="rail-btn see-demo" @tap="resetForMode">先看示例</button></view
         >
         <view v-else-if="!study" class="state-box"
           ><text class="state-title">{{ pendingLongitude ? '补充计算口径' : '想看谁和谁的相处？' }}</text
           ><text>{{
             pendingLongitude
-              ? '填写所选成员的出生地经度，或切换为民用时间。'
+              ? '在计算口径里确认出生城市，或切换为民用时间。'
               : '选两人看双向对照，选三人及以上看整组关系。'
           }}</text></view
         >
         <template v-else>
-          <view v-if="study.members.length <= 2" class="reading-tools" :class="{ 'desktop-reading-tools': study.chapter !== 'relations' }"
-            ><button class="link-action toggle-details" :aria-expanded="detail" @tap="detail = !detail">
-              {{ detail ? '收起详版' : '查看详版' }}
-            </button></view
-          >
           <StudyPersonal
             v-if="study.chapter !== 'relations'"
             :key="[study.members[0]?.id, study.chapter, study.year].join(':')"
             :result="study"
             :sample="demo"
             :detailed="detail"
+            :editable="!demo && !isLocked"
             :topic="topic"
             @inspect="inspect = $event"
             @toggle-detail="detail = !detail"
@@ -552,11 +610,22 @@ function resetForMode() {
             :result="study"
             :filter="filter"
             :detailed="detail"
+            :direction="rootDirection"
             @inspect="inspect = $event"
             @pair="openPair"
-            @member="drill([$event])"
+            @member="openMember"
             @filter="filter = $event"
+            @direction="rootDirection = $event"
           />
+          <view v-if="relationMode" class="relation-tools">
+            <button v-if="!isLocked" class="rail-btn mobile-rel-action" role="button" tabindex="0"
+              @tap="goToSelection" @keydown.enter.prevent="goToSelection">调整参与者与场景</button>
+            <button v-if="study.members.length === 2" class="link-action toggle-details" role="button" tabindex="0"
+              :aria-expanded="detail" @tap="detail = !detail" @keydown.enter.prevent="detail = !detail">{{ detail ? '收起详版' : '查看详版' }}</button>
+            <NavLink v-if="identity && !identity.is_guest" class="link" :to="destination('account', 'records', { kind: 'bazi-study', chapter: 'relations' })">
+              合盘记录
+            </NavLink>
+          </view>
           <view v-if="reportId" class="record-actions"
             ><button class="rail-btn" @tap="bookmark">{{ saved ? '已收藏' : '收藏这份解读' }}</button
             ><button
@@ -566,31 +635,37 @@ function resetForMode() {
             >
               带着这份盘追问
             </button>
+            <NavLink v-if="reportTarget" class="btn" :to="reportTarget" mode="redirect">用这份记录看报告</NavLink>
             <ReadingEvidence v-if="savedRecord" :reading="savedRecord" />
           </view
           >
         </template>
       </view>
     </view>
-    <DetailDialog v-if="pairPreview && !inspect" :title="pairPreview.names.join(' × ')" category="组内双人对照" side
-      return-label="返回整组" @close="pairPreview = undefined">
-      <view class="stack">
-        <text v-if="pairPreview.partial" class="muted small">有柱位待定，依据采用可确认的柱位。</text>
-        <StudyCard v-for="item in pairPreview.overview" :key="item.id" :insight="item" @inspect="inspect = $event" />
-        <button class="btn" @tap="drill(pairPreview.ids)">打开完整双人对照</button>
-      </view>
+    <DetailDialog v-if="selectedPair && !inspect && !member" :title="selectedPair.members.map(item => item.name).join(' × ')"
+      category="组内双人对照" return-label="返回整组" start-expanded :scroll-target="pairAnchor" @close="closePair">
+      <StudyRelations :result="selectedPair" :direction="pairDirection" filter="" :detailed="false" in-pair
+        @inspect="openPairEvidence" @member="openMember" @direction="pairDirection = $event" />
+    </DetailDialog>
+    <DetailDialog v-if="member && memberBoard" :title="member.name + '的原盘'" category="本次对照所用四柱" start-expanded
+      :return-label="selectedPair || study?.members.length === 2 ? '返回双人对照' : '返回整组'" @close="memberPreview = ''">
+      <BaziBoard :key="member.id" :reading="memberBoard" />
     </DetailDialog>
     <StudyEvidence
       v-if="inspect && study"
       :key="inspect.id"
       :insight="inspect"
-      :members="study.members"
+      :members="selectedPair?.members || study.members"
+      :version="study.version"
+      :sample="demo"
       @close="inspect = undefined"
     />
   </view>
 </template>
 <style scoped>
 .mobile-rel-action { display: none; }
+.relation-selection { display: grid; gap: 8px; }
+.relation-tools { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .relation-version { display: block; color: #d0bcae; font-size: 12px; margin-bottom: 10px; }
 .study-space {
   padding-top: 10px;
@@ -670,7 +745,6 @@ function resetForMode() {
 }
 .rail-head,
 .member-choice,
-.reading-tools,
 .record-actions,
 .scene-row {
   display: flex;
@@ -744,10 +818,6 @@ function resetForMode() {
   font-size: 11px;
   opacity: 0.85;
 }
-.reading-tools {
-  justify-content: flex-end;
-  margin-bottom: 2px;
-}
 .member-selection,
 .rules-box,
 .state-box {
@@ -799,7 +869,6 @@ function resetForMode() {
   .study-mobile-actions .rail-btn { min-height: 36px; }
   .study-rail.mobile-rail-collapsed { display: none; }
   .has-personal-result .study-mast { display: none; }
-  .desktop-reading-tools { display: none; }
   .study-mast {
     margin: 3px 0 14px;
     gap: 10px;
@@ -815,6 +884,11 @@ function resetForMode() {
   .mast-sub {
     font-size: 13px;
   }
+  .relation-mode .study-mast { margin: 4px 0 12px; gap: 9px; }
+  .relation-mode .mast-mark { width: 38px; height: 38px; }
+  .relation-mode .mast-mark :deep(.app-icon) { width: 30px; height: 30px; }
+  .relation-mode .mast-title { font-size: 24px; }
+  .relation-mode .mast-sub { display: none; }
   .study-layout {
     display: flex;
     flex-direction: column;
@@ -828,7 +902,6 @@ function resetForMode() {
   }
   .relations-ready .study-paper { order: -1; }
   .relations-ready .mobile-rel-action { display: inline-flex; align-self: flex-start; margin-bottom: 9px; }
-  .relations-ready .study-rail .return-parent { display: none; }
   .study-paper {
     padding: 15px;
   }

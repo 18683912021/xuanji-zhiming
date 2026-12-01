@@ -57,7 +57,8 @@ export const personalityDraft = accountStore<PersonalityDraft | null>('personali
 
 export function previewPersonality(bank: PersonalityCatalog, input: PersonalityInput): PersonalityResult | undefined {
   const questions = new Map(bank.questions.map(item => [item.id, item]))
-  if (bank.version !== input.version || questions.size !== input.order.length || new Set(input.order).size !== questions.size) return
+  if (bank.version !== input.version || questions.size !== input.order.length || new Set(input.order).size !== questions.size
+    || Object.keys(input.answers).length !== questions.size) return
   const totals = new Map(bank.axes.map(axis => [axis.id, [0, 0] as [number, number]]))
   const review: PersonalityResult['review'] = []
   for (const id of input.order) {
@@ -82,8 +83,8 @@ export function previewPersonality(bank: PersonalityCatalog, input: PersonalityI
   return { version: bank.version, near_margin: bank.near_margin, pattern, axes, review, candidates }
 }
 
-export function fetchPersonalityCatalog(version: string) {
-  return api<PersonalityCatalog>('/personality/catalog?version=' + encodeURIComponent(version))
+export function fetchPersonalityCatalog(version?: string) {
+  return api<PersonalityCatalog>('/personality/catalog' + (version ? '?version=' + encodeURIComponent(version) : ''))
 }
 
 export async function syncPersonality(id: string) {

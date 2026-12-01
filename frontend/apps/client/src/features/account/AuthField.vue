@@ -1,18 +1,32 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { nextTick, ref, watch } from 'vue'
 
-withDefaults(defineProps<{
+const props = withDefaults(defineProps<{
   id: string
   label: string
   modelValue: string
   placeholder?: string
   hint?: string
   autocomplete?: string
-  kind?: 'text' | 'password' | 'number'
+  kind?: 'text' | 'password' | 'number' | 'email'
   limit?: number
+  error?: string
+  focusRequest?: number
 }>(), { kind: 'text', limit: 128 })
 const emit = defineEmits<{ 'update:modelValue': [value: string]; confirm: [] }>()
 const revealed = ref(false)
+const focused = ref(false)
+watch(() => props.focusRequest, async request => {
+  if (!request) return
+  focused.value = false
+  await nextTick()
+  focused.value = true
+  // #ifdef H5
+  const field = document.getElementById(props.id)
+  const input = field instanceof HTMLInputElement ? field : field?.querySelector('input')
+  input?.focus()
+  // #endif
+})
 function input(event: Event) {
   const value = (event as CustomEvent<{ value: string }>).detail?.value ?? (event.target as HTMLInputElement)?.value
   emit('update:modelValue', value || '')
@@ -25,13 +39,14 @@ function input(event: Event) {
     <view class="credential-input">
       <!-- #ifdef H5 -->
       <input :id="id" :value="modelValue" :placeholder="placeholder" :autocomplete="autocomplete"
-        :aria-label="label" :aria-describedby="hint ? id + '-hint' : undefined"
-        :type="kind === 'password' && !revealed ? 'password' : 'text'"
-        :inputmode="kind === 'number' ? 'numeric' : undefined" :maxlength="limit" @input="input" />
+        :aria-label="label" :aria-invalid="Boolean(error)" :aria-describedby="error ? id + '-error' : hint ? id + '-hint' : undefined"
+        :type="kind === 'password' && !revealed ? 'password' : kind === 'email' ? 'email' : 'text'"
+        :inputmode="kind === 'number' ? 'numeric' : kind === 'email' ? 'email' : undefined" :maxlength="limit" @input="input" />
       <!-- #endif -->
       <!-- #ifdef MP-WEIXIN -->
       <input
-        :id="id" :value="modelValue" :aria-label="label" :placeholder="placeholder"
+        :id="id" :value="modelValue" :aria-label="label" :aria-invalid="Boolean(error)" :placeholder="placeholder"
+        :cursor-spacing="76" :focus="focused" @blur="focused = false"
         :type="kind === 'number' ? 'number' : 'text'" :password="kind === 'password' && !revealed"
         :maxlength="limit" placeholder-class="credential-placeholder"
         :confirm-type="kind === 'password' ? 'go' : 'next'"
@@ -44,7 +59,8 @@ function input(event: Event) {
       </button>
       <slot />
     </view>
-    <text v-if="hint" :id="id + '-hint'" class="credential-hint">{{ hint }}</text>
+    <text v-if="error" :id="id + '-error'" class="credential-error" role="alert">{{ error }}</text>
+    <text v-else-if="hint" :id="id + '-hint'" class="credential-hint">{{ hint }}</text>
   </view>
 </template>
 
@@ -79,5 +95,6 @@ function input(event: Event) {
   background: transparent;
   font-size: 12px;
 }
+.credential-error { display: block; margin-top: 4px; font-size: 12px; color: #ffc1c4; }
 .credential-hint { display: block; margin-top: 4px; font-size: 12px; color: #c1b0cd; }
 </style>

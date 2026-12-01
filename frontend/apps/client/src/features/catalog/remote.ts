@@ -1,6 +1,7 @@
 import { computed, shallowRef, watch, type Ref } from 'vue'
 import { api, live } from '../../shared/api'
-import { todayClock } from '../calendar/todayClock'
+import { todayClock, todayMoment, zonedDay } from '../calendar/todayClock'
+import type { AstronomicalEvent } from '../calendar/astronomy'
 import { signs, type Zodiac } from './zodiac'
 
 export type FortunePeriod = 'today' | 'tomorrow' | 'week' | 'month' | 'year'
@@ -23,6 +24,8 @@ export interface Fortune {
   basis?: string
   published_at?: string
   summary: string
+  action?: string
+  review_points?: { label: string; content: string }[]
   relationship: string
   sections: { id: string; title: string; content: string }[]
   cultural: { color?: string; number?: number; direction?: string }
@@ -33,6 +36,7 @@ interface CalendarInfo {
   solar_term: string | null
   festivals: string[]
   moon_phase?: { name: string; elongation: number; timezone: string }
+  events?: AstronomicalEvent[]
 }
 
 export async function refreshZodiac() {
@@ -53,7 +57,7 @@ export function useFortunePeriod(sign: Readonly<Ref<Zodiac>>, date: Readonly<Ref
   const refresh = shallowRef(0)
   const timezone = computed(() => pinned?.timezone.value || todayClock.value.timezone)
   const revision = computed(() => pinned?.revision.value)
-  const clockDay = computed(() => date.value ? '' : todayClock.value.day)
+  const clockDay = computed(() => date.value ? '' : zonedDay(new Date(todayMoment.value), timezone.value))
   watch([sign, date, period, refresh, timezone, revision, clockDay], ([current, day, cycle, _count, zone, edition], _old, onCleanup) => {
     result.value = undefined
     failed.value = false
@@ -75,7 +79,7 @@ export function useCalendar(date: Readonly<Ref<string>>) {
   return useCalendarStatus(date).result
 }
 
-export function useCalendarStatus(date: Readonly<Ref<string>>) {
+export function useCalendarStatus(date: Readonly<Ref<string>>, timeline = false) {
   const result = shallowRef<CalendarInfo>()
   const failed = shallowRef(false)
   const loading = shallowRef(false)
@@ -87,7 +91,7 @@ export function useCalendarStatus(date: Readonly<Ref<string>>) {
     let active = true
     loading.value = true
     onCleanup(() => { active = false })
-    const query = 'day=' + encodeURIComponent(day) + '&timezone=' + encodeURIComponent(timezone)
+    const query = 'day=' + encodeURIComponent(day) + '&timezone=' + encodeURIComponent(timezone) + (timeline ? '&timeline=true' : '')
     void api<CalendarInfo>('/calendar/day?' + query)
       .then((data) => { if (active) result.value = data })
       .catch(() => { if (active) failed.value = true })

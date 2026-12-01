@@ -1,6 +1,9 @@
+import hashlib
+import json
 from datetime import UTC, date, datetime, time, timedelta
 from functools import lru_cache
 from typing import Annotated
+from uuid import UUID
 
 from pydantic import BaseModel, Field, ValidationError, model_validator
 
@@ -17,7 +20,13 @@ from app.readings.astro import (
     signed_delta,
 )
 from app.readings.astro_places import PlaceSource, birth_precision
-from app.readings.astro_transit import EXACT_DEGREES, aspect_offsets, crossing_times, transit_tracks
+from app.readings.astro_transit import (
+    EXACT_DEGREES,
+    active_windows,
+    aspect_offsets,
+    crossing_times,
+    transit_tracks,
+)
 from app.readings.bazi import BirthInput, local_candidates, validate_zone
 from app.readings.personal_daily_editorial import EDITORIAL_VERSION, interpret
 
@@ -41,6 +50,28 @@ class PersonalDayInput(BaseModel):
         return self
 
 
+class PersonalDayEventInput(PersonalDayInput):
+    profile_id: UUID
+    selected_event: Annotated[str, Field(min_length=1, max_length=90)]
+    source_revision: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+
+
+def daily_source_revision(name: str, birth: dict, details: dict) -> str:
+    data = (VERSION, NATAL_VERSION, EDITORIAL_VERSION, name, birth, details)
+    return hashlib.sha256(json.dumps(data, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+
+
+def daily_event_snapshot(day: dict, event_id: str, name: str) -> dict:
+    event = next((event for event in day["facts"]["events"] if event["id"] == event_id), None)
+    if event is None:
+        raise ApiError(404, "daily_event_not_found", "这个相位不在所选日期的结果中，请重新查看。")
+    return {
+        **{field: day[field] for field in (
+            "day", "timezone", "day_start", "day_end", "orb_limit", "rules_version", "ephemeris_version",
+        )},
+        "name": name,
+        "event": event,
+    }
 
 def day_bounds(day: date, timezone: str) -> tuple[datetime, datetime]:
     zone = validate_zone(timezone)
@@ -72,25 +103,6 @@ def stamp(moment: float, zone=UTC) -> str:
     return (EPOCH + timedelta(seconds=seconds)).astimezone(zone).isoformat()
 
 
-def active_windows(read, target: float, points: list[float]):
-    def distance(moment):
-        return abs(signed_delta(read(moment)[0], target))
-
-    crossings = sorted({point for edge in (target - ORB, target + ORB)
-                        for point in crossing_times(read, edge, points)
-                        if points[0] < point < points[-1]})
-    windows = []
-    bounds = [points[0], *crossings, points[-1]]
-    for first, last in zip(bounds, bounds[1:]):
-        if distance((first + last) / 2) > ORB:
-            continue
-        if windows and windows[-1][1] == first:
-            windows[-1] = (windows[-1][0], last)
-        else:
-            windows.append((first, last))
-    return windows
-
-
 def requested_event(event: str | None) -> tuple[str, str, str, datetime] | None:
     if not event:
         return None
@@ -102,22 +114,32 @@ def requested_event(event: str | None) -> tuple[str, str, str, datetime] | None:
         return None
 
 
-def daily_events(start: datetime, end: datetime, zone, natal: dict, event: str | None = None) -> tuple[list[dict], int]:
+def daily_events(
+    start: datetime, end: datetime, zone, natal: dict, event: str | None = None, *,
+    focus_only: bool = False,
+) -> tuple[list[dict], int]:
     day_start, day_end = julian_day(start), julian_day(end)
     # The small padding distinguishes a boundary at midnight from a clipped interval.
     search_start, search_end = day_start - 1 / 1440, day_end + 1 / 1440
     found = []
     focus = requested_event(event)
+    if focus_only and focus is None:
+        return [], 0
     extras = len(natal["planets"]) > 10
+    definitions = body_definitions(extras, natal.get("node_type") or "true")
+    if focus_only and focus:
+        definitions = {key: value for key, value in definitions.items() if key.lower() == focus[0]}
     for key, moving_name, read, points in transit_tracks(
-        search_start, search_end, natal["zodiac"], body_definitions(extras, natal.get("node_type") or "true")
+        search_start, search_end, natal["zodiac"], definitions
     ):
         for base in natal["planets"]:
             for angle, label in ASPECTS:
+                if focus_only and focus and (base["id"], str(angle)) != focus[1:3]:
+                    continue
                 for offset in aspect_offsets(angle):
                     target = base["longitude"] + offset
                     exacts = list(crossing_times(read, target, points))
-                    for entered, exited in active_windows(read, target, points):
+                    for entered, exited in active_windows(read, target, points, ORB):
                         first, last = max(entered, day_start), min(exited, day_end)
                         if last <= first:
                             continue
@@ -127,6 +149,8 @@ def daily_events(start: datetime, end: datetime, zone, natal: dict, event: str |
                             if focus and focus[:3] == (key.lower(), base["id"], str(angle))
                             and abs((point - EPOCH_JD) * 86400 + EPOCH.timestamp() - focus[3].timestamp()) < 0.1
                         ), None)
+                        if focus_only and focused is None:
+                            continue
                         sample = focused if focused is not None else exact[0] if exact else (first + last) / 2
 
                         def evidence_stamp(point, tz=UTC):

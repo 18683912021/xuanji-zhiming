@@ -4,13 +4,14 @@ let previousHeaderTab: number | undefined
 </script>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onActivated, onMounted, ref, watch } from 'vue'
 import AppIcon from './AppIcon.vue'
 import NavLink from './NavLink.vue'
 import { account } from '../features/account/state'
 import { refreshSocialStats, socialStats } from '../features/social/remote'
 import { back, destination, type Destination, type Section } from '../shared/navigation'
 import { useReducedMotion } from '../shared/reducedMotion'
+import { useVisibleViewport } from '../shared/visibleViewport'
 
 const props = withDefaults(defineProps<{
   section: Section
@@ -20,18 +21,27 @@ const props = withDefaults(defineProps<{
   entering?: boolean
   backTo?: Destination
   backLabel?: string
+  backAction?: () => void
+  conversation?: boolean
 }>(), { entering: true })
 const menuOpen = ref(false)
 const hasMessageNotice = computed(() => !!socialStats.value?.enabled && Object.values(socialStats.value.unread).some(Boolean))
 watch(menuOpen, opened => { if (opened) void refreshSocialStats().catch(() => undefined) })
 const reducedMotion = useReducedMotion()
 const hasPreviousPage = ref(false)
+const { top, height, keyboard } = useVisibleViewport(() => !!props.conversation)
+const shellStyle = computed(() => ({
+  '--status-padding': statusPadding,
+  '--conversation-top': top.value + 'px',
+  '--conversation-height': height.value ? height.value + 'px' : undefined,
+}))
 const returnLabel = computed(() => {
   if (hasPreviousPage.value) return '返回上一页'
   return props.backLabel || '返回' + (tabs.find(item => item.section === active.value)?.title || '首页')
 })
 
 function returnToPreviousPage() {
+  if (props.backAction) return props.backAction()
   void back(props.backTo || destination(fallback[props.section] || props.section))
 }
 watch(() => props.entering, (entering) => {
@@ -45,16 +55,14 @@ const tabs = [
   { section: 'account', title: '我的', icon: 'user' },
 ] as const
 let statusPadding = '0px'
-let capsulePadding = '0px'
+let capsulePadding: string | undefined
 // #ifdef MP-WEIXIN
 const capsule = uni.getMenuButtonBoundingClientRect()
-if (capsule.top > 0) {
-  statusPadding = Math.max(0, capsule.top - (56 - capsule.height) / 2) + 'px'
-  capsulePadding = capsule.width + 12 + 'px'
-  if (uni.getWindowInfo().windowWidth - capsule.width < 270) {
-    statusPadding = capsule.bottom + 4 + 'px'
-    capsulePadding = '0px'
-  }
+const { windowWidth, statusBarHeight } = uni.getWindowInfo()
+statusPadding = (statusBarHeight || 0) + 'px'
+if (capsule.top > 0 && capsule.left > 0) {
+  statusPadding = Math.max(statusBarHeight || 0, capsule.top - (56 - capsule.height) / 2) + 'px'
+  capsulePadding = Math.max(0, windowWidth - capsule.left + 8 - 16) + 'px'
 }
 // #endif
 const fallback: Partial<Record<Section, Section>> = {
@@ -70,6 +78,7 @@ onMounted(() => {
   previousHeaderTab = activeTabIndex.value
   hasPreviousPage.value = getCurrentPages().length > 1
 })
+onActivated(() => { hasPreviousPage.value = getCurrentPages().length > 1 })
 
 const sectionArtwork: Record<Section, string> = {
   home: 'home',
@@ -85,7 +94,7 @@ const sectionArtwork: Record<Section, string> = {
 </script>
 
 <template>
-  <view class="app-shell" :class="{ 'home-shell': section === 'home', 'has-page-backdrop': !!$slots.backdrop, 'has-page-return': detail }" :style="{ '--status-padding': statusPadding }">
+  <view class="app-shell" :class="{ 'home-shell': section === 'home', 'has-page-backdrop': !!$slots.backdrop, 'has-page-return': detail, 'conversation-shell': conversation, 'keyboard-open': conversation && keyboard }" :style="shellStyle">
     <view class="site-header brand-bar">
       <view class="header-inner" :style="{ paddingRight: capsulePadding }">
         <NavLink class="brand" aria-label="玄机知命首页" :to="destination('home')" mode="reLaunch">
@@ -119,6 +128,7 @@ const sectionArtwork: Record<Section, string> = {
         <view class="header-actions">
           <NavLink
             class="header-login btn bar-control"
+            :class="{ 'signed-in': account.state.value }"
             :to="destination(account.state.value ? 'account' : 'login')"
           >
             {{ account.state.value ? '我的' : '登录' }}
@@ -155,19 +165,21 @@ const sectionArtwork: Record<Section, string> = {
       <slot name="backdrop" />
     </view>
     <view class="shell-content">
-      <view v-if="detail" class="page-return-row content-width">
-        <button class="page-return" role="button" tabindex="0"
-          @keydown.enter.prevent="returnToPreviousPage" @keydown.space.prevent="returnToPreviousPage" @tap="returnToPreviousPage">
-          <view class="page-return-mark" aria-hidden="true" />
-          <text>{{ returnLabel }}</text>
-        </button>
-      </view>
-      <view v-if="title" class="page-heading content-width">
-        <view class="heading-text">
-          <text class="page-title">{{ title }}</text>
-          <text v-if="subtitle" class="muted heading-copy">{{ subtitle }}</text>
+      <view v-if="detail || title" class="shell-heading content-width">
+        <view v-if="detail" class="page-return-row">
+          <button class="page-return" role="button" tabindex="0"
+            @keydown.enter.prevent="returnToPreviousPage" @keydown.space.prevent="returnToPreviousPage" @tap="returnToPreviousPage">
+            <view class="page-return-mark" aria-hidden="true" />
+            <text>{{ returnLabel }}</text>
+          </button>
         </view>
-        <AppIcon :name="sectionArtwork[section]" class="page-ornament" />
+        <view v-if="title" class="page-heading">
+          <view class="heading-text">
+            <text class="page-title" role="heading" aria-level="1">{{ title }}</text>
+            <text v-if="subtitle" class="muted heading-copy">{{ subtitle }}</text>
+          </view>
+          <AppIcon :name="sectionArtwork[section]" class="page-ornament" />
+        </view>
       </view>
       <slot />
       <view class="site-footer content-width">

@@ -4,14 +4,15 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Annotated
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic_ai.exceptions import UnexpectedModelBehavior, UsageLimitExceeded
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 
 from app.accounts.auth import Member
+from app.accounts.models import Account
 from app.agent.evidence import citation_reading_id, reading_snapshot
 from app.agent.models import Conversation, Turn
 from app.agent.private_roles import owned_role
@@ -19,9 +20,11 @@ from app.agent.private_roles import router as private_roles_router
 from app.agent.private_roles import snapshot as private_role_snapshot
 from app.agent.prompts import PROMPT_VERSION, READING_LABELS, ROLES, supports_reading
 from app.agent.schemas import (
+    Citation,
     ConversationInput,
     ConversationOut,
     ConversationUpdate,
+    PrivateRoleSnapshot,
     Reply,
     TurnInput,
     TurnOut,
@@ -31,6 +34,7 @@ from app.agent.workflow import TurnContext, ask_for_input, run_model
 from app.benefits.quota import lock_account, reserve, settle
 from app.core.db import DbSession, utc_now
 from app.core.errors import ApiError
+from app.core.participation import eligible_accounts
 from app.readings.models import Reading
 from app.readings.router import owned_reading
 
@@ -58,6 +62,7 @@ async def roles(request: Request) -> list[dict]:
         {
             "id": role,
             "name": spec["name"],
+            "opening": spec["opening"],
             "scope": spec["scope"],
             "reading_kinds": spec["reading_kinds"],
             "reading_labels": [READING_LABELS[kind] for kind in spec["reading_kinds"]],
@@ -68,13 +73,45 @@ async def roles(request: Request) -> list[dict]:
     ]
 
 
+@router.get("/roles/participation")
+async def role_participation(request: Request, response: Response, db: DbSession) -> dict[str, int]:
+    settings = request.app.state.settings
+    total = func.count(Conversation.account_id.distinct())
+    replied = select(Turn.id).where(
+        Turn.conversation_id == Conversation.id, Turn.status == "complete", Turn.model.is_not(None),
+        Turn.reply["needs_input"].as_boolean().is_not(True),
+    ).exists()
+    response.headers["Cache-Control"] = "no-store"
+    rows = await db.execute(
+        select(Conversation.role, total)
+        .join(Account, Account.id == Conversation.account_id)
+        .where(Conversation.role.in_(ROLES), Conversation.role_snapshot.is_(None), replied,
+               *eligible_accounts(settings))
+        .group_by(Conversation.role)
+        .having(total >= settings.participation_min_accounts)
+    )
+    return dict(rows.all())
+
+
 @router.post("/conversations", status_code=201)
 async def create_conversation(
-    payload: ConversationInput, db: DbSession, account: Member
+    payload: ConversationInput, db: DbSession, account: Member,
+    key: Annotated[str | None, Header(alias="Idempotency-Key", min_length=1, max_length=72)] = None,
 ) -> ConversationOut:
+    conversation_id = uuid4()
+    if key is not None:
+        conversation_id = uuid5(account.id, "conversation:" + key)
+        await lock_account(db, account.id)
+        previous = await db.scalar(select(Conversation).where(
+            Conversation.id == conversation_id, Conversation.account_id == account.id,
+        ).with_for_update())
+        if previous is not None:
+            return ConversationOut.model_validate(previous)
     private = None
     if payload.private_role_id is not None:
         private = private_role_snapshot(await owned_role(payload.private_role_id, db, account, lock=True))
+        if payload.private_role_version is not None and payload.private_role_version != private.version:
+            raise ApiError(409, "private_role_version_changed", "此角色已有更新。请重新选择角色再开聊。")
     domain = private.domain if private else payload.role
     if payload.dream_context is not None and (domain != "dream" or payload.reading_id is None):
         raise ApiError(422, "invalid_dream_context", "梦境线索需关联一份私人梦境记录。")
@@ -83,6 +120,7 @@ async def create_conversation(
         if not supports_reading(domain, reading.kind):
             raise ApiError(422, "unsupported_reading", "此角色无法解读该类体验。")
     conversation = Conversation(
+        id=conversation_id,
         account_id=account.id,
         role=domain,
         title=payload.title or (private.name if private else ROLES[domain]["name"]),
@@ -104,18 +142,28 @@ async def list_conversations(
     archived: bool = False,
     search: Annotated[str, Query(max_length=96)] = "",
 ) -> list[ConversationOut]:
-    query = select(Conversation).where(Conversation.account_id == account.id, Conversation.archived == archived)
+    latest_message = (
+        select(func.left(func.coalesce(Turn.reply["text"].as_string(), Turn.question), 160))
+        .where(Turn.conversation_id == Conversation.id)
+        .order_by(Turn.created_at.desc(), Turn.id.desc()).limit(1).scalar_subquery()
+    )
+    query = select(Conversation, latest_message).where(
+        Conversation.account_id == account.id, Conversation.archived == archived
+    )
     if term := search.strip():
-        matching_roles = [key for key, spec in ROLES.items() if term.casefold() in spec["name"].casefold()]
+        matching_roles = [key for key, spec in ROLES.items() if any(
+            term.casefold() in name.casefold() for name in (spec["name"], spec["legacy_name"])
+        )]
         role_name = func.json_unquote(func.json_extract(Conversation.role_snapshot, "$.name"))
         query = query.where(or_(Conversation.title.icontains(term, autoescape=True),
-                               role_name.icontains(term, autoescape=True), Conversation.role.in_(matching_roles)))
-    rows = await db.scalars(
+                               role_name.icontains(term, autoescape=True), Conversation.role.in_(matching_roles),
+                               latest_message.icontains(term, autoescape=True)))
+    rows = await db.execute(
         query.order_by(Conversation.updated_at.desc(), Conversation.id.desc())
         .limit(limit)
         .offset(offset)
     )
-    return [ConversationOut.model_validate(row) for row in rows]
+    return [ConversationOut.model_validate(row).model_copy(update={"latest_message": latest}) for row, latest in rows]
 
 
 @router.delete("/conversations/{conversation_id}", status_code=204)
@@ -248,6 +296,8 @@ async def prepare_turn(
 
     snapshot, facts = None, {}
     reference_id = conversation.reading_id if payload.task == "reading" else None
+    if ("reference_reading_id" in payload.model_fields_set and payload.reference_reading_id != reference_id):
+        raise ApiError(409, "turn_source_changed", "关联资料已更新。请重新打开会话核对资料后再发送。")
     reference = str(reference_id) if reference_id is not None else None
     if prior is not None and prior.usage and "reference_reading_id" in prior.usage:
         if prior.usage["reference_reading_id"] != reference:
@@ -265,7 +315,8 @@ async def prepare_turn(
         Turn.conversation_id == conversation.id, Turn.status == "complete"
     )
     if prior is not None:
-        history_query = history_query.where(Turn.created_at < prior.created_at)
+        history_query = history_query.where((Turn.created_at < prior.created_at)
+                                            | ((Turn.created_at == prior.created_at) & (Turn.id < prior.id)))
     rows = await db.scalars(history_query.order_by(Turn.created_at.desc(), Turn.id.desc()).limit(24))
     authorized = [row for row in rows if history_matches(row, reference if snapshot else None)]
     context = TurnContext(
@@ -280,7 +331,8 @@ async def prepare_turn(
         reference_id=reference_id if snapshot else None,
         snapshot=snapshot,
         facts=facts,
-        private_role=conversation.role_snapshot,
+        private_role=(PrivateRoleSnapshot.model_validate(conversation.role_snapshot).model_dump(mode="json")
+                      if conversation.role_snapshot else None),
     )
     clarification = ask_for_input(context)
     state = request.app.state
@@ -348,6 +400,8 @@ async def finish_turn(
         row.usage = {**(row.usage or {}), **(usage or {})}
         row.error_code = error_code
         row.reply = reply.model_dump(mode="json") if reply else None
+        await db.execute(update(Conversation).where(Conversation.id == row.conversation_id)
+                         .values(updated_at=now))
         await db.commit()
         return turn_out(row)
 
@@ -397,20 +451,37 @@ async def get_turn(conversation_id: UUID, message_id: UUID, db: DbSession, accou
     return turn_out(await message_turn(db, conversation_id, message_id))
 
 
+@router.get("/conversations/{conversation_id}/turns/{message_id}/citation")
+async def get_citation(
+    conversation_id: UUID, message_id: UUID, db: DbSession, account: Member,
+    source_id: Annotated[str, Query(min_length=1, max_length=240)],
+) -> Citation:
+    await owned_conversation(db, account, conversation_id)
+    turn = await message_turn(db, conversation_id, message_id)
+    if turn.status == "complete":
+        for item in (turn.reply or {}).get("citations", []):
+            if item["id"] == source_id:
+                citation = Citation.model_validate(item)
+                if reading_id := citation_reading_id(item):
+                    await owned_reading(db, account, UUID(reading_id))
+                return citation
+    raise ApiError(404, "citation_not_found", "找不到这条消息的原始依据。")
+
+
 @router.put("/conversations/{conversation_id}/turns/{message_id}/stop")
 async def stop_turn(
     request: Request, conversation_id: UUID, message_id: UUID, payload: TurnStop,
     db: DbSession, account: Member,
 ) -> TurnOut:
     await lock_account(db, account.id)
-    await owned_conversation(db, account, conversation_id, lock=True)
+    conversation = await owned_conversation(db, account, conversation_id, lock=True)
     row = await message_turn(db, conversation_id, message_id, lock=True)
     if row.attempt_id != payload.attempt_id:
         raise ApiError(409, "turn_attempt_changed", "该消息已开始新一次生成，请刷新状态后再操作。")
     if row.status == "running":
         row.status = "stopped"
         row.error_code = "interrupted"
-        row.updated_at = utc_now()
+        row.updated_at = conversation.updated_at = utc_now()
         await settle(db, account.id, "ai", "turn:" + row.id.hex, row.attempt_id,
                      delivered=False, outcome="interrupted", now=row.updated_at)
         await db.commit()

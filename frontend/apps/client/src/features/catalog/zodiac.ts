@@ -1,4 +1,5 @@
 import { reactive } from 'vue'
+import { offsetDate } from '../../shared/storage'
 
 export const signs = reactive([
   {
@@ -161,7 +162,11 @@ export function birthdaySign(value: string) {
   return ordered.find((item) => monthDay >= item.boundary)?.sign ?? signs[9]!
 }
 
-export const pairEditorialVersion = '1.0.0'
+export function birthdayCandidates(day: string) {
+  return [...new Set([-2, 0, 2].map(delta => birthdaySign(offsetDate(day, delta)).id))]
+}
+
+export const pairEditorialVersion = '1.1.0'
 const angleNotes = [
   { name: '同座', theme: '表达方式相近，容易用自己的经验猜对方的意思。', action: '面对同一件事，各自说一句「我最在意的是……」，听完再找共识。' },
   { name: '半六合', theme: '两种相邻的表达方式接触频繁，切入点往往不同。', action: '先各自说出希望从哪里开始，再选一个能够兼顾的开头。' },
@@ -171,12 +176,21 @@ const angleNotes = [
   { name: '梅花相', theme: '双方习惯的节奏不同，很多默契需要明确说出来。', action: '把期待改写成一个有时间和场景的请求，再请对方复述。' },
   { name: '对分相', theme: '看法常分处同一主题的两端，可以从各自看重的条件找交集。', action: '先让每个人把优先事项说完整，再写下一项双方愿意尝试的安排。' },
 ] as const
+const conversations = [
+  { common: '你们容易理解彼此熟悉的做法。', friction: '做法类似时，容易把自己的想法当成对方的想法。', line: '这件事你最在意什么？我想先听你怎么想。' },
+  { common: '两种视角可以补上同一件事的不同细节。', friction: '切入点不同，容易在要从哪里开始上卡住。', line: '你想从哪里开始？我们先找都能接受的第一步。' },
+  { common: '容易找到一件能用不同方式共同推进的事。', friction: '觉得好配合时，谁负责哪一步可能还没说清。', line: '这件事我先做哪一步，你愿意接哪一步？' },
+  { common: '双方都能帮对方看到自己容易忽略的一面。', friction: '如果优先级不同，彼此催促可能让分歧更难说明。', line: '我们最想保住的是同一个结果吗？先定一个试法吧。' },
+  { common: '你们较容易听懂彼此熟悉的表达方式。', friction: '太习惯对方的做法时，容易略过重要条件。', line: '我可能漏了一个条件。你听到的需要是什么？' },
+  { common: '同一件事可以借两种节奏多一种处理办法。', friction: '双方觉得合适的时机不同，默契容易落空。', line: '我希望在什么时候谈这件事。你在什么情况下会更自在？' },
+  { common: '虽然重心不同，你们关注的常是同一个主题。', friction: '想让对方先让步时，彼此看重的条件反而说不完整。', line: '我们各说一个最想保留的条件，再看有没有交集。' },
+] as const
 
 export function zodiacPair(a: Zodiac, b: Zodiac) {
   const first = signs.findIndex(sign => sign.id === a.id)
   const second = signs.findIndex(sign => sign.id === b.id)
   const direct = Math.abs(first - second)
   const distance = Math.min(direct, signs.length - direct)
-  return { ...angleNotes[distance]!, angle: distance * 30,
+  return { ...angleNotes[distance]!, ...conversations[distance]!, angle: distance * 30,
     sameElement: a.element === b.element, sameQuality: a.quality === b.quality }
 }

@@ -17,8 +17,8 @@ from app.readings.bazi import (
     validate_zone,
 )
 
-VERSION = "ziping-study-3"
-RELATION_VERSION = "ziping-study-relations-1"
+VERSION = "ziping-study-4"
+RELATION_VERSION = "ziping-study-relations-2"
 MAX_RELATION_MEMBERS = 6
 STEMS = LunarUtil.WU_XING_GAN
 BRANCHES = LunarUtil.WU_XING_ZHI
@@ -41,6 +41,13 @@ SCENES = {
     "家人": "以一项家务或周末安排为例，每个人说清希望得到的配合。",
     "朋友": "下次约见面时，分别说出能调整的部分和需要提前确定的部分。",
     "合作": "各举一次改变交付计划的例子，再约定谁确认、何时反馈。",
+}
+RELATION_QUESTIONS = {
+    "日常相处": "下次有共同安排时，你希望提前多久跟你商量？",
+    "伴侣": "那次让你觉得被理解或被催促的经历里，你希望我怎样开口？",
+    "家人": "这项家务或周末安排里，你最希望我配合哪一步？",
+    "朋友": "下次见面，哪部分你可以调整，哪部分需要先确定？",
+    "合作": "交付计划要调整时，我们约好由谁确认、什么时候反馈？",
 }
 # Editorial questions are distinct from the computed ten-god and pillar relationships.
 DOMAINS = {
@@ -72,6 +79,18 @@ WORK_QUESTIONS = {
     "正官": "进入新阶段时，把谁定优先级、谁验收写入分工。",
     "偏印": "留一段独立学习时间，再拿实例检验想法。",
     "正印": "找一位能复核方案的人，提前约好反馈时间。",
+}
+DAILY_QUESTIONS = {
+    "比肩": "回想上次合作，分工提前说清时，手上的任务是不是更容易推进？",
+    "劫财": "上次和别人共用预算或时间时，事先约好怎么分配有没有让配合顺一些？",
+    "食神": "回想最近交付的一件事，边做边给人看小样，和一次交齐的感受有什么差别？",
+    "伤官": "上次想改一个流程时，说明要解决的问题后，别人是不是更容易接住你的建议？",
+    "偏财": "上次临时接事时，手边已经有哪些人或材料能帮你推进？",
+    "正财": "回想最近坚持下来的一项开支或安排，当时给它留了多少固定时间或预算？",
+    "七杀": "遇到临时截止日期时，先弄清最紧的一步有没有让你更容易动手？",
+    "正官": "回想最近接新任务时，提前知道谁定优先级，有没有让分工更顺？",
+    "偏印": "上次学新东西时，自己先试一遍，有没有更快找到哪里卡住？",
+    "正印": "回想最近做完的一件事，有一份范例或一次及时反馈时，哪一步推进得更顺？",
 }
 
 
@@ -180,15 +199,6 @@ def natal_cards(member):
     pattern_stem = next(iter(revealed), hidden[0])
     pattern = god(day, pattern_stem)
     roots_note = "时柱待定，以下只取已知柱。" if len(known) < 4 else ""
-    cards = [
-        card(
-            "character",
-            "日主与取力",
-            f"{day}{element}日主，生于{branch}月。{status}。" + roots_note,
-            "回想最近一件自己推进顺利的事，哪些支持条件当时在场？",
-            strength,
-        )
-    ]
     month_fact = evidence(
         "格局",
         f"月令{branch}藏{'、'.join(hidden)}，本气{hidden[0]}对应{main_god}。其藏干透于其他已知天干的有："
@@ -198,6 +208,27 @@ def natal_cards(member):
         refday,
         *((mid, k) for k, p in known.items() if k != "day" and p["ganzhi"][0] in revealed),
     )
+    expression = god(day, month["ganzhi"][0])
+    cards = [
+        card(
+            "character", "我的特点", DAILY_QUESTIONS[expression], WORK_QUESTIONS[expression],
+            [
+                evidence(
+                    "十神",
+                    f"日主{day}见月干{month['ganzhi'][0]}为{expression}，对应「{GOD_THEMES[expression]}」。",
+                    refday, refmonth,
+                ),
+                month_fact,
+                strength[0],
+            ],
+        ),
+        card(
+            "strength", "日主与旺衰",
+            f"{day}{element}日主，生于{branch}月。{status}。" + roots_note,
+            "依次核对月令、地支根气和透干的生扶克泄耗。",
+            strength,
+        ),
+    ]
     # Month command, revealed stems and natal interactions are separate observations.
     lu = dict(zip("甲乙丙丁戊己庚辛壬癸", "寅卯巳午巳午申酉亥子", strict=True))
     blade = dict(zip("甲丙戊庚壬", "卯午午酉子", strict=True))
@@ -260,25 +291,6 @@ def natal_cards(member):
             hidden_facts,
         )
     )
-    expression = month["stem_ten_god"]
-    if expression:
-        cards.append(
-            card(
-                "temperament",
-                "性格与优势的观察角度",
-                f"月干{month['ganzhi'][0]}在盘面中为{expression}。可以回顾「{GOD_THEMES[expression]}」在哪些情境帮过自己，又在哪些情境带来压力。",
-                WORK_QUESTIONS[expression],
-                [
-                    evidence(
-                        "十神",
-                        f"日主{day}见月干{month['ganzhi'][0]}为{expression}，取自两干的五行和阴阳。",
-                        refday,
-                        refmonth,
-                    ),
-                    strength[0],
-                ],
-            )
-        )
     for key, (title, advice) in DOMAINS.items():
         focus = {"career": "month", "money": "year", "love": "day", "health": "hour"}[key]
         p = known.get(focus)
@@ -309,7 +321,8 @@ def period_facts(member, column, label):
     text = f"{label}{column}。" + (
         f"干{column[0]}相对日主{day}为{god(day, column[0])}。" if day else "日主待定。"
     )
-    facts = [evidence("岁" if label == "流年" else "运", text, (mid, "day"))]
+    refs = [(mid, "day")] if day else []
+    facts = [evidence("岁" if label == "流年" else "运", text, *refs)]
     for k, p in chart["pillars"].items():
         if p and (hits := interactions(p["ganzhi"], column)):
             facts.append(
@@ -338,10 +351,15 @@ def cycle_reading(member, selected):
                 (member["id"], "month"),
             )
         )
+    year_stem = chart["pillars"]["year"]["ganzhi"][0]
+    polarity = "阳" if year_stem in "甲丙戊庚壬" else "阴"
+    gender = {"male": "男", "female": "女"}.get(chart.get("birth_gender"))
+    basis = f"年干{year_stem}属{polarity}，起运性别为{gender}，" if gender else ""
     facts.append(
         evidence(
             "运",
-            f"{'顺' if c['direction'] == 'forward' else '逆'}排。此运自{selected['start']}至{selected['end']}前（北京时间）。",
+            f"{basis}从月柱{'顺' if c['direction'] == 'forward' else '逆'}排。此运自{selected['start']}至{selected['end']}前（北京时间）。",
+            (member["id"], "year"),
             (member["id"], "month"),
         )
     )
@@ -351,7 +369,7 @@ def cycle_reading(member, selected):
         "这十年的主题",
         f"{selected['ganzhi']}运"
         + (f"的运干为{g}，可从「{GOD_THEMES[g]}」看阶段变化。" if g else "，日主尚待确定。"),
-        "列出这段时间里持续投入的一件事，再看现有条件是否支持下一步。",
+        WORK_QUESTIONS[g] if g else "先核对出生时刻和起运日期。",
         facts,
     )
     insight["periods"] = [
@@ -393,12 +411,7 @@ def annual_segments(member, year):
         when = str(a)
         period = next((p for p in periods if p["start"] <= when < p["end"]), None)
         facts = period_facts(member, annual, "流年")
-        facts.insert(
-            0,
-            evidence(
-                "历法", f"{year}年立春 {lo}，至次年立春 {hi} 前，年柱{annual}。", (mid, "year")
-            ),
-        )
+        facts.insert(0, evidence("历法", f"{year}年立春 {lo}，至次年立春 {hi} 前，流年柱{annual}。"))
         if period:
             col = period["ganzhi"]
             facts += period_facts(member, col, "大运")
@@ -419,7 +432,6 @@ def annual_segments(member, year):
                 evidence(
                     "岁",
                     f"运柱{col}与流年{annual}，{connection}。" + "、".join(relations),
-                    (mid, "day"),
                 )
             )
             stage = col + "大运"
@@ -429,9 +441,10 @@ def annual_segments(member, year):
             stage = "起运资料待补"
         complete = bool(period or stage == "未起运")
         day = chart["day_master"]
-        year_theme = GOD_THEMES[god(day, annual[0])] if day else "年柱"
+        year_god = god(day, annual[0]) if day else None
         cards = []
-        if day:
+        if year_god:
+            year_theme = GOD_THEMES[year_god]
             stage_theme = (
                 GOD_THEMES[god(day, period["ganzhi"][0])] if period
                 else "起运前，先读原局" if complete else stage
@@ -440,8 +453,8 @@ def annual_segments(member, year):
                 card(
                     f"{index}-overview",
                     "这段时间的年度重点",
-                    f"{annual}年的线索是「{year_theme}」，本段{stage}的背景是「{stage_theme}」。",
-                    "从下面选择眼下关心的一项，对照原局和这个时间段。" if complete
+                    DAILY_QUESTIONS[year_god] + f"{annual}年可从「{year_theme}」观察，本段{stage}，{stage_theme}。",
+                    WORK_QUESTIONS[year_god] if complete
                     else "先核对年柱和确定的原局，再补资料确认交运。",
                     facts,
                 )
@@ -459,8 +472,10 @@ def annual_segments(member, year):
                 context = GOD_THEMES[god(day, period["ganzhi"][0])] if period else stage
                 scoped = []
                 base = god(day, anchor["hidden_stems"][0])
-                scoped.append(evidence("十神", f"原局{PILLAR_LABELS[pos]}{anchor['ganzhi']}，支中本气为{base}。",
-                                       (mid, pos), (mid, "day")))
+                scoped.append(evidence(
+                    "十神", f"原局{PILLAR_LABELS[pos]}{anchor['ganzhi']}藏干本气{anchor['hidden_stems'][0]}，相对日主{day}为{base}。",
+                    (mid, pos), (mid, "day"),
+                ))
                 observation = (
                     f"从{subject}看，可对照{annual}年的「{year_theme}」与原局{PILLAR_LABELS[pos]}的{base}。"
                 )
@@ -616,16 +631,20 @@ def relationship_overview(left, right, hits, scene, interaction):
         text = "目前的已知柱位没有重叠的干支五行，可以先各自说出对同一件事的期待。"
         refs = [(m["id"], key) for m in (left, right) for key, p in m["chart"]["pillars"].items() if p]
         facts = [evidence("五行", f"已知干支的五行分别为{'、'.join(first)}和{'、'.join(second)}。", *refs)]
-    common = card("shared", "双方共性", text, "回想一个双方都认可的安排，核对当时各自重视什么。", facts)
+    common = card("shared", "共同点", text, "回想一个双方都认可的安排，核对当时各自重视什么。", facts)
     priority = next((index for kind in ("地支六冲", "地支六害")
                      for index, hit in enumerate(hits) if hit["type"] == kind), None)
     if priority is not None:
         fact = interaction["evidence"][priority]
-        text = "已知柱位见" + hits[priority]["type"][2:] + "，可用一次实际分歧讨论双方的节奏和期待。"
+        text = "已知柱位见" + hits[priority]["type"][2:] + "。遇到临时变动时，可以先确认双方是否期待同样的决定时间。"
     else:
         fact = interaction["evidence"][0]
-        text = "可以从一次共同安排入手，核对双方各自需要知道和决定的事项。"
-    return [common, card("communication", "可沟通的一点", text, SCENES[scene], [fact])]
+        text = "可以回看一次共同安排，看看有没有一方以为已定下来，另一方却仍在等确认。"
+    return [
+        common,
+        card("communication", "可能卡住的地方", text, SCENES[scene], [fact]),
+        card("ask", "可以这样问", RELATION_QUESTIONS[scene], SCENES[scene], [fact]),
+    ]
 
 
 def build_study(members, chapter, year, cycle, scene, now):
@@ -650,6 +669,8 @@ def build_study(members, chapter, year, cycle, scene, now):
         for left, right in combinations(members, 2):
             summary, hits = pair_summary(left, right)
             cards = pair_cards(left, right, hits, scene)
+            if len(members) > 2:
+                summary["cards"] = cards
             summary["overview"] = relationship_overview(left, right, hits, scene, cards[0])
             summary["priority"] = "地支六冲" if "地支六冲" in summary["types"] else (
                 "地支六害" if "地支六害" in summary["types"] else None
@@ -669,6 +690,7 @@ def build_study(members, chapter, year, cycle, scene, now):
             if len(members) == 2:
                 result["cards"] = cards
         if len(members) > 2:
+            result["group_action"] = SCENES[scene]
             result["groups"] = [
                 {
                     "label": kind,
@@ -688,11 +710,11 @@ def build_study(members, chapter, year, cycle, scene, now):
     member = members[0]
     chart = member["chart"]
     p = chart["major_cycles"].get("periods", [])
-    minimum = term_year(first_birth_instant(chart))
-    result["bounds"] = [
-        minimum,
-        max(minimum, min(2199, int(p[-1]["end"][:4]) if p else max(now.year + 10, minimum + 10))),
-    ]
+    birth = first_birth_instant(chart)
+    minimum = term_year(birth)
+    last_year = (max(result["current_year"], int(p[-1]["end"][:4])) if p
+                 else max(now.year + 10, minimum + 10))
+    result["bounds"] = [minimum, min(2199, last_year)]
     if chapter == "natal":
         result.update(title="命盘解读", cards=natal_cards(member))
     elif chapter == "decade":
@@ -706,6 +728,12 @@ def build_study(members, chapter, year, cycle, scene, now):
             result["next_insight"] = cycle_reading(member, following)
         if chosen:
             result["cards"] = [cycle_reading(member, chosen)]
+        elif now < birth:
+            result["cards"] = [card(
+                "before-birth", "出生之前", "当前时点早于档案的出生日期。",
+                "若日期填写有误，可以回档案修改。",
+                [evidence("历法", f"出生地日期为{chart['solar_date']}，当前时点更早。")],
+            )]
         elif p:
             label = "尚未起运" if following else "当前超出已排运段"
             edge = p[0]["start"] if following else p[-1]["end"]
@@ -747,7 +775,9 @@ def build_study(members, chapter, year, cycle, scene, now):
             ]
     else:
         chosen_year = year if year is not None else max(result["current_year"], minimum)
-        if not result["bounds"][0] <= chosen_year <= result["bounds"][1]:
+        if chosen_year < minimum:
+            raise ApiError(422, "year_before_birth", "所选流年早于出生，请选择其他年份。")
+        if chosen_year > result["bounds"][1]:
             raise ApiError(422, "year_out_of_range", "所选年份超出这份档案的可读区间。")
         annual, segments = annual_segments(member, chosen_year)
         result.update(title="流年解读", year=chosen_year, annual=annual, segments=segments)

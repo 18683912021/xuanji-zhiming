@@ -26,6 +26,7 @@ export interface CalendarMonth {
   month: string; timezone: string; days: CalendarDate[]; events: AstronomicalEvent[]
   holiday_source: CalendarSource | null
   holiday_sources: HolidaySource[]
+  lunar_source?: CalendarSource
 }
 
 export const zoneOptions = [

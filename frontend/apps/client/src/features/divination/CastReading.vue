@@ -9,7 +9,7 @@ import OracleSlip from './OracleSlip.vue'
 import ReadingEvidence from './ReadingEvidence.vue'
 import { displayDate } from '../../shared/storage'
 import { diceFaces } from './lightDraw'
-import { basicLiuyao, yaoNames } from './liuyao'
+import { basicLiuyao, castMethodLabel, isYin, yaoLabels, yaoNames } from './liuyao'
 import type { Reading } from './records'
 
 const props = defineProps<{ reading: Reading; questionAtSide?: boolean }>()
@@ -21,8 +21,22 @@ const dice = computed(() => props.reading.dice ? diceFaces(props.reading.dice) :
 const titles: Record<string, string> = { liuyao: '六爻卦象', dice: '本次星骰', oracle: '本次签文', book: '答案之书' }
 const title = computed(() => titles[props.reading.kind] || props.reading.title)
 const suggestion = computed(() => {
-  if (liuyao.value) return movingNames.value ? '可以从动爻入手，写下一项你能核实的变化。' : '可以先核实眼前已知条件，再决定下一步。'
-  if (dice.value.length === 3) return '从' + dice.value[2]?.label + '所对应的生活场景里，找一件可以回应原问题的小事。'
+  const chart = liuyao.value
+  if (chart) {
+    const position = chart.moving[0]
+    const yao = position && chart.lines[position - 1]
+    if (yao) {
+      return yaoNames[position - 1] + '为' + yaoLabels[yao] + '（' + yao + '），变卦中转为' +
+        (isYin(yao) ? '阳' : '阴') + '。写下一项可以核对的变化。'
+    }
+    return '六爻阴阳保持不变。先记下一项已经确定的条件，再想下一步。'
+  }
+  const [planet, sign, house] = dice.value
+  if (planet && sign && house) {
+    const theme = planet.meaning.split('。')[0]
+    const scene = house.meaning.split('。')[0]
+    return '把「' + theme + '」放在「' + scene + '」中试一次：' + sign.meaning
+  }
   if (props.reading.kind === 'book') return props.reading.sections[0]?.content || '想一想这句话让你想到的第一件可尝试的事。'
   return ''
 })
@@ -35,7 +49,8 @@ const suggestion = computed(() => {
       <text class="gold">{{ movingNames ? '动爻 · ' + movingNames : '静卦 · 无动爻' }}</text>
     </view>
     <DiceBoard v-else-if="reading.dice" :result="reading.dice" />
-    <BookPage v-else-if="reading.kind === 'book'" :text="reading.summary" :entry-id="reading.book?.entryId" />
+    <BookPage v-else-if="reading.kind === 'book'" :text="reading.summary" :entry-id="reading.book?.entryId"
+      :version="reading.book?.contentVersion || reading.version" />
     <OracleSlip v-else-if="reading.oracle" :result="reading.oracle" :sample="!reading.online" />
     <view v-else class="stack">
       <text class="cast-result-name">{{ reading.summary }}</text>
@@ -51,9 +66,9 @@ const suggestion = computed(() => {
       {{ expanded ? '收起依据' : liuyao ? '展开六爻与纳甲依据' : '查看三面解读' }}
     </button>
     <view v-if="expanded && liuyao" class="stack">
-      <text class="muted small">{{ liuyao.method === 'manual' ? '手动录入' : liuyao.coins?.length ? '三钱模拟' : '按原记录回看' }} · 由初爻到上爻录入</text>
+      <text class="muted small">{{ castMethodLabel(liuyao) }} · 由初爻到上爻录入</text>
       <LiuyaoBoard :lines="liuyao.lines" :coins="liuyao.coins" :result="liuyao" />
-      <LiuyaoEvidence v-if="liuyao.analysis" :chart="liuyao.analysis" :coins="liuyao.coins" />
+      <LiuyaoEvidence v-if="liuyao.analysis" :chart="liuyao.analysis" :coins="liuyao.coins" expanded />
       <text v-else class="muted small">当前记录保留本卦、变卦和动爻。服务端新卦可查纳甲与排盘口径。</text>
     </view>
     <view v-else-if="expanded && dice.length" class="stack">

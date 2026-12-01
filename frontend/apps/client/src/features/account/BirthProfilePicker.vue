@@ -1,10 +1,9 @@
 <script setup lang="ts">
-import ModalLayer from '../../components/ModalLayer.vue'
-import { computed, nextTick, ref } from 'vue'
+import DetailDialog from '../../components/DetailDialog.vue'
+import { computed, ref } from 'vue'
 import AppIcon from '../../components/AppIcon.vue'
 import NavLink from '../../components/NavLink.vue'
 import { destination } from '../../shared/navigation'
-import { silkTexture } from '../../shared/artwork'
 import { useReducedMotion } from '../../shared/reducedMotion'
 import type { BirthProfile } from './state'
 
@@ -15,71 +14,37 @@ const props = withDefaults(defineProps<{
   items: readonly BirthProfile[]
   label?: string
   clearable?: boolean
+  emptyLabel?: string
   showManage?: boolean
   disabled?: boolean
   compact?: boolean
-}>(), { label: '出生档案', showManage: true })
+}>(), { label: '当前档案', emptyLabel: '不关联档案', showManage: true })
 const emit = defineEmits<{ 'update:modelValue': [id: string] }>()
 const selected = computed(() => props.items.find((item) => item.id === props.modelValue))
 const canChoose = computed(() => props.clearable || props.items.length > 1 || !selected.value)
+const oneLine = computed(() => props.label === '当前档案')
+const nameCounts = computed(() => {
+  const counts = new Map<string, number>()
+  for (const item of props.items) counts.set(item.name, (counts.get(item.name) || 0) + 1)
+  return counts
+})
+function optionName(item: BirthProfile) {
+  if ((nameCounts.value.get(item.name) || 0) < 2) return item.name
+  const same = props.items.filter(other => other.name === item.name)
+  const date = same.filter(other => other.date === item.date).length > 1 ? item.date + ' · ' + (same.indexOf(item) + 1) : item.date
+  return item.name + ' · ' + date
+}
 const opened = ref(false)
-const panel = ref()
-const opener = ref()
 const reducedMotion = useReducedMotion()
 
-// #ifdef H5
-function element(refValue: { $el?: HTMLElement } | HTMLElement | undefined): HTMLElement | undefined {
-  if (refValue instanceof HTMLElement) return refValue
-  return refValue?.$el
-}
-// #endif
-
-async function open() {
-  if (props.disabled || !canChoose.value || opened.value) return
-  opened.value = true
-  // #ifdef H5
-  await nextTick()
-  const dialog = element(panel.value)
-  const focus = dialog?.querySelector<HTMLElement>('[aria-pressed="true"]') || dialog?.querySelector<HTMLElement>('.pick-close')
-  focus?.focus({ preventScroll: true })
-  // #endif
-}
-
-async function close(restoreFocus = true) {
-  if (!opened.value) return
-  opened.value = false
-  // #ifdef H5
-  if (restoreFocus) {
-    await nextTick()
-    element(opener.value)?.focus({ preventScroll: true })
-  }
-  // #endif
+function open() {
+  if (!props.disabled && canChoose.value) opened.value = true
 }
 
 function choose(id: string) {
   if (props.disabled) return
   if (id !== props.modelValue) emit('update:modelValue', id)
-  void close()
-}
-
-function onKeydown(event: KeyboardEvent) {
-  // #ifdef H5
-  if (event.key === 'Escape') {
-    event.preventDefault()
-    void close()
-  } else if (event.key === 'Tab') {
-    const stops = element(panel.value)?.querySelectorAll<HTMLElement>('a[href], [tabindex="0"]')
-    const first = stops?.[0]
-    const last = stops?.[stops.length - 1]
-    if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault()
-      last?.focus()
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault()
-      first?.focus()
-    }
-  }
-  // #endif
+  opened.value = false
 }
 </script>
 
@@ -88,70 +53,55 @@ function onKeydown(event: KeyboardEvent) {
     <view v-if="!canChoose && selected" class="profile-trigger">
       <view class="profile-emblem"><AppIcon name="user" /></view>
       <view class="profile-identity">
-        <text class="profile-caption">{{ label }}</text>
-        <text class="profile-name">{{ selected.name }}</text>
+        <text v-if="!oneLine" class="profile-caption">{{ label }}</text>
+        <text class="profile-name">{{ oneLine ? label + ' · ' : '' }}{{ selected.name }}</text>
       </view>
       <text v-if="selected.isDefault" class="default-mark">默认档案</text>
     </view>
-    <button v-else ref="opener" class="profile-trigger profile-interactive"
+    <button v-else class="profile-trigger profile-interactive"
       role="button" tabindex="0" aria-haspopup="dialog" :aria-expanded="opened"
       :aria-label="(selected ? '切换' : '选择') + label + (selected ? '，当前 ' + selected.name : '')"
       :disabled="disabled" @tap="open" @keydown.enter.prevent="open" @keydown.space.prevent="open">
       <view class="profile-emblem"><AppIcon name="user" /></view>
       <view class="profile-identity">
-        <text class="profile-caption">{{ label }}</text>
-        <text class="profile-name">{{ selected?.name || (clearable ? '不关联档案' : '请选择档案') }}</text>
+        <text v-if="!oneLine" class="profile-caption">{{ label }}</text>
+        <text class="profile-name">{{ oneLine && selected ? label + ' · ' : '' }}{{ selected?.name || (clearable ? emptyLabel : '请选择档案') }}</text>
       </view>
       <text v-if="selected?.isDefault" class="default-mark">默认档案</text>
       <text class="pick-chevron" aria-hidden="true">⌄</text>
     </button>
 
-    <ModalLayer v-if="opened" :label="'选择' + label" @close="close()">
-    <view class="pick-overlay">
-      <view class="pick-scrim" aria-hidden="true" @tap="close()" @touchmove.stop.prevent @wheel.prevent />
-      <view ref="panel" class="pick-panel" role="dialog" aria-modal="true" :aria-label="'选择' + label" @keydown="onKeydown">
-        <image class="pick-texture" :src="silkTexture" mode="aspectFill" aria-hidden="true" />
-        <view class="pick-heading">
-          <view class="pick-seal"><AppIcon name="seal" /></view>
-          <text class="pick-title">选择{{ label }}</text>
-          <button class="pick-close" role="button" tabindex="0" aria-label="关闭档案选择"
-            @tap="close()" @keydown.enter.prevent="close()" @keydown.space.prevent="close()">×</button>
-        </view>
-
-        <scroll-view class="pick-scroll" scroll-y :show-scrollbar="false" :style="{ height: ((items.length + (clearable ? 1 : 0)) * 65 - 4) + 'px' }">
-          <view class="pick-options">
-            <button v-if="clearable" class="pick-option" :class="{ 'is-selected': !selected }"
-              role="button" tabindex="0" :aria-pressed="!selected"
-              @tap="choose('')" @keydown.enter.prevent="choose('')" @keydown.space.prevent="choose('')">
-              <view class="option-emblem"><AppIcon name="note" /></view>
-              <text class="option-name">不关联档案</text>
-              <text v-if="!selected" class="option-state" aria-hidden="true">✓</text>
-            </button>
-            <button v-for="item in items" :key="item.id" class="pick-option"
-              :class="{ 'is-selected': item.id === selected?.id }" role="button" tabindex="0"
-              :aria-label="item.name + (item.isDefault ? '，默认档案' : (item.relation ? '，' + item.relation : ''))"
-              :aria-pressed="item.id === selected?.id"
-              @tap="choose(item.id)" @keydown.enter.prevent="choose(item.id)" @keydown.space.prevent="choose(item.id)">
-              <view class="option-emblem"><AppIcon name="user" /></view>
-              <text class="option-name">{{ item.name }}</text>
-              <text v-if="item.isDefault" class="default-mark">默认档案</text>
-              <text v-else-if="item.relation" class="option-relation">{{ item.relation }}</text>
-              <text v-if="item.id === selected?.id" class="option-state" aria-hidden="true">✓</text>
-            </button>
-          </view>
-        </scroll-view>
-
-        <view class="pick-footer">
-          <NavLink v-if="showManage" class="pick-manage" :to="destination('account', 'profiles')" @tap="close(false)" @click="close(false)">档案管理</NavLink>
-        </view>
+    <DetailDialog v-if="opened" :title="'选择' + label" return-label="返回原处" @close="opened = false">
+      <view class="pick-options">
+        <button v-if="clearable" class="pick-option" :class="{ 'is-selected': !selected }"
+          role="button" tabindex="0" :aria-pressed="!selected"
+          @tap="choose('')" @keydown.enter.prevent="choose('')" @keydown.space.prevent="choose('')">
+          <view class="option-emblem"><AppIcon name="note" /></view>
+          <text class="option-name">{{ emptyLabel }}</text>
+          <text v-if="!selected" class="option-state" aria-hidden="true">✓</text>
+        </button>
+        <button v-for="item in items" :key="item.id" class="pick-option"
+          :class="{ 'is-selected': item.id === selected?.id }" role="button" tabindex="0"
+          :aria-label="optionName(item) + (item.isDefault ? '，默认档案' : (item.relation ? '，' + item.relation : ''))"
+          :aria-pressed="item.id === selected?.id"
+          @tap="choose(item.id)" @keydown.enter.prevent="choose(item.id)" @keydown.space.prevent="choose(item.id)">
+          <view class="option-emblem"><AppIcon name="user" /></view>
+          <text class="option-name">{{ optionName(item) }}</text>
+          <text v-if="item.isDefault" class="default-mark">默认档案</text>
+          <text v-else-if="item.relation" class="option-relation">{{ item.relation }}</text>
+          <text v-if="item.id === selected?.id" class="option-state" aria-hidden="true">✓</text>
+        </button>
       </view>
-    </view>
-    </ModalLayer>
+      <template v-if="showManage" #footer>
+        <NavLink class="pick-manage" :to="destination('account', 'profiles')"
+          @tap="opened = false" @click="opened = false">档案管理</NavLink>
+      </template>
+    </DetailDialog>
   </view>
 </template>
 
 <style scoped>
-.profile-picker {
+.profile-picker, .pick-options, .pick-manage {
   --profile-gold: #f2d59b;
   --profile-muted: #c9b7d2;
   min-width: 0;
@@ -188,7 +138,7 @@ function onKeydown(event: KeyboardEvent) {
   border-color: #e5bc84c7;
   box-shadow: inset 0 1px #ffdda25c, inset 0 -6px 15px #10091d5c, 0 5px 20px #0b05188f;
 }
-.profile-emblem, .option-emblem, .pick-seal {
+.profile-emblem, .option-emblem {
   display: grid;
   place-items: center;
   flex-shrink: 0;
@@ -228,84 +178,6 @@ function onKeydown(event: KeyboardEvent) {
 .compact-picker .profile-name { font-size: 16px; }
 .compact-picker .profile-trigger > .default-mark { grid-column: 2; grid-row: 2; justify-self: start; }
 .compact-picker .pick-chevron { grid-column: 3; grid-row: 1 / span 2; }
-.pick-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 50;
-  display: grid;
-  place-items: center;
-  padding: 12px;
-  isolation: isolate;
-}
-.pick-scrim {
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background: #10091cca;
-  backdrop-filter: blur(6px);
-  animation: profile-fade 200ms ease-out both;
-}
-.pick-panel {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  max-width: 450px;
-  max-height: 100%;
-  min-width: 0;
-  overflow: hidden;
-  padding: 23px clamp(14px, 4vw, 24px) 13px;
-  border: 1px solid #d1a873bd;
-  border-radius: 17px;
-  background: radial-gradient(ellipse at 50% 0%, #674666, transparent 68%), #271933;
-  box-shadow: inset 0 1px #f8db9c69, inset 0 -11px 20px #10081991,
-    0 24px 70px #080411ce, 0 0 33px #a87c7833;
-  animation: profile-open 250ms cubic-bezier(.2, .72, .23, 1) both;
-}
-.pick-panel::before {
-  content: '';
-  position: absolute;
-  z-index: 1;
-  inset: 5px;
-  pointer-events: none;
-  border: 1px solid #f0c8942b;
-  border-radius: 12px;
-}
-.pick-texture {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: .26;
-  mix-blend-mode: screen;
-  pointer-events: none;
-}
-.pick-heading, .pick-scroll, .pick-footer { position: relative; }
-.pick-heading {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  padding: 0 0 12px;
-}
-.pick-seal { width: 36px; }
-.pick-seal .app-icon { width: 24px; height: 24px; }
-.pick-title { color: #ffe7c6; font: 650 23px/1.35 var(--serif); text-shadow: 0 2px 7px #170621; }
-.pick-close {
-  display: grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  flex-shrink: 0;
-  margin: 0 0 0 auto;
-  padding: 0;
-  border: 1px solid #d7b68e58;
-  border-radius: 7px;
-  background: #1e122b9c;
-  color: var(--profile-gold);
-  font-size: 25px;
-  line-height: 1;
-}
-.pick-scroll { min-height: 0; max-height: min(50vh, 370px); }
 .pick-options { display: grid; gap: 8px; padding: 2px; }
 .pick-option {
   display: grid;
@@ -327,27 +199,11 @@ function onKeydown(event: KeyboardEvent) {
   background: radial-gradient(100% 160% at 12% 0%, #78566c, transparent), #35223f;
   box-shadow: inset 0 1px #f5db9e42, inset 0 -3px 9px #1a0c2880, 0 3px 7px #120b227a;
 }
-.pick-option:hover, .pick-option:focus-visible, .pick-close:focus-visible { border-color: var(--profile-gold); }
+.pick-option:hover, .pick-option:focus-visible { border-color: var(--profile-gold); }
 .option-emblem { width: 31px; }
 .option-emblem .app-icon { width: 19px; height: 19px; }
 .option-name { font-size: 17px; }
 .option-relation { color: var(--profile-muted); font-size: 12px; white-space: nowrap; }
 .option-state { grid-column: 4; color: var(--profile-gold); font-size: 18px; line-height: 1; }
-.pick-footer { display: flex; justify-content: flex-end; margin-top: 6px; }
 .pick-manage { min-height: 40px; display: inline-flex; align-items: center; color: var(--profile-gold); font-size: 13px; }
-.motion-off .pick-panel, .motion-off .pick-scrim { animation: none; }
-@keyframes profile-fade { from { opacity: 0; } to { opacity: 1; } }
-@keyframes profile-open {
-  from { opacity: 0; transform: translateY(11px) scale(.985); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
-}
-@media (max-width: 767px) {
-  .pick-overlay { align-items: end; padding: 8px 10px 10px; }
-  .pick-panel { border-radius: 16px; padding-top: 16px; }
-  .pick-title { font-size: 20px; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .pick-panel, .pick-scrim { animation: none; }
-  .profile-interactive { transition: none; }
-}
 </style>

@@ -51,6 +51,7 @@ export interface SharedItem {
   createdAt: string
   online?: boolean
   expiresAt?: string
+  state?: 'active' | 'expired' | 'revoked'
 }
 export interface Feedback {
   id: string
@@ -360,20 +361,22 @@ export async function searchJournal(search: string, before?: string) {
   return (await api<ApiJournal[]>('/me/journal?' + query)).map(journalFromApi)
 }
 
-export async function storeJournal(entry: JournalEntry, onlineReading: boolean, detachSource = false) {
+export async function storeJournal(entry: JournalEntry, onlineReading: boolean, detachSource = false, expected?: string | null) {
+  const owner = identity.value?.id
   const item = live ? journalFromApi(await api<ApiJournal>('/me/journal/' + entry.date, {
     method: 'PUT', body: {
       title: entry.title, body: entry.content,
-      reading_id: onlineReading ? entry.sourceId : undefined, detach_source: detachSource,
+      reading_id: onlineReading ? entry.sourceId : undefined, detach_source: detachSource, expected_updated_at: expected,
     },
   })) : entry
-  journal.write([item, ...journal.state.value.filter((existing) => existing.id !== item.id)])
+  if (owner === identity.value?.id) journal.write([item, ...journal.state.value.filter((existing) => existing.id !== item.id)])
   return item
 }
 
 export async function deleteJournal(entry: JournalEntry) {
-  if (live) await api('/me/journal/' + entry.date, { method: 'DELETE' })
-  journal.write(journal.state.value.filter((item) => item.id !== entry.id))
+  const owner = identity.value?.id
+  if (live) await api('/me/journal/' + entry.date + '?expected_updated_at=' + encodeURIComponent(entry.updated), { method: 'DELETE' })
+  if (owner === identity.value?.id) journal.write(journal.state.value.filter((item) => item.id !== entry.id))
 }
 
 export function createShare(title: string, summary: string) {

@@ -1,22 +1,19 @@
 <script setup lang="ts">
-import { computed, toRef, watch } from 'vue'
+import { computed, ref, toRef } from 'vue'
 import AppShell from '../../components/AppShell.vue'
 import NavLink from '../../components/NavLink.vue'
-import ToolCard from '../../components/ToolCard.vue'
 import SignEntry from '../../features/catalog/SignEntry.vue'
 import ZodiacAtlas from '../../features/catalog/ZodiacAtlas.vue'
 import ZodiacPair from '../../features/catalog/ZodiacPair.vue'
 import ExploreBackdrop from './ExploreBackdrop.vue'
 import ExploreDirectory from './ExploreDirectory.vue'
 import { signById } from '../../features/catalog/zodiac'
-import { reportThemeTarget } from '../../features/ai/reportThemes'
 import ConcernTarot from '../../features/catalog/ConcernTarot.vue'
-import { findConcern } from '../../features/catalog/concerns'
-import { collectionDestination, toolCollections, tools } from '../../features/catalog/tools'
-import { activeTopic } from '../../features/divination/lightDraw'
-import { catalogTool } from '../../features/catalog/search'
+import { concernReturn, findConcern } from '../../features/catalog/concerns'
+import { collectionDestination, toolCollections } from '../../features/catalog/tools'
+import { activeTopic, topicActions } from '../../features/divination/lightDraw'
 import { isFavorited, toggleFavorite } from '../../features/account/favorites'
-import { destination, go, toast, type Query } from '../../shared/navigation'
+import { back, decodeRouteValue, destination, go, type Query } from '../../shared/navigation'
 
 const props = withDefaults(defineProps<{ query?: Query; entering?: boolean; appearance?: number; readScroll?: () => number }>(), { query: () => ({}), entering: true })
 const query = toRef(props, 'query')
@@ -24,8 +21,6 @@ const collection = computed(() => query.value.view === 'collection'
   ? toolCollections.find((item) => item.id === query.value.id)
   : undefined)
 const concern = computed(() => query.value.view === 'concern' ? findConcern(query.value.id) : undefined)
-const concernActions = computed(() => concern.value?.actions.map(action => ({ ...catalogTool(action.to), ...action })) || [])
-const otherConcernActions = computed(() => concernActions.value.filter(action => action.to.view !== 'tarot'))
 const view = computed(() => {
   if (collection.value) return 'collection'
   if (concern.value) return 'concern'
@@ -42,25 +37,37 @@ const titles: Record<string, string> = {
   topic: '专题预览',
 }
 const directory = computed(() => ['index', 'relationships', 'divination', 'collection'].includes(view.value))
+const exploreDirectory = ref<InstanceType<typeof ExploreDirectory>>()
+function rememberDeparture(top?: number) {
+  exploreDirectory.value?.rememberDeparture(top)
+}
+defineExpose({ rememberDeparture })
+
+function rememberShellNavigation(event: Event) {
+  // #ifdef H5
+  const link = event.target instanceof Element ? event.target.closest('a[href^="#"]') : null
+  if (link && !link.closest('.explore-frame')) rememberDeparture()
+  // #endif
+}
 const topic = computed(() => view.value === 'topic' ? activeTopic(query.value.id) : undefined)
-const tool = computed(() => tools.find(item => item.to.section === 'divination' && item.to.view === topic.value?.id))
-const topicTool = computed(() => {
-  if (!tool.value || !topic.value) return
-  return topic.value.id === 'tarot' ? { ...tool.value.to, query: { ...tool.value.to.query, spread: 'timeline' } } : tool.value.to
-})
+const topicTool = computed(() => topic.value && topicActions[topic.value.id])
+const topicParent = computed(() => topic.value
+  ? collectionDestination(topic.value.id === 'tarot' ? 'tarot' : 'divination') : destination('explore'))
 const topicPath = computed(() => destination('explore', 'topic', { id: topic.value?.id }))
 const topicFavorite = computed(() => isFavorited(topicPath.value))
-watch([view, () => query.value.id], () => {
-  if (view.value === 'topic' && !topicTool.value) {
-    toast('专题已结束或链接不可用。')
-    void go(destination('explore'), 'root')
-  }
-}, { immediate: true })
 
 function favoriteTopic() {
   if (topic.value) void toggleFavorite({ id: 'topic:' + topic.value.id, title: topic.value.title, to: topicPath.value })
 }
 const selected = computed(() => signById(query.value.id))
+const pairFirst = computed(() => query.value.first || query.value.id)
+const parent = computed(() => {
+  if (view.value === 'sign') return destination('explore', 'zodiac', { id: selected.value.id })
+  if (view.value === 'compatibility') return concernReturn(query.value)
+    || (query.value.from === 'sign' ? destination('explore', 'sign', { id: pairFirst.value }) : collectionDestination('zodiac'))
+  if (directory.value || concern.value) return destination('explore')
+  return view.value === 'topic' ? topicParent.value : collectionDestination('zodiac')
+})
 </script>
 
 <template>
@@ -68,42 +75,47 @@ const selected = computed(() => signById(query.value.id))
     section="explore"
     :entering="entering"
     :title="directory ? undefined : (concern?.title || topic?.title || (view === 'sign' ? selected.name : titles[view]))"
-    :back-to="view === 'sign' ? destination('explore', 'zodiac') : directory || concern ? destination('explore') : view === 'topic' ? collectionDestination(tool?.collection || 'divination') : collectionDestination('zodiac')"
+    :back-to="parent"
+    :back-label="view === 'sign' ? '返回十二星座图鉴' : undefined"
     :detail="view !== 'index'"
+    @click.capture="rememberShellNavigation"
   >
     <template v-if="directory || concern" #backdrop><ExploreBackdrop /></template>
-    <ExploreDirectory v-if="directory" :view="view" :title="collection?.title || titles[view] || titles.index!"
-      :collection="collection" :appearance="appearance" :read-scroll="readScroll" :initial-search="query.q" />
+    <ExploreDirectory v-if="directory" ref="exploreDirectory" :view="view" :title="collection?.title || titles[view] || titles.index!"
+      :collection="collection" :appearance="appearance" :read-scroll="readScroll" :initial-search="decodeRouteValue(query.q)" />
     <view v-else-if="concern" class="content-width stack">
-      <ConcernTarot :id="concern.id" />
-      <view class="actions"><NavLink class="btn" :to="reportThemeTarget(concern.id)">查看{{ concern.title }}主题报告</NavLink></view>
-      <view class="cols-3">
-        <ToolCard v-for="action in otherConcernActions" :key="action.title" :title="action.title"
-          :description="action.description + (action.status ? ' · ' + action.status : '')" :glyph="action.glyph" :to="action.to" plain />
-      </view>
+      <ConcernTarot :key="concern.id" :id="concern.id" :activation="appearance" />
     </view>
     <view v-else class="content-width stack">
       <ZodiacAtlas v-if="view === 'zodiac'" :initial="query.id" :initial-lookup="query.lookup === '1'"
         :initial-date="query.date" :appearance="appearance" :read-scroll="readScroll" />
       <template v-else-if="view === 'sign'">
-        <view class="panel"><SignEntry :id="selected.id" @change="go(destination('explore', 'sign', { id: $event }), 'replace')" /></view>
+        <view class="panel reading-panel"><SignEntry :id="selected.id" @change="go(destination('explore', 'sign', { id: $event }), 'replace')" /></view>
       </template>
       <template v-else-if="view === 'compatibility'">
-        <ZodiacPair :initial="query.id || query.first" :partner="query.second" :read-scroll="readScroll" />
+        <ZodiacPair :key="[pairFirst, query.second].join(':')" :initial="pairFirst" :partner="query.second" :read-scroll="readScroll" />
       </template>
       <template v-else-if="view === 'topic' && topic && topicTool">
-        <view class="panel stack">
+        <view class="panel stack topic-example">
           <text class="muted">{{ topic.description }}</text>
-          <text class="panel-head">示例结果</text>
-          <view class="cols-3">
-            <view v-for="part in topic.example" :key="part" class="panel">{{ part }}</view>
-          </view>
+          <text class="gold small">公开示例</text>
+          <text v-for="part in topic.example" :key="part">{{ part }}</text>
+          <text v-if="topicTool.takeaway" class="topic-takeaway">{{ topicTool.takeaway }}</text>
           <view class="actions">
-            <NavLink class="btn primary" :to="topicTool">开始体验</NavLink>
-            <button class="btn" @tap="favoriteTopic">{{ topicFavorite ? '取消收藏专题' : '收藏专题' }}</button>
+            <NavLink class="btn primary" :to="topicTool.to">{{ topicTool.label }}</NavLink>
+            <button class="link" @tap="favoriteTopic">{{ topicFavorite ? '取消收藏专题' : '收藏专题' }}</button>
           </view>
         </view>
       </template>
+      <view v-else-if="view === 'topic'" class="panel stack">
+        <text role="status">专题已结束或链接不可用。</text>
+        <button class="btn" @tap="back(topicParent)">返回探索目录</button>
+      </view>
     </view>
   </AppShell>
 </template>
+
+<style scoped>
+.topic-example { background: #21172df5; }
+.topic-takeaway { font-size: 17px; line-height: 1.55; }
+</style>

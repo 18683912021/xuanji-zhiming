@@ -42,7 +42,6 @@ YAO_LABELS = {6: "老阴", 7: "少阳", 8: "少阴", 9: "老阳"}
 YAO_NAMES = ("初爻", "二爻", "三爻", "四爻", "五爻", "上爻")
 TAROT_THREADS = {
     "relationship": "从自己的感受开始：「{}」。把「{}」当作和对方核实的线索。下次开口时，可以用「{}」来准备第一句话。",
-    "choices": "看选项 A 时，先想想「{}」；看选项 B 时，留意「{}」。最后用「{}」作为共同的比较角度，给两个选项各写一个现实例子。",
     "review": "回顾进展时，用「{}」找一个实例。遇到阻力时，再想想「{}」。下一步可以围绕「{}」做一次小尝试。",
     "timeline": "回头看，「{}」和哪段经历相呼应？此刻用「{}」核对眼前的处境。若沿用目前的做法，下次回顾时再观察「{}」。",
 }
@@ -96,10 +95,24 @@ def daily_tarot_text(card: dict) -> dict:
 
 
 def tarot_thread(result: dict) -> str:
-    template = TAROT_THREADS.get(result["spread"]["id"])
-    if template is None or len(result["cards"]) != 3:
+    if len(result["cards"]) != 3:
         return ""
-    return template.format(*(re.split(r"[，。；！？]", card["meaning"], maxsplit=1)[0] for card in result["cards"]))
+    cues = [re.split(r"[，。；！？]", card["meaning"], maxsplit=1)[0] for card in result["cards"]]
+    if result["spread"]["id"] == "choices":
+        a, b = result.get("choices", ("选项 A", "选项 B"))
+        criterion = result.get("choice_criterion", "一周内的时间投入")
+        return (f"按「{criterion}」比较「{a}」和「{b}」。"
+                f"A 的线索是「{cues[0]}」，B 的线索是「{cues[1]}」，"
+                f"用决策牌的「{cues[2]}」想一个可以同时用于两边的问题。")
+    template = TAROT_THREADS.get(result["spread"]["id"])
+    return template.format(*cues) if template else ""
+
+
+def tarot_action(result: dict) -> str:
+    spread = result["spread"]["id"]
+    if spread == "single":
+        return daily_tarot_text(result["cards"][0])["action"]
+    return tarot_catalog["spread_actions"].get(spread, "")
 
 
 def roll_dice() -> dict:

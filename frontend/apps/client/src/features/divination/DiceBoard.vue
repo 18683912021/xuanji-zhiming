@@ -13,7 +13,7 @@ const face = computed(() => selected.value === undefined ? undefined : faces.val
   <view class="dice-board" :class="{ tumbling: moving }">
     <view v-for="(side, index) in diceLabels" :key="side.die" class="die-column">
       <button class="die-control" :class="'die-tone-' + index" role="button" :tabindex="faces[index] ? 0 : -1"
-        :disabled="!faces[index]" :aria-label="side.die + ' · ' + (faces[index]?.label || '待揭晓')"
+        :disabled="!faces[index]" :aria-haspopup="faces[index] ? 'dialog' : undefined" :aria-label="side.die + ' · ' + (faces[index]?.label || '待揭晓')"
         @tap="selected = index" @keydown.enter.prevent="selected = index" @keydown.space.prevent="selected = index">
         <view class="die-shape" aria-hidden="true"><text>{{ faces[index]?.mark || '·' }}</text></view>
         <text class="die-title">{{ side.die }}</text>
@@ -23,7 +23,11 @@ const face = computed(() => selected.value === undefined ? undefined : faces.val
     </view>
     <DetailDialog v-if="face && selected !== undefined" :title="face.label" :category="diceLabels[selected]!.die + ' · ' + diceLabels[selected]!.lens"
       return-label="返回三枚星骰" @close="selected = undefined">
-      <view class="stack"><text>{{ face.meaning }}</text><text v-if="result?.mappingVersion" class="muted small">映射版本 {{ result.mappingVersion }}</text></view>
+      <view class="stack">
+        <text>{{ face.meaning }}</text>
+        <text v-if="result?.mappingVersion" class="muted small">映射版本 {{ result.mappingVersion }}</text>
+        <text v-else class="muted small">旧记录保留本次骰面，释义来自当前词条。</text>
+      </view>
     </DetailDialog>
   </view>
 </template>
