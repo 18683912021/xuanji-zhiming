@@ -9,7 +9,7 @@ import { dateKey, offsetDate, parseDate } from '../../shared/storage'
 import { BEIJING_TIME_ZONE, birthInput, clockOccurrences } from '../account/birth'
 import { birthdaySign, signById } from './zodiac'
 
-const props = defineProps<{ initialOpen?: boolean; initialDate?: string }>()
+const props = defineProps<{ initialOpen?: boolean; initialDate?: string; openRequest?: number }>()
 const emit = defineEmits<{ inspect: [id: string] }>()
 const initialDate = props.initialDate || ''
 const birth = ref(/^\d{4}-\d{2}-\d{2}$/.test(initialDate) && dateKey(parseDate(initialDate)) === initialDate ? initialDate : '')
@@ -38,6 +38,8 @@ let generation = 0
 const candidates = computed(() => birth.value ? [...new Set([-2, 0, 2].map(delta => birthdaySign(offsetDate(birth.value, delta)).id))] : [])
 const degrees = (n: number) => (Math.floor(n * 1000000) / 1000000).toFixed(6) + '°'
 const clock = (value: string) => value.replace('T', ' ')
+
+watch(() => props.openRequest, () => { open.value = true })
 
 watch([birth, time, second, timezone, occurrence], () => {
   generation++
@@ -77,6 +79,7 @@ async function lookup() {
   <view class="stack">
     <button class="btn birth-toggle" :aria-expanded="open" @tap="open = !open">{{ open ? '收起生日查询' : '按生日查找' }}</button>
     <view v-if="open" class="birth-fields stack">
+      <text class="muted small">常用日期区间可快速查找。临界生日可填出生地时区、时间，按出生时的太阳黄经核对。</text>
       <view class="cols-2">
         <DateField v-model="birth" label="公历生日" start="1901-01-01" />
         <DateField v-model="time" label="出生时间（可选）" mode="time" />

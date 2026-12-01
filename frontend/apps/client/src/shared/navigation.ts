@@ -26,6 +26,11 @@ export function destination(section: Page, view?: string, query?: Query): Destin
   return { section, view, query }
 }
 
+export function decodeRouteValue(value?: string) {
+  if (!value?.includes('%')) return value
+  try { return decodeURIComponent(value) } catch { return value }
+}
+
 export function urlFor(target: Destination) {
   const entries = Object.entries({ ...target.query, view: target.view })
     .filter(([, value]) => value !== undefined)

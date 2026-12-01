@@ -3,7 +3,7 @@ import { accountStore, ApiError, api, apiMessage, identity, live, restoreIdentit
 import { destination, toast, type Destination } from '../../shared/navigation'
 
 type Category = 'reading' | 'catalog' | 'fortune' | 'calendar'
-interface Target { category: Category; id?: string | null; date?: string | null; sign?: string | null; topic?: string | null; view?: string | null; period?: string | null }
+interface Target { category: Category; id?: string | null; date?: string | null; sign?: string | null; topic?: string | null; view?: string | null; period?: string | null; revision?: number | null; timezone?: string | null }
 export interface Favorite { id: string; title: string; to: Destination; available?: boolean }
 interface WireFavorite { target: Target; title: string; available: boolean }
 
@@ -13,20 +13,23 @@ let refreshing: { owner: string; task: Promise<void> } | undefined
 const pending = new Set<string>()
 
 function targetFor(to: Destination): Target | undefined {
-  const { id, sign, date, period } = to.query || {}
+  const { id, sign, date, period, revision, timezone } = to.query || {}
   if (to.section === 'account' && to.view === 'result' && id) return { category: 'reading', id }
   if (to.section === 'explore' && to.view === 'sign' && id) return { category: 'catalog', sign: id }
   if (to.section === 'explore' && to.view === 'topic' && id) return { category: 'catalog', topic: id }
   if (to.section !== 'today' || !date) return
   if (to.view === 'personal' && id) return { category: 'fortune', view: 'personal', date, id }
-  if (to.view === 'fortune' && sign) return { category: 'fortune', view: 'fortune', date, sign, period: period === 'today' ? undefined : period }
+  if (to.view === 'fortune' && sign) return {
+    category: 'fortune', view: 'fortune', date, sign, period: period === 'today' ? undefined : period,
+    revision: revision ? Number(revision) : undefined, timezone: revision ? timezone : undefined,
+  }
   if (to.view && ['calendar', 'star', 'perpetual', 'almanac', 'auspicious', 'terms'].includes(to.view))
     return { category: 'calendar', view: to.view, date }
 }
 
 function key(target: Target) {
   if (target.topic) return 'catalog:topic:' + target.topic
-  return [target.category, target.view, target.date, target.id, target.sign, target.period].filter(Boolean).join(':')
+  return [target.category, target.view, target.date, target.id, target.sign, target.period, target.revision, target.timezone].filter(Boolean).join(':')
 }
 
 export function favoriteCategory(to: Destination): Category {
@@ -60,6 +63,7 @@ function project(item: WireFavorite): Favorite {
       ? target.topic ? destination('explore', 'topic', { id: target.topic }) : destination('explore', 'sign', { id: target.sign || '' })
     : destination('today', target.view || undefined, {
       date: target.date || undefined, sign: target.sign || undefined, id: target.id || undefined, period: target.period || undefined,
+      revision: target.revision?.toString(), timezone: target.timezone || undefined,
     })
   return { id: key(target), title, to, available }
 }

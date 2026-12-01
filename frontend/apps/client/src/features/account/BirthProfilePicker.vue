@@ -17,6 +17,7 @@ const props = withDefaults(defineProps<{
   clearable?: boolean
   showManage?: boolean
   disabled?: boolean
+  compact?: boolean
 }>(), { label: '出生档案', showManage: true })
 const emit = defineEmits<{ 'update:modelValue': [id: string] }>()
 const selected = computed(() => props.items.find((item) => item.id === props.modelValue))
@@ -83,7 +84,7 @@ function onKeydown(event: KeyboardEvent) {
 </script>
 
 <template>
-  <view v-if="items.length" class="profile-picker" :class="{ 'motion-off': reducedMotion }">
+  <view v-if="items.length" class="profile-picker" :class="{ 'motion-off': reducedMotion, 'compact-picker': compact }">
     <view v-if="!canChoose && selected" class="profile-trigger">
       <view class="profile-emblem"><AppIcon name="user" /></view>
       <view class="profile-identity">
@@ -219,6 +220,14 @@ function onKeydown(event: KeyboardEvent) {
   white-space: nowrap;
 }
 .pick-chevron { color: var(--profile-gold); font-size: 20px; line-height: 1; }
+.compact-picker .profile-trigger { grid-template-columns: 31px minmax(0, 1fr) 12px; gap: 4px 7px; min-height: 58px; padding: 8px; }
+.compact-picker .profile-emblem { grid-column: 1; grid-row: 1 / span 2; width: 31px; }
+.compact-picker .profile-emblem .app-icon { width: 22px; height: 22px; }
+.compact-picker .profile-identity { grid-column: 2; }
+.compact-picker .profile-caption { white-space: nowrap; }
+.compact-picker .profile-name { font-size: 16px; }
+.compact-picker .profile-trigger > .default-mark { grid-column: 2; grid-row: 2; justify-self: start; }
+.compact-picker .pick-chevron { grid-column: 3; grid-row: 1 / span 2; }
 .pick-overlay {
   position: fixed;
   inset: 0;

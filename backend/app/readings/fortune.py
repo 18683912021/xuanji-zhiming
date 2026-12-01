@@ -40,14 +40,15 @@ def window(anchor: date, period: FortunePeriod) -> tuple[FortuneCycle, date, dat
 
 
 def fortune_for(sign: str, base: dict, base_version: str, period: FortunePeriod, *,
-                day: date | None, timezone: ZoneInfo, now: datetime) -> dict:
+                day: date | None, timezone: ZoneInfo, now: datetime, revision: int | None = None) -> dict:
     local_day = now.astimezone(timezone).date()
     anchor = day or local_day
     if not 1901 <= anchor.year <= 2099:
         raise ApiError(422, "unsupported_date", "运势查询范围为 1901 至 2099 年。")
     cycle, start, end = window(anchor, period)
     latest = max(
-        (entry for published_at, entry in EDITIONS.get((sign, cycle, start), ()) if published_at <= now),
+        (entry for published_at, entry in EDITIONS.get((sign, cycle, start), ())
+         if published_at <= now and (revision is None or entry["revision"] == revision)),
         key=lambda entry: entry["revision"], default=None,
     )
     content = {
@@ -59,10 +60,16 @@ def fortune_for(sign: str, base: dict, base_version: str, period: FortunePeriod,
         return {
             **content, "availability": "published", "content_kind": "period_editorial",
             "source": catalog["source"], "content_version": f"{start.isoformat()}-r{latest['revision']}",
-            "published_at": latest["published_at"], "summary": fields["general"], "relationship": fields["love"],
-            "sections": [{"id": key, "title": title, "content": fields[key]} for key, title in SECTION_TITLES.items()],
+            "published_at": latest["published_at"], "revision": latest["revision"],
+            "summary": fields["general"], "relationship": fields.get("love", ""),
+            "primary_topic": latest.get("primary_topic"),
+            "sections": [{"id": key, "title": title, "content": fields[key]}
+                         for key, title in SECTION_TITLES.items() if fields.get(key)],
             "cultural": latest.get("cultural", {}),
         }
+    previous = max((day for (entry_sign, entry_cycle, day), editions in EDITIONS.items()
+                    if entry_sign == sign and entry_cycle == cycle and day < start
+                    and any(published_at <= now for published_at, _ in editions)), default=None)
     return {
         **content, "availability": "missing", "content_kind": "base_editorial",
         "source": "玄机知命星座基础图鉴", "content_version": base_version,
@@ -71,5 +78,5 @@ def fortune_for(sign: str, base: dict, base_version: str, period: FortunePeriod,
             {"id": "general", "title": "基础观察", "content": base["prompt"]},
             {"id": "social", "title": "关系观察", "content": base["relationship"]},
         ],
-        "cultural": {},
+        "cultural": {}, "previous_published_start": previous,
     }

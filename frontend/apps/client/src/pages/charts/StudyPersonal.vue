@@ -6,7 +6,7 @@ import StudyCard from './StudyCard.vue'
 import { pillarKeys, projectBazi } from '../../features/charts/bazi'
 import { topics, type Insight, type Study } from '../../features/charts/study'
 
-const props = defineProps<{ result: Study; topic: string; detailed: boolean }>()
+const props = defineProps<{ result: Study; topic: string; detailed: boolean; sample?: boolean }>()
 defineEmits<{ inspect: [Insight]; topic: [string]; year: [number]; cycle: [string]; edit: [] }>()
 const fullTimeline = ref(false)
 const member = computed(() => props.result.members[0]!)
@@ -16,16 +16,37 @@ const pillarNames = ['年柱', '月柱', '日柱', '时柱']
 const cycles = computed(() =>
   chart.value.major_cycles?.status === 'ready' ? chart.value.major_cycles.periods : [],
 )
+const nextCycle = computed(() => {
+  if (props.result.next_period !== undefined) return props.result.next_period
+  const index = cycles.value.findIndex(p => p.start === props.result.current_period?.start)
+  if (index >= 0) return cycles.value[index + 1]
+  if (props.result.cards[0]?.title === '尚未起运') return cycles.value[0]
+})
 const visibleCycles = computed(() => {
   if (fullTimeline.value) return cycles.value
-  const index = Math.max(
-    0,
-    cycles.value.findIndex((p) => p.start === props.result.current_period?.start),
-  )
-  return cycles.value.filter(
-    (p, i) => i === index || i === index + 1 || p.start === props.result.period?.start,
-  )
+  const starts = [props.result.current_period?.start, nextCycle.value?.start, props.result.period?.start]
+  return cycles.value.filter(p => starts.includes(p.start))
 })
+const chosenStage = computed(() => props.result.segments.find(segment =>
+  segment.start === props.result.active_segment_start) || props.result.segments[0])
+const mainInsight = computed(() => {
+  const result = props.result
+  if (result.chapter === 'annual') {
+    const cards = chosenStage.value?.cards || []
+    return cards.find(card => card.id.endsWith('-overview')) || cards[0]
+  }
+  return result.cards[0]
+})
+const dayMaster = computed(() => {
+  const day = chart.value.day_master
+  return day ? day + (chart.value.pillars.day?.elements.charAt(0) || '') : '待确认'
+})
+const known = computed(() => pillarKeys.filter(key => chart.value.pillars[key]).length)
+const expandedStages = ref<string[]>([])
+function toggleStage(start: string) {
+  expandedStages.value = expandedStages.value.includes(start)
+    ? expandedStages.value.filter(item => item !== start) : [...expandedStages.value, start]
+}
 const yearOptions = computed(() => {
   const b = props.result.bounds
   return b
@@ -41,9 +62,13 @@ function relevant(cards: Insight[]) {
   return selected.length ? selected : cards.filter((c) => c.id === 'known' || c.id.endsWith('-partial'))
 }
 const natal = computed(() =>
-  props.result.chapter === 'decade' ? props.result.cards : relevant(props.result.cards),
+  props.result.chapter === 'decade' ? props.result.cards.filter(item => item.id !== mainInsight.value?.id)
+    : relevant(props.result.cards).filter(item => item.id !== mainInsight.value?.id),
 )
-const segments = computed(() => props.result.segments.map((s) => ({ ...s, cards: relevant(s.cards) })))
+const segments = computed(() => props.result.segments.map(s => {
+  const summary = s.cards.find(item => item.id.endsWith('-overview') || item.id.endsWith('-partial'))
+  return { ...s, summary, cards: relevant(s.cards).filter(item => item.id !== summary?.id) }
+}))
 const missing = computed(() =>
   pillarKeys
     .filter((k) => !chart.value.pillars[k])
@@ -63,12 +88,26 @@ const candidates = computed(() =>
 </script>
 <template>
   <view class="personal-result">
-    <view class="section-head"
-      ><text class="kicker">{{ member.name }}</text
-      ><text class="section-title">{{
-        result.year ? result.year + ' · ' + result.annual + '流年' : result.title
-      }}</text></view
-    >
+    <view class="section-head">
+      <text class="kicker">{{ sample ? '示例 · ' : '' }}{{ member.name }}</text>
+      <text class="section-title">{{ result.year ? result.year + ' 年 · ' + result.annual + '流年' : result.title }}</text>
+    </view>
+    <view class="personal-brief">
+      <view class="brief-master">
+        <text class="kicker">日主</text><text class="brief-stem">{{ dayMaster }}</text>
+        <text class="range">{{ known ? '可确认 ' + known + ' 柱' : '柱位待确认' }}</text>
+      </view>
+      <view v-if="mainInsight" class="brief-copy">
+        <text class="brief-title">{{ mainInsight.title }}</text>
+        <text>{{ mainInsight.text }}</text>
+        <text class="brief-advice">{{ mainInsight.advice }}</text>
+        <button class="minor" role="button" tabindex="0" aria-haspopup="dialog" @tap="$emit('inspect', mainInsight)"
+          @keydown.enter.prevent="$emit('inspect', mainInsight)">查看本段依据</button>
+      </view>
+    </view>
+    <text v-if="result.chapter === 'annual' && result.segments.length > 1" class="range">
+      这一年跨 {{ result.segments.length }} 个运段。以各段交运日期分别核对。
+    </text>
     <view v-if="missing || chart.major_cycles?.status === 'need_gender'" class="gap-note"
       ><text>{{ missing ? missing + '待定，先读可确认的柱位。' : '大运顺逆所需的性别待补。' }}</text
       ><button class="minor" @tap="$emit('edit')">补充档案</button></view
@@ -84,7 +123,7 @@ const candidates = computed(() =>
     <template v-if="result.chapter === 'decade'">
       <view v-if="cycles.length" class="timeline">
         <button
-          v-for="(p, i) in visibleCycles"
+          v-for="p in visibleCycles"
           :key="p.start"
           class="cycle-item"
           :class="{ active: p.start === result.period?.start }"
@@ -93,14 +132,20 @@ const candidates = computed(() =>
           <text>{{
             p.start === result.current_period?.start
               ? '当前大运'
-              : !fullTimeline && i === 1 && result.current_period
+              : p.start === nextCycle?.start
                 ? '下一步大运'
                 : '运柱'
           }}</text>
           <text>{{ p.ganzhi }}</text><text>{{ p.start.slice(0, 10) }} 起</text>
         </button>
       </view>
-      <button v-if="cycles.length > 2" class="minor all-cycles" @tap="fullTimeline = !fullTimeline">
+      <view v-if="result.next_insight && result.period?.start !== nextCycle?.start" class="candidate next-brief">
+        <text class="brief-title">下一步 · {{ nextCycle?.ganzhi }}大运</text>
+        <text>{{ result.next_insight.text }}</text>
+        <button class="minor" role="button" tabindex="0" aria-haspopup="dialog" @tap="$emit('inspect', result.next_insight)"
+          @keydown.enter.prevent="$emit('inspect', result.next_insight)">查看下步大运依据</button>
+      </view>
+      <button v-if="fullTimeline || cycles.length > visibleCycles.length" class="minor all-cycles" @tap="fullTimeline = !fullTimeline">
         {{ fullTimeline ? '收起时间轴' : '展开全部运柱' }}
       </button>
       <view v-if="result.period" class="period-info"
@@ -150,13 +195,13 @@ const candidates = computed(() =>
         今年
       </button>
     </view>
-    <view v-if="detailed" class="detailed-board">
-      <text class="segment-title">四柱与计算口径</text>
-      <BaziBoard :key="member.id + result.version" :reading="board" />
+    <view v-if="detailed || candidates.length" class="detailed-board">
+      <text class="segment-title">{{ detailed ? '四柱与计算口径' : '可能的交节或换日分段' }}</text>
+      <BaziBoard v-if="detailed" :key="member.id + result.version" :reading="board" />
       <view v-for="c in candidates" :key="c.start" class="candidate"
         ><text>{{ c.start }} 至 {{ c.end }} 前</text><text>{{ c.text }}</text></view
       >
-      <text class="range">规则版本 {{ result.version }} · 交节时刻按北京时间对照</text>
+      <text class="range">规则版本 {{ result.version }} · 候选时段按出生地钟表时间，交节和运段按北京时间对照</text>
     </view>
     <view v-if="result.chapter !== 'decade'" class="topic-row" aria-label="阅读维度">
       <button
@@ -171,20 +216,20 @@ const candidates = computed(() =>
     </view>
     <template v-if="result.chapter === 'annual'">
       <view v-for="s in segments" :key="s.start" class="time-segment">
-        <text class="segment-title">{{ s.stage }}</text><text class="range"
-          >{{ s.start }} 至 {{ s.end }} 前 · 北京时间</text
-        >
-        <StudyCard
-          v-for="item in s.cards"
-          :key="item.id"
-          :insight="item"
-          @inspect="$emit('inspect', $event)"
-        />
+        <text class="segment-title">{{ s.stage }}<text v-if="s.start === result.active_segment_start" class="range"> · 当前阶段</text></text>
+        <text class="range">{{ s.start }} 至 {{ s.end }} 前 · 北京时间</text>
+        <StudyCard v-if="s.summary && s.summary.id !== mainInsight?.id" :insight="s.summary" @inspect="$emit('inspect', $event)" />
+        <template v-if="topic || s.start === chosenStage?.start || expandedStages.includes(s.start)">
+          <StudyCard v-for="item in s.cards" :key="item.id" :insight="item" @inspect="$emit('inspect', $event)" />
+          <text v-if="topic && !s.cards.length" class="range">这一分项所需的柱位或起运资料待确认。</text>
+        </template>
+        <button v-if="!topic && s.start !== chosenStage?.start && s.cards.length" class="minor" :aria-expanded="expandedStages.includes(s.start)"
+          @tap="toggleStage(s.start)">{{ expandedStages.includes(s.start) ? '收起这一段分项' : '展开这一段分项' }}</button>
       </view>
     </template>
     <template v-else>
       <StudyCard v-for="item in natal" :key="item.id" :insight="item" @inspect="$emit('inspect', $event)" />
-      <text v-if="!natal.length" class="range"
+      <text v-if="topic && !natal.length" class="range"
         >现有柱位不足以展开这一维度。可补充档案，或切回「全部」查看已知依据。</text
       >
     </template>
@@ -200,6 +245,17 @@ const candidates = computed(() =>
   flex-direction: column;
   gap: 8px;
   min-width: 0;
+}
+.personal-brief { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 16px; align-items: start; padding: 13px; background: #35253b; border: 1px solid #b7955e62; border-radius: 10px; }
+.brief-master, .brief-copy { display: grid; gap: 4px; }
+.brief-copy .minor { justify-self: start; }
+.brief-stem { color: #f8d89d; font: 650 clamp(27px, 3vw, 42px)/1.2 var(--serif); }
+.brief-title { color: #f8e2ba; font-weight: 650; }
+.next-brief .minor { align-self: start; }
+.brief-advice { color: #d8c6df; font-size: 13px; }
+@media (max-width: 767px) {
+  .personal-brief { grid-template-columns: minmax(0, 1fr); gap: 7px; }
+  .brief-master { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; }
 }
 .section-head {
   margin-bottom: 12px;

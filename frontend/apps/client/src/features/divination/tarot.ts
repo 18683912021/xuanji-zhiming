@@ -1,4 +1,12 @@
+import dailyEditorial from '../../../../../../backend/app/readings/daily_tarot_editorial.json'
 import catalog from '../../../../../../backend/app/readings/tarot_catalog.json'
+// #ifdef MP-WEIXIN
+import { publicAssetUrl } from '../../shared/api'
+// #endif
+
+// #ifdef H5
+declare const __TAROT_DECK_REVISION__: string
+// #endif
 
 export const cards = catalog.cards
 export const spreads = catalog.spreads
@@ -12,13 +20,31 @@ export function tarotFamily(index: number) {
   return index < 22 ? 1 : 2 + Math.floor((index - 22) / 14)
 }
 
-export function tarotImage(index?: number) {
-  const file = index !== undefined && cards[index] ? 'faces/' + String(index).padStart(2, '0') : 'back'
+export interface DailyTarotText {
+  version: string
+  insight: string
+  action: string
+  topics: { title: string; content: string }[]
+}
+
+export function dailyTarotText(card: DrawnCard): DailyTarotText {
+  const direction = card.reversed ? 1 : 0
+  return {
+    version: dailyEditorial.version,
+    insight: cards[card.index]![direction + 1]!,
+    action: dailyEditorial.actions[tarotFamily(card.index) - 1]![direction]!,
+    topics: Object.entries(dailyEditorial.topics).map(([title, texts]) => ({ title, content: texts[direction]! })),
+  }
+}
+
+export function tarotImage(index?: number, localDeck = false) {
+  const face = index !== undefined && cards[index] ? 'faces/' + String(index).padStart(2, '0') : ''
   // #ifdef MP-WEIXIN
-  return '/static/mp-weixin/tarot/' + file + '.jpg'
+  if (!face) return '/static/mp-weixin/tarot/back.jpg'
+  return localDeck ? '/pages/divination/static/tarot/' + face + '.jpg' : publicAssetUrl('/api/tarot-art/v1/' + face + '.webp')
   // #endif
   // #ifdef H5
-  return import.meta.env.BASE_URL + 'tarot/' + file + '.webp'
+  return import.meta.env.BASE_URL + 'tarot/' + (face || 'back') + '.webp?v=' + __TAROT_DECK_REVISION__
   // #endif
 }
 

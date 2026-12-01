@@ -2,7 +2,9 @@
   "pages": [
     { "path": "pages/home/index", "style": { "navigationBarTitleText": "玄机知命" } },
     { "path": "pages/explore/index", "style": { "navigationBarTitleText": "探索" } },
+    // #ifndef MP-WEIXIN
     { "path": "pages/today/index", "style": { "navigationBarTitleText": "今日" } },
+    // #endif
     { "path": "pages/ai/index", "style": { "navigationBarTitleText": "AI 对话" } },
     { "path": "pages/account/index", "style": { "navigationBarTitleText": "我的" } },
     // #ifndef MP-WEIXIN
@@ -25,6 +27,7 @@
   ],
   // #ifdef MP-WEIXIN
   "subPackages": [
+    { "root": "pages/today", "pages": [{ "path": "index", "style": { "navigationBarTitleText": "今日" } }] },
     { "root": "pages/security", "pages": [{ "path": "index", "style": { "navigationBarTitleText": "账号安全 · 玄机知命" } }] },
     { "root": "pages/charts", "pages": [{ "path": "index", "style": { "navigationBarTitleText": "命盘" } }] },
     { "root": "pages/divination", "pages": [{ "path": "index", "style": { "navigationBarTitleText": "占卜" } }] },
@@ -46,6 +49,21 @@
   },
   // #endif
   "globalStyle": {
+    // #ifdef MP-WEIXIN
+    // 今日分包直接打开时，从主包按需加载共享组件。
+    "usingComponents": {
+      "app-switch": "/components/AppSwitch",
+      "date-field": "/components/DateField",
+      "detail-dialog": "/components/DetailDialog",
+      "birth-profile-picker": "/features/account/BirthProfilePicker",
+      "almanac-panel": "/features/calendar/AlmanacPanel",
+      "auspicious-panel": "/features/calendar/AuspiciousPanel",
+      "moon-disk": "/features/calendar/MoonDisk",
+      "today-overview": "/features/calendar/TodayOverview",
+      "fortune-sign-picker": "/features/catalog/FortuneSignPicker",
+      "mansion-detail": "/features/charts/MansionDetail"
+    },
+    // #endif
     "navigationStyle": "custom",
     "navigationBarTextStyle": "white",
     "navigationBarBackgroundColor": "#100B1C",

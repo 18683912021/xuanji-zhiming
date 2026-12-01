@@ -24,6 +24,7 @@ from app.readings.astro import (
     timed_astro,
     zodiac_frame,
 )
+from app.readings.astro_places import PlaceSource, birth_precision, validate_place
 from app.readings.bazi import BirthInput, birth_day_bounds, validate_zone
 
 VERSION = "advanced-astro-v1"
@@ -62,10 +63,13 @@ class Location(BaseModel):
     latitude: CoordinateLatitude
     longitude: CoordinateLongitude
     place: Annotated[str, StringConstraints(strip_whitespace=True, max_length=80)] = ""
+    place_source: PlaceSource | None = None
 
 
 class ChartMember(Location):
     profile_id: UUID
+    birth: BirthInput | None = None
+    time_precision: Literal["minute", "second"] | None = None
 
 
 class DestinationLocation(Location):
@@ -96,6 +100,7 @@ class AdvancedInput(BaseModel):
             if self.location is None:
                 raise ValueError("请填写所选地点的经纬度及时区。")
             validate_zone(self.location.timezone)
+            validate_place(self.location.place_source, self.location.latitude, self.location.longitude, self.location.timezone)
         elif self.location is not None:
             raise ValueError("这个盘型沿用出生地点。")
         if (self.method not in ("composite", "relocation")) != (self.target_date is not None):
@@ -109,17 +114,15 @@ class AdvancedInput(BaseModel):
 
 
 def natal_input(member: ChartMember, profile, options: AdvancedInput) -> AstroInput:
-    birth = BirthInput.model_validate(profile.birth)
+    birth = member.birth or BirthInput.model_validate(profile.birth)
     clock = birth.birth_time
     if clock is None:
         raise ApiError(422, "advanced_requires_birth_time", "请补充出生时刻后再计算进阶盘。")
-    precision = profile.details.get("time_precision")
-    if precision not in ("minute", "second"):
-        precision = "second" if clock.second or clock.microsecond else "minute"
+    precision = birth_precision(birth, member.time_precision if member.birth else profile.details.get("time_precision"))
     return AstroInput(
         birth=birth, time_precision=precision,
         latitude=member.latitude, longitude=member.longitude,
-        place=member.place or profile.details.get("city", ""),
+        place=member.place or profile.details.get("city", ""), place_source=member.place_source,
         **options.model_dump(include={"zodiac", "house_system", "orb", "extras", "node_type"}),
     )
 
@@ -218,7 +221,10 @@ def first_return(
 
 
 def with_location(base: AstroInput, location: DestinationLocation) -> AstroInput:
-    return base.model_copy(update=location.model_dump(exclude={"timezone"}))
+    return base.model_copy(update={
+        "place": location.place, "latitude": location.latitude, "longitude": location.longitude,
+        "place_source": location.place_source,
+    })
 
 
 def return_chart(options: AdvancedInput, base: AstroInput, native: datetime) -> tuple[dict, dict]:
@@ -370,8 +376,11 @@ def build_advanced(options: AdvancedInput, profiles: list) -> dict:
         else:
             details = annual_profections(natal_day, options.target_date, natal["ascendant"])
 
+    settings = options.model_dump(mode="json", exclude={"first", "second", "method"})
+    if settings["location"] and settings["location"]["place_source"] is None:
+        settings["location"].pop("place_source")
     return {
         "title": title, "method": method, "convention": convention, "version": VERSION,
         "natal_version": NATAL_VERSION, "members": members, "chart": chart, "details": details,
-        "settings": options.model_dump(mode="json", exclude={"first", "second", "method"}),
+        "settings": settings,
     }

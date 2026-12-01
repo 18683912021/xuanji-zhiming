@@ -1,15 +1,20 @@
 <script setup lang="ts">
 import { computed, getCurrentInstance, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+// #ifdef H5
+import { defineComponent, h } from 'vue'
+// #endif
 import NavLink from '../../components/NavLink.vue'
+import ResultCardFrame from '../../components/ResultCardFrame.vue'
 import { ApiError, api, apiMessage, identity, live, requestId, requireVisitor, restoreIdentity } from '../../shared/api'
 import { confirmAction, destination, go } from '../../shared/navigation'
 import { useReducedMotion } from '../../shared/reducedMotion'
 import { activateToday, todayClock } from '../../features/calendar/todayClock'
-import { concerns } from '../../features/catalog/concerns'
+import { concerns, findConcern } from '../../features/catalog/concerns'
 import TarotCardDialog from '../../features/divination/TarotCardDialog.vue'
 import TarotReading from '../../features/divination/TarotReading.vue'
 import ModalLayer from '../../components/ModalLayer.vue'
 import { createReading, readings, type Reading } from '../../features/divination/records'
+import { dailyTarotText } from '../../features/divination/tarot'
 import { useDailyTarot } from '../../features/divination/dailyTarot'
 import { tarotDraft as draft } from '../../features/divination/draft'
 import { prepareAttempt, readingAttempts, setAttempt, submitAttempt } from '../../features/divination/readingAttempts'
@@ -17,10 +22,9 @@ import { cards, deal, positionNotes, spreads, tarotVersion, tarotFamilies, tarot
 import TarotCardArt from '../../features/divination/TarotCardArt.vue'
 
 const props = defineProps<{ view: string; title: string; spread?: string; id?: string; topic?: string; orientationHint?: string; restart?: boolean }>()
-const settingsOpen = ref(false)
+const settingsOpen = ref(Boolean(props.topic))
 const spreadMenuOpen = ref(false)
-const questionTopics = concerns.filter(topic => topic.id !== 'daily')
-const topicSpread: Record<string,string> = {love:'relationship',career:'review',relationships:'relationship',choices:'choices',self:'single'}
+const questionTopics = concerns
 const chosenTopic = ref(props.topic || '')
 const exampleQuestion = computed(() => concerns.find(c=>c.id===chosenTopic.value)?.question || '眼下有什么值得我多留意一步？')
 const modes = [{id:'tarot',label:'问一个问题'}, {id:'daily',label:'今日一张'}, {id:'deck',label:'牌义图鉴'}]
@@ -29,7 +33,7 @@ function changeTopic(id: string) {
   const previous=exampleQuestion.value
   chosenTopic.value=id
   if (!question.value.trim() || question.value===previous) question.value=exampleQuestion.value
-  const target=spreads.find(s=>s.id===topicSpread[id])
+  const target=spreads.find(s=>s.id===findConcern(id)?.tarotSpread)
   if (target) selectSpread(target)
 }
 function requestShuffle() {
@@ -75,6 +79,22 @@ type Flight = { source: string; style: Record<string, string>; card?: DrawnCard;
 
 const question = ref(props.topic ? exampleQuestion.value : '')
 const initialQuestion = question.value
+// #ifdef H5
+const NativeQuestion = defineComponent({
+  props: { modelValue: String, placeholder: String, disabled: Boolean },
+  emits: ['update:modelValue'],
+  setup: (field, { emit }) => () => h('textarea', {
+    class: 'field area',
+    'aria-label': '我的问题',
+    value: field.modelValue,
+    disabled: field.disabled,
+    placeholder: field.placeholder,
+    maxlength: 160,
+    onInput: (event: Event) => emit('update:modelValue', (event.target as HTMLTextAreaElement).value),
+  }),
+})
+// #endif
+
 const spread = ref<Spread>(spreads[0]!)
 const deck = ref(deal())
 const picks = ref<{ slot: number; card: DrawnCard }[]>([])
@@ -105,12 +125,14 @@ const shuffleRound = ref(0)
 const pending = ref(false)
 const error = ref('')
 const flight = ref<Flight>()
+const dailyLocked = computed(() => !dailyCard.value && (checkingDaily.value || pending.value || Boolean(flight.value)))
+const dailyState = computed(() => dailyError.value ? 'error' : dailyCard.value ? 'success' : checkingDaily.value || pending.value ? 'loading' : undefined)
 const turned = ref(false)
 const revealComplete = ref(false)
 const skipTurn = ref(false)
 const finished = ref<Reading>()
 const settingsLocked = computed(() => !draftReady.value || pending.value || !!flight.value || picks.value.length > 0 || !!tarotAttempt.value)
-const requestedSpread = computed(() => spreads.find(item => item.id === (props.spread || topicSpread[props.topic || ''])))
+const requestedSpread = computed(() => spreads.find(item => item.id === (props.spread || findConcern(props.topic)?.tarotSpread)))
 const presetConflict = computed(() => draftReady.value && requestedSpread.value &&
   (requestedSpread.value.id !== spread.value.id || (props.topic && props.topic !== chosenTopic.value)))
 const currentPosition = computed(() => spread.value.positions[picks.value.length])
@@ -149,7 +171,7 @@ function shuffle() {
 }
 
 watch(() => props.spread, (id) => {
-  spread.value = spreads.find((item) => item.id === (id || topicSpread[chosenTopic.value])) || spreads[0]!
+  spread.value = spreads.find((item) => item.id === (id || findConcern(chosenTopic.value)?.tarotSpread)) || spreads[0]!
   if (props.view === 'tarot') shuffle()
 }, { immediate: true })
 
@@ -168,11 +190,11 @@ function loadDraft() {
   draftReady.value = false
   clearFlight()
   const previous = draft.state.value
-  const saved = !requestedSpread.value || tarotAttempt.value || previous?.picks.length || previous?.question.trim()
-    ? previous : null
+  const hasEdits = previous && (previous.picks.length || previous.question.trim() !== (findConcern(previous.topic)?.question || ''))
+  const saved = !requestedSpread.value || tarotAttempt.value || hasEdits ? previous : null
   chosenTopic.value = saved?.topic ?? props.topic ?? ''
   question.value = saved?.question ?? initialQuestion
-  spread.value = spreads.find(item => item.id === (saved?.spread || props.spread || topicSpread[chosenTopic.value])) || spreads[0]!
+  spread.value = spreads.find(item => item.id === (saved?.spread || props.spread || findConcern(chosenTopic.value)?.tarotSpread)) || spreads[0]!
   shuffle()
   if (saved) {
     drawId.value = saved.drawId
@@ -189,6 +211,7 @@ function usePreset() {
     chosenTopic.value = props.topic || ''
     spread.value = target
     question.value = props.topic ? exampleQuestion.value : ''
+    settingsOpen.value = Boolean(props.topic)
     shuffle()
   }
   if (!tarotAttempt.value?.readingId && (tarotAttempt.value || picks.value.length || question.value.trim()))
@@ -222,6 +245,7 @@ function orientation(card: DrawnCard) {
 function localReading(picked: DrawnCard[], isDaily: boolean) {
   return createReading({
     kind: isDaily ? 'daily' : 'tarot',
+    dailyText: isDaily && picked[0] ? dailyTarotText(picked[0]) : undefined,
     title: isDaily ? '今日塔罗' : '塔罗 · ' + spread.value.name,
     topic: isDaily ? '' : question.value.trim(),
     summary: picked.map((card) => cardName(card.index) + ' · ' + orientation(card)).join(' / '),
@@ -382,16 +406,12 @@ async function flipDaily() {
       const attempt = retry || prepareAttempt('daily', {}, { day: castClock.day, timezone: castClock.timezone })
       item = await submitAttempt('daily', attempt, account.id)
       if (castClock !== todayClock.value || account.id !== identity.value?.id) { clearFlight(); return }
-      if (retry && !disposed) {
-        clearFlight()
-        void go(destination('account', 'result', { id: item.id }), 'replace')
-        return
-      }
     } else item = localReading([{ ...deck.value[0]!, position: '今日' }], true)
     if (disposed) return
     const card = item?.cards?.[0]
     if (!card) throw new Error('Missing daily tarot result')
-    present(card)
+    if (reduceMotion.value) clearFlight()
+    else present(card)
   } catch (cause) {
     clearFlight()
     if (cause instanceof ApiError && cause.code === 'daily_date_changed') { setAttempt('daily', undefined); activateToday() }
@@ -405,6 +425,11 @@ function closeReveal() {
   if (!revealComplete.value) return
   clearFlight()
   if (finished.value) void go(destination('account', 'result', { id: finished.value.id }), 'replace')
+}
+
+function openDailyMeaning() {
+  const card = dailyCard.value
+  if (card && !flight.value) inspected.value = { index: card.index, orientation: card.reversed ? 'reversed' : 'upright' }
 }
 
 if (props.view === 'daily') {
@@ -469,7 +494,12 @@ function closeCard() {
           <view class="chips topic-list"><button v-for="c in questionTopics" :key="c.id" class="chip tarot-topic" :class="{selected:chosenTopic===c.id}" :disabled="settingsLocked" @tap="changeTopic(c.id)">{{ c.title }}</button></view>
           <view class="question-field">
             <text class="field-label">我的问题 <text class="optional">选填</text></text>
-            <textarea v-model="question" class="field area" :disabled="settingsLocked" maxlength="160" :placeholder="exampleQuestion" />
+            <!-- #ifdef H5 -->
+            <NativeQuestion v-model="question" :disabled="settingsLocked" :placeholder="exampleQuestion" />
+            <!-- #endif -->
+            <!-- #ifdef MP-WEIXIN -->
+            <textarea v-model="question" class="field area" aria-label="我的问题" :disabled="settingsLocked" maxlength="160" :placeholder="exampleQuestion" />
+            <!-- #endif -->
           </view>
           <view class="spread-choice">
             <view class="spread-line"><text class="field-label">牌阵</text>
@@ -490,7 +520,10 @@ function closeCard() {
         <text class="muted small" aria-live="polite">
           {{ !draftReady ? '正在读取牌桌…' : pending ? '正在确认本次抽牌…' : tarotAttempt ? (tarotAttempt.readingId ? '已抽完本次牌阵' : '等待确认本次抽牌') : shuffling ? '正在洗牌…' : currentPosition ? '从扇面点选一张 · ' + currentPosition : '已抽完本次牌阵' }}
         </text>
-        <button v-if="presetConflict" class="link" :disabled="pending || !!flight" @tap="usePreset">切换到{{ requestedSpread?.name }}</button>
+        <view v-if="presetConflict" class="stack preset-conflict">
+          <text class="muted small">当前打开的是上次保存的牌桌。</text>
+          <button class="link" :disabled="pending || !!flight" @tap="usePreset">改用{{ requestedSpread?.name }}</button>
+        </view>
         </view>
         <view id="tarot-fan" :key="shuffleRound" class="tarot-deck" :class="{ 'is-shuffling': shuffling }" :style="fanStyle">
           <button
@@ -513,7 +546,7 @@ function closeCard() {
         <view class="tarot-picks" :class="{ 'is-single': spread.positions.length === 1 }">
           <view v-for="(position, index) in spread.positions" :key="position" class="tarot-pick">
             <view v-if="picks[index]" class="tarot-pick-image">
-              <TarotCardArt :index="picks[index]?.card.index" :reversed="picks[index]?.card.reversed" decorative />
+              <TarotCardArt :index="picks[index]?.card.index" :reversed="picks[index]?.card.reversed" local-deck decorative />
             </view>
             <view v-else class="tarot-pick-empty" aria-hidden="true">✧</view>
             <text class="small">{{ position }}</text>
@@ -527,7 +560,7 @@ function closeCard() {
             <button class="link" :disabled="pending" @tap="requestShuffle">{{ tarotAttempt.readingId ? '再抽一次' : '重新洗牌' }}</button>
           </template>
           <template v-else-if="!finished">
-            <text class="muted small">已抽 {{ picks.length }} / {{ spread.positions.length }}</text>
+            <text class="muted small">还需抽 {{ spread.positions.length - picks.length }} 张 · 已抽 {{ picks.length }} / {{ spread.positions.length }}</text>
             <button v-if="shuffling" class="link" @tap="finishShuffle">跳过洗牌动画</button>
             <button v-else class="link" :disabled="!draftReady || pending || !!flight" @tap="requestShuffle">重新洗牌</button>
           </template>
@@ -536,27 +569,30 @@ function closeCard() {
 
     </view>
 
-    <view v-else-if="view === 'daily'" class="panel stack tarot-stage tarot-daily">
-      <view class="tarot-stage-emblem" aria-hidden="true"></view>
-      <text class="gold small">{{ today }}</text>
-      <text class="panel-head tarot-stage-title">{{ dailyCard ? cardName(dailyCard.index) : '翻一张今日塔罗' }}</text>
-      <button v-if="!dailyCard" id="tarot-daily" class="tarot-daily-card" :class="{ 'is-in-flight': !!flight }" aria-label="翻开今日塔罗" :disabled="checkingDaily || pending || !!flight" @tap="flipDaily">
-        <TarotCardArt decorative />
-      </button>
-      <button v-else class="tarot-daily-card" aria-label="查看今日牌义" @tap="inspected = { index: dailyCard.index, orientation: dailyCard.reversed ? 'reversed' : 'upright' }">
-        <TarotCardArt :index="dailyCard.index" :reversed="dailyCard.reversed" />
-      </button>
+    <view v-else-if="view === 'daily'" class="tarot-daily">
+      <ResultCardFrame title="今日牌" :date="today" :state="dailyState" :disabled="dailyLocked" :selected="!!inspected">
+        <template #media>
+          <button v-if="!dailyCard" id="tarot-daily" class="tarot-daily-card" :class="{ 'is-in-flight': !!flight }"
+            aria-label="翻开今日塔罗" role="button" :tabindex="dailyLocked ? -1 : 0" :aria-disabled="dailyLocked" :disabled="dailyLocked"
+            @tap="flipDaily" @keydown.enter.prevent="flipDaily" @keydown.space.prevent="flipDaily">
+            <TarotCardArt decorative />
+          </button>
+          <button v-else class="tarot-daily-card" :class="{ 'is-selected': !!inspected }" aria-label="查看今日牌义" aria-haspopup="dialog" :aria-expanded="!!inspected"
+            role="button" tabindex="0" @tap="openDailyMeaning" @keydown.enter.prevent="openDailyMeaning" @keydown.space.prevent="openDailyMeaning">
+            <TarotCardArt :index="dailyCard.index" :reversed="dailyCard.reversed" local-deck decorative />
+          </button>
+        </template>
 
-      <TarotReading v-if="daily && dailyCard" compact :drawn="[dailyCard]" :version="daily.version" :meanings="daily.sections.map(s=>s.content)" />
-      <text v-else class="muted">{{ checkingDaily ? '正在查看今天的记录…' : '每天可翻开一张日签，当天可以回看。' }}</text>
-      <view v-if="dailyError" class="actions"><text class="muted small">{{ dailyError }}</text><button class="link" @tap="reloadDaily">重新读取日签</button></view>
-      <view class="actions tarot-daily-actions">
-        <button v-if="dailyRetry" class="btn" :disabled="checkingDaily || pending || !!flight" @tap="flipDaily">重试本次日签</button>
-        <NavLink v-if="daily" class="btn primary" :to="destination('account', 'result', { id: daily.id })">查看日签</NavLink>
-        <NavLink v-if="daily" class="btn" :to="destination('account', 'journal-edit', { date: today, source: daily.id })">写入日记</NavLink>
-
-
-      </view>
+        <TarotReading v-if="daily && dailyCard" compact local-deck :drawn="[dailyCard]" :version="daily.version" :daily-text="daily.dailyText" :meanings="daily.sections.map(s=>s.content)" />
+        <text v-else-if="!checkingDaily && !dailyError && !pending" class="muted">轻触牌背翻开今天的日签，当天可以回看。</text>
+        <view v-if="dailyError" class="stack"><text class="muted small">{{ daily ? '当前显示已保存的日签。' : dailyError }}</text><button class="link" @tap="reloadDaily">重新读取日签</button></view>
+        <view v-if="dailyRetry || daily" class="actions">
+          <button v-if="dailyRetry" class="btn" :disabled="dailyLocked" @tap="flipDaily">重试本次日签</button>
+          <NavLink v-if="daily" class="btn primary" :to="destination('account', 'result', { id: daily.id })">回看日签记录</NavLink>
+          <NavLink v-if="daily" class="link" :to="destination('ai', 'new', { role: 'tarot', source: daily.id })">继续问这张牌</NavLink>
+          <NavLink v-if="daily" class="btn" :to="destination('account', 'journal-edit', { date: today, source: daily.id })">写入日记</NavLink>
+        </view>
+      </ResultCardFrame>
     </view>
 
     <view v-else class="deck-library">
@@ -569,20 +605,20 @@ function closeCard() {
       </view>
       <view :key="family + cardKeyword" class="tarot-gallery desktop-list-scroll" tabindex="0" aria-label="牌面列表">
         <button v-for="card in searchableCards" :key="card.index" class="tarot-gallery-card" role="button" tabindex="0" @keydown.enter.prevent="inspected = { index: card.index }" @keydown.space.prevent="inspected = { index: card.index }" aria-haspopup="dialog" @tap="inspected = { index: card.index }">
-          <TarotCardArt :index="card.index" decorative lazy />
+          <TarotCardArt :index="card.index" local-deck decorative lazy />
           <text>{{ card.name }}</text>
         </button>
         <text v-if="!searchableCards.length" class="muted">没有找到这张牌。</text>
       </view>
     </view>
 
-    <TarotCardDialog v-if="inspected" :index="inspected.index" :orientation="inspected.orientation"
+    <TarotCardDialog v-if="inspected" :index="inspected.index" :orientation="inspected.orientation" local-deck
       :return-label="view === 'daily' ? '返回今日一张' : '返回牌义图鉴'" @close="closeCard" />
 
     <ModalLayer v-if="flight" label="塔罗翻牌" skip-history @close="dismissFlip">
     <view
       class="tarot-reveal"
-      :class="{ 'without-motion': reduceMotion || skipTurn }"
+      :class="{ 'without-motion': reduceMotion || skipTurn, 'daily-reveal': view === 'daily' }"
       :style="flight.style"
       role="dialog"
       aria-modal="true"
@@ -594,7 +630,7 @@ function closeCard() {
           <view class="tarot-turn" :class="{ 'is-turned': turned }">
             <view class="tarot-flight-side tarot-flight-back"><TarotCardArt decorative /></view>
             <view v-if="flight.card" class="tarot-flight-side tarot-flight-face">
-              <TarotCardArt :index="flight.card.index" :reversed="flight.card.reversed" decorative @ready="turnWhenReady" />
+              <TarotCardArt :index="flight.card.index" :reversed="flight.card.reversed" local-deck decorative @ready="turnWhenReady" />
             </view>
           </view>
         </view>
@@ -603,8 +639,12 @@ function closeCard() {
         <template v-if="revealComplete && flight.card">
           <text class="gold small">{{ flight.card.position }} · {{ orientation(flight.card) }}</text>
           <text class="tarot-reveal-name">{{ cardName(flight.card.index) }}</text>
+          <view v-if="view === 'daily' && daily?.dailyText" class="reveal-daily-text">
+            <text>{{ daily.dailyText.insight }}</text>
+            <text class="gold">小行动 · {{ daily.dailyText.action }}</text>
+          </view>
           <button class="btn primary" @tap="closeReveal">
-            {{ finished ? '查看完整解读' : view === 'daily' ? '收下今日牌' : '继续抽牌' }}
+            {{ finished ? '查看完整解读' : view === 'daily' ? '查看今日解读' : '继续抽牌' }}
           </button>
         </template>
         <template v-else>
@@ -676,7 +716,7 @@ function closeCard() {
 .tarot-deck {
   position: relative;
   width: 100%;
-  max-width: 540px;
+  max-width: 700px;
   height: var(--fan-height);
   isolation: isolate;
 }
@@ -711,7 +751,7 @@ function closeCard() {
 .tarot-slot-image { position: relative; filter: brightness(1.12); display: block; width: 100%; height: 100%; border-radius: inherit; }
 .reduced-motion .tarot-slot { transition: none; }
 .tarot-slot::after, .tarot-daily-card::after { border: none; }
-.tarot-slot:disabled, .tarot-daily-card:disabled { opacity: 1; }
+.tarot-slot:disabled { opacity: 1; }
 .tarot-slot:active:not(:disabled), .tarot-slot:focus-visible {
   transform: translateX(-50%) rotate(var(--arc-angle)) translateY(calc(0px - var(--fan-radius) - 9px));
   filter: brightness(1.17);
@@ -755,9 +795,12 @@ function closeCard() {
   background: #27172d75;
 }
 .tarot-stage-actions { display: flex; align-items: center; justify-content: center; gap: 16px; min-height: 32px; }
-.tarot-experience .tarot-daily { width: min(100%, 800px); margin: 0 auto; padding: 28px; gap: 16px; }
-.tarot-daily-card { width: 150px; box-shadow: 0 8px 18px #12081775, 0 0 0 1px #d6ae6b85; }
-.tarot-daily-actions { justify-content: center; }
+.tarot-daily { width: min(100%, 800px); margin: 0 auto; --result-media-width: 120px; --result-media-mobile: 65px; }
+.tarot-daily-card { width: 100%; margin: 0; box-shadow: 0 0 0 1px var(--gilt-edge); }
+.tarot-daily-card:active, .tarot-daily-card.is-selected { box-shadow: 0 0 0 2px var(--gilt-edge-active); }
+/* #ifdef H5 */
+.tarot-daily-card:focus-visible { outline: 2px solid var(--gilt-edge-active); outline-offset: 3px; }
+/* #endif */
 .deck-library { display: grid; gap: 16px; align-items: start; }
 @media (min-width: 768px) {
   .deck-library { grid-template-columns: minmax(215px,.7fr) minmax(0,2.5fr); }
@@ -830,6 +873,9 @@ function closeCard() {
 }
 .tarot-reveal-name { font: 600 clamp(24px, 4vw, 37px)/1.2 var(--serif); color: #fff1dc; text-shadow: 0 4px 14px #0c0613; }
 .tarot-reveal-copy .btn { margin-top: 6px; }
+.daily-reveal .tarot-reveal-anchor { top: 36%; }
+.daily-reveal .tarot-reveal-copy { top: calc(36% + var(--reveal-height) / 2 + 12px); }
+.reveal-daily-text { display: grid; gap: 4px; max-width: 470px; font-size: 14px; line-height: 1.45; }
 .without-motion, .without-motion .tarot-flight { animation: none; }
 .without-motion .tarot-turn { transition: none; }
 @media (prefers-reduced-motion: reduce) {
@@ -852,7 +898,6 @@ function closeCard() {
   .settings-title { font-size: 20px; }
   .settings-done { display: block; width: 100%; }
   .tarot-experience .tarot-stage { padding: 18px 12px 10px; }
-  .tarot-experience .tarot-daily { padding: 20px 16px; }
   .tarot-stage { padding-inline: 10px; }
   .tarot-gallery { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 9px; }
   .tarot-gallery-card { padding: 6px; font-size: 13px; }

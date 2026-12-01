@@ -1,9 +1,11 @@
 from datetime import date as calendar_date
+from datetime import timedelta
+from hashlib import sha256
 from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter
-from pydantic import BaseModel, StringConstraints, field_validator, model_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.dialects.mysql import insert
 
@@ -11,7 +13,8 @@ from app.accounts.auth import Member
 from app.accounts.models import AccountFavorite, BirthProfile
 from app.core.db import DbSession, utc_now
 from app.core.errors import ApiError
-from app.readings.fortune import FortunePeriod
+from app.readings.bazi import validate_zone
+from app.readings.fortune import FortunePeriod, window
 from app.readings.models import Reading
 from app.readings.router import Sign
 from app.readings.rules import light_catalog
@@ -27,6 +30,8 @@ class FavoriteTarget(BaseModel):
     view: Literal["calendar", "star", "perpetual", "almanac", "auspicious", "terms", "fortune", "personal"] | None = None
     date: calendar_date | None = None
     period: FortunePeriod | None = None
+    revision: Annotated[int, Field(ge=1, le=999999)] | None = None
+    timezone: Annotated[str, StringConstraints(max_length=64)] | None = None
 
     @field_validator("period")
     @classmethod
@@ -52,13 +57,26 @@ class FavoriteTarget(BaseModel):
             valid = False
         if not valid or (self.period is not None and (self.category != "fortune" or self.view != "fortune")):
             raise ValueError("此收藏目标无效。")
+        if self.revision is not None or self.timezone is not None:
+            if self.view != "fortune" or self.revision is None or not self.timezone or self.date is None:
+                raise ValueError("运势版次收藏需包含周期起日与时区。")
+            validate_zone(self.timezone)
+            if not 1901 <= self.date.year <= 2099:
+                raise ValueError("运势日期超出支持范围。")
+            period = self.period or "today"
+            anchor = self.date - timedelta(days=1) if period == "tomorrow" else self.date
+            if window(anchor, period)[1] != self.date:
+                raise ValueError("运势收藏日期应为周期起日。")
         return self
 
     @property
     def key(self) -> str:
         if self.topic:
             return "topic:" + self.topic
-        return ":".join(str(value) for value in (self.view, self.date, self.id, self.sign, self.period) if value is not None)
+        key = ":".join(str(value) for value in (self.view, self.date, self.id, self.sign, self.period) if value is not None)
+        if self.revision is not None:
+            return "edition:" + sha256(f"{key}:{self.revision}:{self.timezone}".encode()).hexdigest()
+        return key
 
 
 class FavoriteChange(BaseModel):

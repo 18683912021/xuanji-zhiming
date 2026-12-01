@@ -125,8 +125,8 @@ def make_snapshot(
         config["members"] = [
             {"name": member["name"], "birth_snapshot": member["birth"],
              **{key: member["chart"][key] for key in (
-                 "timezone", "time_precision", "latitude", "longitude", "place", "utc",
-             )}}
+                 "timezone", "time_precision", "latitude", "longitude", "place", "utc", "place_source",
+             ) if key in member["chart"]}}
             for member in result["members"]
         ]
         source("calculation", "pyephemera 星历库", "本命星体、宫头与指定时刻的地心黄经。", result["natal_version"])
@@ -148,6 +148,8 @@ def make_snapshot(
                       time_precision=result["time_precision"], ayanamsa=result["ayanamsa"],
                       node_type=result["node_type"], place=result["place"], frame=result["frame"], profile_id=request.get("profile_id"),
                       **{key: request[key] for key in ("latitude", "longitude", "zodiac", "house_system", "orb", "extras")})
+        if "place_source" in result:
+            config["place_source"] = result["place_source"]
         if result["mode"] == "date":
             summary = "出生日期盘 · 日内黄经范围"
             fact("取样起点（UTC）", "/utc_start", result["utc_start"])
@@ -156,16 +158,30 @@ def make_snapshot(
                 span = planet["range"]
                 fact(planet["name"], f"/planets/{i}/range", f"{span['from']:.3f}° 至 {span['to']:.3f}°")
         else:
-            summary = f"上升点 {result['ascendant']:.2f}°"
+            ascendant = result["ascendant"]
+            summary = f"上升点 {ascendant:.2f}°" if ascendant is not None else "西洋本命盘 · 地心星体"
             fact("出生时刻（UTC）", "/utc", result["utc"])
-            fact("上升点", "/ascendant", summary)
+            if ascendant is not None:
+                fact("上升点", "/ascendant", summary)
             for i, planet in enumerate(result["planets"]):
-                fact(planet["name"], f"/planets/{i}", f"{planet['longitude']:.2f}° · 第 {planet['house']} 宫")
+                position = f"{planet['longitude']:.2f}°"
+                if planet["house"] is not None:
+                    position += f" · 第 {planet['house']} 宫"
+                fact(planet["name"], f"/planets/{i}", position)
+    elif kind == "astro-period":
+        input_source = "出生档案" if result["subject"]["kind"] == "profile" else "本命盘快照"
+        source("calculation", "pyephemera 星历库", result["scope"], result["ephemeris_version"])
+        source("editorial", "玄机知命行运主题", "按本命星体和相位给出观察主题及行动建议。")
+        config.update(**{key: result[key] for key in ("subject", "date", "period", "timezone", "utc_start", "utc_end")})
+        summary = result["summary"]
+        for index, event in enumerate(result["events"]):
+            fact(event["transit_name"] + " · " + event["name"], f"/events/{index}", event["exact_at"])
     elif kind == "astro-transit":
-        input_source = "所选天象时刻与本命盘快照" if result["natal_id"] else "所选天象时刻"
+        has_natal = result.get("natal") is not None
+        input_source = "所选天象时刻与本命盘快照" if has_natal else "所选天象时刻"
         source("calculation", "pyephemera 星历库", "行运与本命盘采用一致黄道制。相位按最短角距取值，精确时刻以区间求根。")
         config.update(**{key: result[key] for key in ("natal_id", "natal_version", "timezone", "local", "utc", "zodiac", "orb", "days")})
-        summary = result["local"][:16] + " · " + (f"{len(result['active'])} 组当前相位" if result["natal_id"] else "实时天象")
+        summary = result["local"][:16] + " · " + (f"{len(result['active'])} 组当前相位" if has_natal else "实时天象")
         fact("目标时刻（UTC）", "/utc", result["utc"])
         for index, aspect in enumerate(result["active"][:12]):
             fact(aspect["name"], f"/active/{index}", f"实际角距 {aspect['separation']:.4f}° · 偏差 {aspect['orb']:.4f}°")
@@ -189,6 +205,11 @@ def make_snapshot(
         source("editorial", "玄机知命塔罗牌义与牌位文案", "按本次牌和牌位作象征性解读。")
         if kind == "daily":
             config.update(date=request["date"], time_precision="day")
+            if daily_text := result.get("daily_text"):
+                config["content_version"] = daily_text["version"]
+                source("editorial", "玄机知命每日塔罗", "按本次牌义、牌组和方向提供启发与行动。", daily_text["version"])
+                fact("今日启发", "/daily_text/insight", daily_text["insight"])
+                fact("小行动", "/daily_text/action", daily_text["action"])
         else:
             config["spread"] = result["spread"]["name"]
         cards = [f"{card['name']} · {'逆位' if card['reversed'] else '正位'}" for card in result["cards"]]
@@ -254,8 +275,10 @@ def make_snapshot(
     else:
         input_source = "本人梦境与醒后感受"
         source("user", "本人填写", "保存梦境与醒后感受。", None)
-        summary = "醒来的感受 · " + result["mood"]
-        fact("醒后感受", "/mood", result["mood"])
+        summary = "私人梦境记录"
+        if result.get("mood"):
+            summary = "醒来的感受 · " + result["mood"]
+            fact("醒后感受", "/mood", result["mood"])
         if result.get("topic"):
             fact("本人所选主题", "/topic", result["topic"])
 

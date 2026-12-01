@@ -2,8 +2,9 @@ import { api } from '../../shared/api'
 import { dateKey, localStore } from '../../shared/storage'
 
 export interface CalendarSource { name: string; url: string; version?: string; reference?: string }
+type HolidaySource = CalendarSource & { year: number }
 export interface AstronomicalEvent {
-  id: string; kind: 'phase' | 'term'; name: string; utc: string; local: string; date: string
+  id: string; kind: 'phase' | 'term' | 'aspect' | 'station' | 'ingress'; name: string; utc: string; local: string; date: string
   precision: string; source: CalendarSource
 }
 interface CalendarDate {
@@ -17,12 +18,14 @@ interface CalendarDate {
 export interface CalendarDetail extends CalendarDate {
   events: AstronomicalEvent[]
   holiday_source: CalendarSource | null
+  holiday_sources: HolidaySource[]
   lunar_source: CalendarSource
   moon_phase: { name: string; illumination: number; elongation: number; sample: string; timezone: string; basis: 'local_noon' }
 }
 export interface CalendarMonth {
   month: string; timezone: string; days: CalendarDate[]; events: AstronomicalEvent[]
   holiday_source: CalendarSource | null
+  holiday_sources: HolidaySource[]
 }
 
 export const zoneOptions = [
@@ -49,7 +52,7 @@ export function dateInZone(zone: string, instant = new Date()) {
 }
 
 export function astronomicalEventDate(id: string | undefined, zone: string) {
-  const parts = /^(?:phase|term)-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/.exec(id || '')
+  const parts = /^(?:phase|term|aspect|station|ingress)-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z(?:-[a-z0-9-]+)?$/.exec(id || '')
   if (!parts) return
   const instant = new Date(parts[1] + '-' + parts[2] + '-' + parts[3] + 'T' + parts[4] + ':' + parts[5] + ':' + parts[6] + 'Z')
   if (Number.isFinite(instant.getTime())) return dateInZone(zone, instant)
@@ -58,11 +61,11 @@ export function astronomicalEventDate(id: string | undefined, zone: string) {
 export const calendarSelection = localStore<{ date?: string; timezone: string }>('calendar-selection', { timezone: 'Asia/Shanghai' })
 
 export function fetchCalendarDetail(date: string, zone: string) {
-  return api<CalendarDetail>('/calendar/day?day=' + date + '&timezone=' + encodeURIComponent(zone))
+  return api<CalendarDetail>('/calendar/day?timeline=true&day=' + date + '&timezone=' + encodeURIComponent(zone))
 }
 
 export function fetchCalendarMonth(date: string, zone: string) {
-  return api<CalendarMonth>('/calendar/month?year=' + date.slice(0, 4) + '&month=' + date.slice(5, 7) + '&timezone=' + encodeURIComponent(zone))
+  return api<CalendarMonth>('/calendar/month?timeline=true&year=' + date.slice(0, 4) + '&month=' + date.slice(5, 7) + '&timezone=' + encodeURIComponent(zone))
 }
 
 export function fetchCalendarTerms(year: string, zone: string) {

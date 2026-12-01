@@ -22,6 +22,7 @@ const showingSource = ref(false)
   <DetailDialog v-if="showingSource" title="签文出处" category="占卜问签" return-label="返回签文" @close="showingSource = false">
     <view class="stack">
       <text class="gold">{{ result.source }}</text>
+      <text>摇签筒、按签号读签文的形式取自民间抽签习俗。</text>
       <text v-if="result.library_version">签库版本 {{ result.library_version }} · {{ result.id }}</text>
       <text v-if="result.pool_label && !sample">本次从{{ result.pool_label }}签库的 {{ result.candidate_count }} 条候选中抽取。</text>
       <text>签文及释义用于观察当下处境，给自己留下一条可以继续追问的线索。</text>

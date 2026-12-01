@@ -1,3 +1,4 @@
+import type { PlaceSource } from './chartBirth'
 import { destination } from '../../shared/navigation'
 import type { NatalResult } from './astro'
 
@@ -14,6 +15,12 @@ export const advancedMethods = [
 ] as const
 
 export type AdvancedMethod = typeof advancedMethods[number]['value']
+export const advancedGroups: { label: string; icon: string; methods: AdvancedMethod[] }[] = [
+  { label: '关系组合盘', icon: 'match', methods: ['composite'] },
+  { label: '人生阶段与年度主题', icon: 'chart', methods: ['secondary', 'tertiary', 'solar-arc', 'firdaria', 'profection'] },
+  { label: '查看日月返照', icon: 'today', methods: ['solar-return', 'lunar-return'] },
+  { label: '换地点看星盘', icon: 'explore', methods: ['relocation'] },
+]
 export const advancedDestination = (method?: AdvancedMethod, id?: string, second?: string) =>
   destination('charts', 'advanced', { method, id, second })
 
@@ -40,7 +47,7 @@ export interface AdvancedResult {
   settings: {
     target_date: string | null; house_system: string; zodiac: string; orb: number; node_type: string
     extras: boolean
-    location: { place: string; latitude: number; longitude: number; timezone: string } | null
+    location: { place: string; latitude: number; longitude: number; timezone: string; place_source?: PlaceSource } | null
   }
   details: {
     tie_points?: string[]

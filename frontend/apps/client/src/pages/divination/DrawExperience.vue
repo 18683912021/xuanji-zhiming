@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import CastReading from '../../features/divination/CastReading.vue'
 import BookPage from '../../features/divination/BookPage.vue'
 import DiceBoard from '../../features/divination/DiceBoard.vue'
 import { divinationDrafts } from '../../features/divination/draft'
@@ -31,6 +32,13 @@ let timer: ReturnType<typeof setTimeout> | undefined
 function stopMotion() { clearTimeout(timer); moving.value = false }
 watch(reduceMotion, enabled => { if (enabled) stopMotion() })
 onUnmounted(() => { alive = false; clearTimeout(timer) })
+
+function reveal() {
+  stopMotion()
+  if (uni.getWindowInfo().windowWidth < 768) void nextTick(() => {
+    if (alive && record.value) uni.pageScrollTo({ selector: '#draw-result', duration: 0 })
+  })
+}
 
 function storedQuestion(value: string) {
   divinationDrafts.write({ ...divinationDrafts.state.value, [props.kind]: {
@@ -106,7 +114,9 @@ async function draw(mode: 'new' | 'retry' | 'restore' = 'new') {
     record.value = item
     if (mode !== 'restore' && !reduceMotion.value) {
       moving.value = true
-      timer = setTimeout(stopMotion, 490)
+      timer = setTimeout(reveal, 490)
+    } else if (mode === 'new') {
+      reveal()
     }
   } catch (cause) {
     if (alive) error.value = apiMessage(cause)
@@ -142,7 +152,7 @@ async function favoritePage() {
             :placeholder="placeholder || '也可以先在心中默念'" :disabled="pending || moving || Boolean(liveAttempt && !liveAttempt.readingId)" />
         </view>
         <view v-if="pending" class="muted" role="status">{{ isDice ? '正在确定三个骰面…' : '正在抽取这一页…' }}</view>
-        <button v-else-if="moving" class="btn primary" @tap="stopMotion">跳过动画</button>
+        <button v-else-if="moving" class="btn primary" @tap="reveal">跳过动画</button>
         <template v-else-if="liveAttempt && !liveAttempt.readingId">
           <text class="muted">重试会读取这一轮的原结果。</text>
           <button class="btn primary" @tap="draw('retry')">{{ isDice ? '重试本次投掷' : '重试本次翻页' }}</button>
@@ -155,16 +165,15 @@ async function favoritePage() {
           </button>
         </template>
       </view>
-      <view class="panel stack draw-stage" aria-live="polite">
-        <DiceBoard v-if="isDice" :result="record?.dice" :moving="moving" />
-        <BookPage v-else :text="record?.summary" :turning="moving" :entry-id="record?.book?.entryId" />
-        <template v-if="record && !moving">
-          <text v-if="isDice" class="muted small">点击单枚骰子，查看这一面的依据。</text>
-          <view class="actions">
-            <button class="btn" @tap="go(target)">查看本次记录</button>
-            <button v-if="!isDice" class="btn" @tap="favoritePage">{{ favorite ? '取消收藏' : '收藏这一页' }}</button>
-          </view>
-        </template>
+      <view id="draw-result" aria-live="polite">
+        <CastReading v-if="record && !moving" :key="record.id" :reading="record">
+          <button class="btn primary" @tap="go(target)">查看本次记录</button>
+          <button v-if="!isDice" class="btn" @tap="favoritePage">{{ favorite ? '取消收藏' : '收藏这一页' }}</button>
+        </CastReading>
+        <view v-else class="panel stack draw-stage">
+          <DiceBoard v-if="isDice" :result="record?.dice" :moving="moving" />
+          <BookPage v-else :text="record?.summary" :turning="moving" :entry-id="record?.book?.entryId" />
+        </view>
       </view>
     </view>
   </view>

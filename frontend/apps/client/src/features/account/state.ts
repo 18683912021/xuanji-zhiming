@@ -3,6 +3,7 @@ import { ApiError, accountStore, api, apiMessage, identity, live, signOut, type 
 import { toast } from '../../shared/navigation'
 import { birthInput } from './birth'
 import { lunarDateToSolar } from '../charts/bazi'
+import { chartBirthInput, chartSite, type ChartBirth, type PlaceSource } from '../charts/chartBirth'
 import { dateKey, localStore, makeId, readStorage } from '../../shared/storage'
 
 export interface Account {
@@ -29,6 +30,8 @@ export interface BirthProfile {
   lunarBirth?: { date: string; leap: boolean }
   isDefault?: boolean
   longitude?: number
+  latitude?: number
+  placeSource?: PlaceSource
   currentCity: string
 }
 export interface JournalEntry {
@@ -123,7 +126,7 @@ export const shares = accountStore<SharedItem[]>('shares', [])
 export const feedback = accountStore<Feedback[]>('feedback', [])
 export const preferences = localStore('preferences', {
   sign: 'aries',
-  fortuneMode: 'sign',
+  fortuneMode: 'auto',
   reminders: true,
   messages: true,
   reducedMotion: false,
@@ -196,6 +199,7 @@ interface ApiProfile {
   }
   details: {
     relation?: string; gender?: string; city?: string; current_city?: string; longitude?: number | null
+    latitude?: number | null; place_source?: PlaceSource | null
     time_precision?: 'minute' | 'second' | null
   }
 }
@@ -215,7 +219,8 @@ function profileFromApi(value: ApiProfile): BirthProfile {
     date: lunarBirth ? lunarDateToSolar(lunarBirth.date, lunarBirth.leap) : date,
     lunarBirth,
     isDefault: value.is_default,
-    longitude: details.longitude ?? undefined,
+    longitude: details.longitude ?? undefined, latitude: details.latitude ?? undefined,
+    placeSource: details.place_source ?? undefined,
   }
 }
 
@@ -280,7 +285,7 @@ export async function saveBirthProfile(profile: BirthProfile) {
           preserveLunar ? 'lunar' : 'solar', preserveLunar ? lunar.leap : false, profile.occurrence,
         ),
         details: { relation: profile.relation, gender: profile.gender, city: profile.city,
-          current_city: profile.currentCity, longitude: profile.longitude,
+          current_city: profile.currentCity, longitude: profile.longitude, latitude: profile.latitude, place_source: profile.placeSource,
           time_precision: profile.time ? (profile.time.length > 5 ? 'second' : 'minute') : undefined },
       },
     })
@@ -294,6 +299,24 @@ export async function saveBirthProfile(profile: BirthProfile) {
       : [item, ...records])
   }
   return item
+}
+
+export async function saveChartBirth(profile: BirthProfile, draft: ChartBirth, updatePlace: boolean) {
+  const owner = identity.value?.id
+  const { birth, time_precision } = chartBirthInput(profile, draft)
+  const point = chartSite(draft.site)
+  const result = await api<ApiProfile>('/me/profiles/' + profile.id + '/birth-settings', {
+    method: 'PUT',
+    body: {
+      birth_time: birth.birth_time, fold: birth.fold, time_precision,
+      location: updatePlace ? { place: draft.site.place.trim(), ...point, timezone: birth.timezone } : undefined,
+    },
+  })
+  if (identity.value?.id !== owner) throw new Error('当前账号已切换，请重新打开档案。')
+  profileRequest = undefined
+  const saved = profileFromApi(result)
+  profiles.write(profiles.state.value.map(item => item.id === saved.id ? saved : item))
+  return saved
 }
 
 export async function makeDefaultBirthProfile(id: string) {

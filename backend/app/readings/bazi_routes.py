@@ -8,13 +8,21 @@ from uuid import UUID
 from fastapi import APIRouter, Header
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
+from starlette.concurrency import run_in_threadpool
 
 from app.accounts.auth import Member
 from app.accounts.models import BirthProfile
 from app.core.db import DbSession
 from app.core.errors import ApiError
 from app.readings.bazi import TERM_ZONE, BirthInput, build_bazi
-from app.readings.bazi_study import SCENES, VERSION, build_study, term_year
+from app.readings.bazi_study import (
+    MAX_RELATION_MEMBERS,
+    RELATION_VERSION,
+    SCENES,
+    VERSION,
+    build_study,
+    term_year,
+)
 from app.readings.models import Reading
 from app.readings.router import ReadingOut, check_replay, owned_reading, save_reading
 
@@ -27,7 +35,7 @@ EXAMPLES = {
 
 
 class StudyInput(BaseModel):
-    members: Annotated[list[str], Field(min_length=1)]
+    members: Annotated[list[str], Field(min_length=1, max_length=MAX_RELATION_MEMBERS)]
     chapter: Literal["natal", "decade", "annual", "relations"] = "natal"
     year: Annotated[int, Field(ge=1900, le=2199)] | None = None
     cycle: str | None = None
@@ -154,8 +162,8 @@ async def study(
             row = lookup[k]
             gender = {"男": "male", "女": "female"}.get(row.details.get("gender"))
             members.append(
-                member_chart(
-                    k, row.name, row.birth, gender, row.details.get("time_precision"), opts
+                await run_in_threadpool(
+                    member_chart, k, row.name, row.birth, gender, row.details.get("time_precision"), opts
                 )
             )
     now = datetime.now(TERM_ZONE).replace(tzinfo=None)
@@ -168,12 +176,13 @@ async def study(
         ),
         None,
     )
+    version = RELATION_VERSION if opts.chapter == "relations" else VERSION
     data = [
-        VERSION,
+        version,
         members,
         source,
-        term_year(now) if year is None and opts.chapter == "annual" else None,
-        active if opts.chapter == "decade" else None,
+        term_year(now) if opts.chapter == "annual" else None,
+        active if opts.chapter == "decade" or (opts.chapter == "annual" and year in (None, term_year(now))) else None,
     ]
     legacy_key = hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     return await save_reading(
@@ -182,7 +191,7 @@ async def study(
         "bazi-study",
         key or legacy_key,
         source,
-        VERSION,
+        version,
         lambda: build_study(members, opts.chapter, year, cycle, scene, now),
         context={"source_reading_id": source["source_id"]},
     )

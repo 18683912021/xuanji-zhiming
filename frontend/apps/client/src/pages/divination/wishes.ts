@@ -1,4 +1,5 @@
-import { api, identity, live } from '../../shared/api'
+import { shallowRef, watch } from 'vue'
+import { api, ApiError, identity, live } from '../../shared/api'
 import { localStore } from '../../shared/storage'
 import type { CalendarSource } from '../../features/calendar/astronomy'
 
@@ -45,10 +46,10 @@ export function getWishTimes(star: Star, timing: WishTiming) {
 }
 
 const limit = 20
-export async function listWishes(offset = 0) {
+export async function listWishes(offset = 0, day = '') {
   const items = live
-    ? await api<Wish[]>('/me/wishes?limit=' + limit + '&offset=' + offset)
-    : offlineWishes.state.value.slice(offset, offset + limit)
+    ? await api<Wish[]>('/me/wishes?limit=' + limit + '&offset=' + offset + (day ? '&day=' + day : ''))
+    : offlineWishes.state.value.filter(item => !day || item.timing.day === day).slice(offset, offset + limit)
   return { items, more: items.length === limit }
 }
 
@@ -66,4 +67,26 @@ export async function deleteWish(id: string) {
   if (live) return api('/me/wishes/' + id, { method: 'DELETE' })
   if (!offlineWishes.write(offlineWishes.state.value.filter(item => item.id !== id)))
     throw Error('Local wish delete failed')
+}
+
+export const pendingWish = shallowRef<{ id: string; input: WishInput } | null>(null)
+watch(() => identity.value?.id, () => { pendingWish.value = null }, { flush: 'sync' })
+
+type Prayer = { day: string; joined_at: string | null }
+const localPrayer = localStore<Prayer | null>('wish-prayer', null)
+const prayerDay = () => new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10)
+
+export async function getPrayer(): Promise<Prayer> {
+  if (live) return api<Prayer>('/me/wishes/prayer')
+  const day = prayerDay()
+  return localPrayer.state.value?.day === day ? localPrayer.state.value : { day, joined_at: null }
+}
+
+export async function joinPrayer(): Promise<Prayer> {
+  if (live) return api<Prayer>('/me/wishes/prayer', { method: 'PUT' })
+  const current = await getPrayer()
+  if (current.joined_at) return current
+  const value = { ...current, joined_at: new Date().toISOString() }
+  if (!localPrayer.write(value)) throw new ApiError(0, 'wish_storage', '暂时无法保存点灯状态，请重试。')
+  return value
 }

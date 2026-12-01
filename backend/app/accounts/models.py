@@ -141,6 +141,14 @@ class PrivateWish(Base):
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
 
 
+class WishPrayer(Base):
+    __tablename__ = "wish_prayers"
+
+    account_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True)
+    day: Mapped[date] = mapped_column(primary_key=True)
+    joined_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
+
+
 class EmailChallenge(Base):
     __tablename__ = "email_challenges"
 

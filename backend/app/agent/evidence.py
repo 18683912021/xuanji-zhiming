@@ -112,6 +112,10 @@ def reading_snapshot(reading, dream_context: dict | None = None) -> tuple[dict, 
         listed(clean.get("cards"), "/cards",
                lambda item: item["position"] + " · " + item["name"] + ("逆位" if item["reversed"] else "正位"))
         fact("/spread", "本次牌阵", clean.get("spread"))
+        if daily_text := result.get("daily_text"):
+            clean["daily_text"] = select(daily_text, ("version", "insight", "action"))
+            fact("/daily_text/insight", "今日启发", daily_text.get("insight"))
+            fact("/daily_text/action", "今日小行动", daily_text.get("action"))
     elif kind == "liuyao":
         clean = select(result, ("hexagram", "changed_hexagram", "moving_lines", "lines", "coins"))
         fact("/hexagram", "本卦", clean.get("hexagram"))

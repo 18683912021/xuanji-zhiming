@@ -8,6 +8,8 @@ import { refreshPersonal } from './state'
 import { refreshFavorites } from './favorites'
 import { refreshCalendarEvents } from '../calendar/events'
 import { profileReturnFields } from './profileFlow'
+import { resultOrigin } from '../divination/resultSummary'
+import { benefitContext } from '../commerce/benefitFlow'
 
 export const minPasswordLength = 8
 export const usernamePattern = /^[a-z][a-z0-9_]{2,23}$/i
@@ -16,6 +18,7 @@ export const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 type ResumeDraft = { kind: 'save-reading' } | { kind: 'note'; text: string }
   | { kind: 'journal'; title: string; text: string; date: string }
   | { kind: 'dream-review'; clues: DreamContext }
+  | { kind: 'ai-first'; text: string }
   | { kind: 'feedback'; category: string; text: string; includePlatform: boolean }
 
 let pendingDraft: { key: string; value: ResumeDraft } | undefined
@@ -74,13 +77,13 @@ export function finishAuth(query: Query, moved?: string | null, lostReading = fa
   if (next === 'wishes') return go(destination('divination', 'wishes'), 'replace')
   if (next === 'commerce') {
     const view = nextView && ['member', 'wallet', 'referral'].includes(nextView) ? nextView : undefined
-    return go(destination('commerce', view), 'replace')
+    return go(destination('commerce', view, benefitContext(query)), 'replace')
   }
   if (next === 'ai') {
     const view = nextView && aiViews.has(nextView) ? nextView : 'new'
-    return go(destination('ai', view, { id: handoffId, role, source: handoffSource, profile, report }), 'replace')
+    return go(destination('ai', view, { id: handoffId, role, source: handoffSource, profile, report, resume: view === 'new' ? resume : undefined }), 'replace')
   }
   const view = nextView && accountViews.has(nextView) ? nextView : undefined
   const fallback = lostReading && (view === 'result' || view === 'share-preview') ? 'records' : view
-  return go(destination('account', fallback, { id: handoffId, source: handoffSource, date, resume, kind, report }), 'replace')
+  return go(destination('account', fallback, { id: handoffId, source: handoffSource, date, resume, kind, report, from: view === 'result' ? resultOrigin(query.from) : undefined }), 'replace')
 }

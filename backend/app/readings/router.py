@@ -1,9 +1,11 @@
 import hmac
 from collections.abc import Callable
 from datetime import date, datetime, time, timedelta
+from hashlib import sha256
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
+from anyio import CapacityLimiter, to_thread
 from fastapi import APIRouter, Header, Query, Response
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from sqlalchemy import and_, case, func, or_, select
@@ -19,7 +21,17 @@ from app.readings import personality, rules
 from app.readings.advanced_astro import VERSION as ADVANCED_ASTRO_VERSION
 from app.readings.advanced_astro import AdvancedInput, build_advanced
 from app.readings.astro import NATAL_VERSION as ASTRO_VERSION
-from app.readings.astro import AstroInput, SunSignInput, build_astro, build_sun_sign
+from app.readings.astro import (
+    AstroInput,
+    SunSignInput,
+    build_astro,
+    build_sun_sign,
+    natal_example_input,
+)
+from app.readings.astro_period import VERSION as PERIOD_VERSION
+from app.readings.astro_period import PeriodInput, build_period
+from app.readings.astro_places import CATALOG_VERSION as PLACE_CATALOG_VERSION
+from app.readings.astro_places import search_places
 from app.readings.astro_transit import VERSION as TRANSIT_VERSION
 from app.readings.astro_transit import TransitInput, build_transit
 from app.readings.bazi import BAZI_VERSION, BirthInput, build_bazi, compare_pillars, validate_zone
@@ -30,6 +42,12 @@ from app.readings.liuyao import Topic, build_liuyao
 from app.readings.models import Reading
 from app.readings.oracle import VERSION as ORACLE_VERSION
 from app.readings.oracle import OracleTopic, draw_oracle
+from app.readings.personal_daily import (
+    PersonalDayInput,
+    example_day,
+    profile_day,
+    profile_natal_input,
+)
 from app.readings.snapshots import ReadingSnapshot, make_snapshot
 from app.readings.synastry import VERSION as SYNASTRY_VERSION
 from app.readings.synastry import SynastryInput, build_synastry
@@ -56,7 +74,7 @@ type Sign = Literal[
     "pisces",
 ]
 type ReadingKind = Literal[
-    "bazi", "match-bazi", "bazi-study", "astro", "astro-transit", "match-astro", "advanced-astro",
+    "bazi", "match-bazi", "bazi-study", "astro", "astro-transit", "astro-period", "match-astro", "advanced-astro",
     "tarot", "daily", "oracle", "liuyao", "dice", "book", "dream", "ziwei", "mbti"
 ]
 type TarotSpread = Literal["single", "timeline", "relationship", "choices", "review"]
@@ -68,6 +86,7 @@ READING_TITLES = {
     "dice": "星座骰子", "book": "答案之书", "dream": "梦境记录",
     "match-astro": "西洋比较盘",
     "astro-transit": "星盘行运",
+    "astro-period": "西洋个人行运",
     "ziwei": "紫微斗数",
     "mbti": "四维性格测验",
     "advanced-astro": "进阶星盘",
@@ -153,7 +172,8 @@ class BookInput(QuestionInput):
 
 class DreamInput(BaseModel):
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
-    mood: Literal["平静", "好奇", "紧张", "欣喜", "困惑"]
+    mood: Literal["平静", "好奇", "紧张", "欣喜", "困惑"] | None = None
+    intent: Literal["record", "review"] | None = None
     topic: Literal["日常", "关系", "工作学习", "反复出现", "其他"] | None = None
 
 
@@ -338,25 +358,27 @@ async def fortune(
     day: date | None = None,
     timezone: Annotated[str, Query(max_length=64)] = "Asia/Shanghai",
     period: FortunePeriod = "today",
+    revision: Annotated[int | None, Query(ge=1, le=999999)] = None,
 ) -> dict:
     try:
         zone = validate_zone(timezone)
     except ValueError as error:
         raise ApiError(422, "invalid_timezone", "请输入有效的 IANA 时区。") from error
     response.headers["Cache-Control"] = "no-store"
-    return fortune_for(sign, rules.zodiac(sign), rules.CATALOG_VERSION, period, day=day, timezone=zone, now=utc_now())
+    return fortune_for(sign, rules.zodiac(sign), rules.CATALOG_VERSION, period, day=day, timezone=zone, now=utc_now(), revision=revision)
 
 
 @catalog_router.get("/calendar/day")
 def calendar(
     day: date | None = None,
     timezone: Annotated[str, Query(max_length=64)] = "Asia/Shanghai",
+    timeline: bool = False,
 ) -> dict:
     local_day = local_date(timezone)
     target = day or local_day
     if not 1901 <= target.year <= 2099:
         raise ApiError(422, "unsupported_date", "历法查询范围为 1901 至 2099 年。")
-    return calendar_detail(target, validate_zone(timezone))
+    return calendar_detail(target, validate_zone(timezone), timeline)
 
 
 @catalog_router.get("/calendar/month")
@@ -364,12 +386,13 @@ def astronomical_calendar_month(
     year: Annotated[int, Query(ge=1901, le=2099)],
     month: Annotated[int, Query(ge=1, le=12)],
     timezone: Annotated[str, Query(max_length=64)] = "Asia/Shanghai",
+    timeline: bool = False,
 ) -> dict:
     try:
         zone = validate_zone(timezone)
     except ValueError as error:
         raise ApiError(422, "invalid_timezone", "请输入有效的 IANA 时区。") from error
-    return calendar_month(year, month, zone)
+    return calendar_month(year, month, zone, timeline)
 
 
 @catalog_router.get("/calendar/terms")
@@ -457,7 +480,8 @@ async def daily_tarot(
     def calculate():
         if day is not None and day != today:
             raise ApiError(409, "daily_date_changed", "该日期已结束且未生成日签，请查看今天的日签。")
-        return rules.draw_tarot("single", daily=True)
+        result = rules.draw_tarot("single", daily=True)
+        return {**result, "daily_text": rules.daily_tarot_text(result["cards"][0])}
 
     return await save_reading(
         db,
@@ -630,6 +654,11 @@ async def bazi_pair(
 @router.post("/match-astro")
 async def match_astro(payload: SynastryInput, key: RequestKey, db: DbSession, account: Member) -> ReadingOut:
     source = payload.model_dump(mode="json")
+    for member in (source["first"], source["second"], source.get("location")):
+        if member:
+            for field in ("birth", "time_precision", "place_source"):
+                if member.get(field) is None:
+                    member.pop(field, None)
     existing = await db.scalar(select(Reading).where(
         Reading.account_id == account.id, Reading.kind == "match-astro", Reading.idempotency_key == key,
     ))
@@ -647,16 +676,26 @@ async def match_astro(payload: SynastryInput, key: RequestKey, db: DbSession, ac
     )
 
 
-@router.post("/astro")
-async def astro(payload: AstroInput, key: RequestKey, db: DbSession, account: Actor) -> ReadingOut:
+async def check_astro_profile(payload: AstroInput, db: DbSession, account: Account) -> None:
     if payload.profile_id is not None and not await db.scalar(select(BirthProfile.id).where(
         BirthProfile.id == payload.profile_id, BirthProfile.account_id == account.id,
     )):
         raise ApiError(404, "profile_not_found", "这份出生档案不存在。")
+
+
+@router.post("/astro/preview")
+async def preview_astro(payload: AstroInput, db: DbSession, account: Actor) -> dict:
+    await check_astro_profile(payload, db, account)
+    return await run_in_threadpool(build_astro, payload)
+
+
+@router.post("/astro")
+async def astro(payload: AstroInput, key: RequestKey, db: DbSession, account: Actor) -> ReadingOut:
+    await check_astro_profile(payload, db, account)
     source = payload.model_dump(mode="json")
     if payload.time_precision is None:
         source.pop("time_precision")
-    for option in ("node_type", "place", "profile_id"):
+    for option in ("node_type", "place", "profile_id", "place_source", "planets_only"):
         if option not in payload.model_fields_set:
             source.pop(option)
     return await save_reading(
@@ -675,6 +714,11 @@ async def advanced_astro(
     payload: AdvancedInput, key: RequestKey, db: DbSession, account: Member,
 ) -> ReadingOut:
     source = payload.model_dump(mode="json")
+    for member in (source["first"], source["second"], source.get("location")):
+        if member:
+            for field in ("birth", "time_precision", "place_source"):
+                if member.get(field) is None:
+                    member.pop(field, None)
     existing = await db.scalar(select(Reading).where(
         Reading.account_id == account.id, Reading.kind == "advanced-astro",
         Reading.idempotency_key == key,
@@ -695,11 +739,91 @@ async def advanced_astro(
     )
 
 
+@catalog_router.get("/astro/places")
+def astro_places(q: Annotated[str, Query(max_length=80)] = "") -> dict:
+    return {"version": PLACE_CATALOG_VERSION, "items": search_places(q)}
+
+
 @catalog_router.get("/astro/example")
 def natal_example() -> dict:
-    payload = AstroInput(birth=BirthInput(year=2000, month=1, day=1, birth_time=time(12), timezone="Europe/London"),
-                         latitude=51.5074, longitude=-0.1278, place="伦敦", time_precision="minute")
-    return build_astro(payload)
+    return build_astro(natal_example_input())
+
+
+@catalog_router.post("/personal-daily/example")
+def personal_day_example(payload: PersonalDayInput) -> dict:
+    return example_day(payload)
+
+
+@router.post("/personal-daily/{profile_id}/preview")
+async def personal_day_preview(payload: PersonalDayInput, profile_id: UUID, db: DbSession,
+                               account: Member) -> dict:
+    profile = await db.scalar(select(BirthProfile).where(
+        BirthProfile.id == profile_id, BirthProfile.account_id == account.id,
+    ))
+    if profile is None:
+        raise ApiError(404, "profile_not_found", "出生档案不存在或已删除。")
+    return await run_in_threadpool(profile_day, payload, profile.birth, profile.details or {})
+
+
+period_slots = CapacityLimiter(2)
+
+
+async def period_subject(payload: PeriodInput, db: DbSession, account: Account) -> tuple[dict, dict]:
+    if payload.natal_id:
+        reading = await owned_reading(db, account, payload.natal_id)
+        if reading.kind != "astro":
+            raise ApiError(422, "natal_reference_required", "请选择一份西洋本命盘。")
+        config = (reading.snapshot or {}).get("configuration", {})
+        return reading.result, {"kind": "natal", "id": str(reading.id), "name": reading.result.get("place") or "本命盘",
+                                "revision": str(reading.id), "profile_id": config.get("profile_id")}
+    if not payload.profile_id:
+        return natal_example(), {"kind": "sample", "name": "伦敦示例", "revision": ASTRO_VERSION}
+    profile = await db.scalar(select(BirthProfile).where(
+        BirthProfile.id == payload.profile_id, BirthProfile.account_id == account.id,
+    ))
+    if not profile:
+        raise ApiError(404, "profile_not_found", "出生档案不存在。")
+    config, location_basis = profile_natal_input(profile.birth, profile.details)
+    revision = sha256(repr((config.model_dump_json(), location_basis, profile.name)).encode()).hexdigest()
+    try:
+        natal = build_astro(config)
+    except ApiError as error:
+        if error.code not in ("high_latitude_house_system", "invalid_house_geometry"):
+            raise
+        natal = build_astro(config.model_copy(update={"planets_only": True, "latitude": None,
+                                                     "longitude": None, "place_source": None}))
+    return natal, {"kind": "profile", "id": str(profile.id), "name": profile.name, "revision": revision,
+                   "profile_id": str(profile.id)}
+
+
+@catalog_router.post("/personal-period/example")
+async def personal_period_example(payload: PeriodInput) -> dict:
+    subject = {"kind": "sample", "name": "伦敦示例", "revision": ASTRO_VERSION}
+    return await to_thread.run_sync(build_period, payload, natal_example(), subject, limiter=period_slots)
+
+
+@router.post("/astro-period/preview")
+async def preview_astro_period(payload: PeriodInput, db: DbSession, account: Actor) -> dict:
+    natal, subject = await period_subject(payload, db, account)
+    return await to_thread.run_sync(build_period, payload, natal, subject, limiter=period_slots)
+
+
+@router.post("/astro-period")
+async def save_astro_period(payload: PeriodInput, key: RequestKey, db: DbSession, account: Member) -> ReadingOut:
+    source = payload.model_dump(mode="json")
+    existing = await db.scalar(select(Reading).where(
+        Reading.account_id == account.id, Reading.kind == "astro-period", Reading.idempotency_key == key,
+    ))
+    if existing is not None:
+        return check_replay(existing, source)
+    if not (payload.profile_id or payload.natal_id):
+        raise ApiError(422, "period_source_required", "请使用自己的档案或本命盘保存。")
+    natal, subject = await period_subject(payload, db, account)
+    if payload.source_revision != subject["revision"]:
+        raise ApiError(409, "period_source_changed", "出生资料已更新，请重新读取本期再保存。")
+    result = await to_thread.run_sync(build_period, payload, natal, subject, limiter=period_slots)
+    return await save_reading(db, account, "astro-period", key, source, PERIOD_VERSION,
+                              lambda: result, saved=True)
 
 
 async def natal_reference(payload: TransitInput, db: DbSession, account: Account) -> Reading | None:
@@ -711,21 +835,32 @@ async def natal_reference(payload: TransitInput, db: DbSession, account: Account
     return reading
 
 
+async def transit_natal(payload: TransitInput, db: DbSession, account: Account):
+    if payload.natal_input is not None:
+        await check_astro_profile(payload.natal_input, db, account)
+    reference = await natal_reference(payload, db, account)
+    config = natal_example_input() if payload.sample_natal else payload.natal_input
+    if config is not None:
+        return await run_in_threadpool(build_astro, config), ASTRO_VERSION
+    return (reference.result, reference.rules_version) if reference else (None, None)
+
+
 @router.post("/astro-transit/preview")
 async def preview_transit(payload: TransitInput, db: DbSession, account: Actor) -> dict:
-    reference = await natal_reference(payload, db, account)
-    return await run_in_threadpool(build_transit, payload, reference.result if reference else None,
-                                   reference.rules_version if reference else None)
+    natal, version = await transit_natal(payload, db, account)
+    return await run_in_threadpool(build_transit, payload, natal, version)
 
 
 @router.post("/astro-transit")
 async def transit(payload: TransitInput, key: RequestKey, db: DbSession, account: Actor) -> ReadingOut:
     source = payload.model_dump(mode="json")
-    reference = await natal_reference(payload, db, account)
+    for option in ("natal_input", "sample_natal", "zodiac"):
+        if option not in payload.model_fields_set:
+            source.pop(option)
+    natal, version = await transit_natal(payload, db, account)
     return await save_reading(
         db, account, "astro-transit", key, source, TRANSIT_VERSION,
-        lambda: build_transit(payload, reference.result if reference else None,
-                              reference.rules_version if reference else None),
+        lambda: build_transit(payload, natal, version),
     )
 
 
@@ -808,6 +943,7 @@ async def dream(payload: DreamInput, key: RequestKey, db: DbSession, account: Ac
     return await save_reading(
         db, account, "dream", key, payload.model_dump(exclude_none=True), dream_rules.VERSION,
         lambda: dream_rules.organize_dream(payload.text, payload.mood, payload.topic),
+        saved=payload.intent is not None,
     )
 
 

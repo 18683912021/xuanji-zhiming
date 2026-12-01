@@ -51,7 +51,7 @@ async function start() {
     }
     const role = officialRoles.find(item => item.id === 'dream')!
     const chat = await newRemoteSession(role, props.reading.id, { ...clues })
-    if (identity.value?.id === owner) await go(destination('ai', 'chat', { id: chat.id }))
+    if (identity.value?.id === owner) await go(destination('ai', 'chat', { id: chat.id, firstDream: '1' }))
   } catch (cause) { error.value = apiMessage(cause) }
   finally { pending.value = false }
 }
@@ -65,6 +65,7 @@ defineExpose({ preview, restoreClues })
 <template>
   <view class="dream-review stack">
     <text class="panel-head">基础整理</text>
+    <text v-if="dream?.mood" class="muted small">本人填写的醒后感受 · {{ dream.mood }}</text>
     <text v-if="dream?.topic" class="muted small">本人所选主题 · {{ dream.topic }}</text>
     <view v-if="dream?.fragments?.length" class="stack">
       <text class="field-label">梦境片段 · 原文摘录</text>
@@ -72,6 +73,7 @@ defineExpose({ preview, restoreClues })
     </view>
     <text v-if="dream?.people?.length" class="muted small">可核对的人物称呼 · {{ dream.people.join('、') }}</text>
     <text v-else class="muted small">可补记梦里出现的人物，以及哪个画面让你印象最深。</text>
+    <text class="notice">反思提示 · 哪个画面醒来后最清楚？可以记下那一刻的感受，以及它让你联想到的日常经历。</text>
     <view class="actions">
       <button v-if="reading.online" class="btn primary dream-preview" role="button" tabindex="0" :aria-expanded="opened" @tap="preview"
         @keydown.enter.prevent="preview" @keydown.space.prevent="preview">{{ opened ? '收起解梦线索' : '核对线索并解梦' }}</button>
@@ -79,7 +81,7 @@ defineExpose({ preview, restoreClues })
     </view>
     <view v-if="opened" class="dream-request stack">
       <text class="panel-head">将用于解梦的资料</text>
-      <text class="muted small">你可以更正或删去下列线索。更正只用于新对话，私人记录保留原文。</text>
+      <text class="muted small">请核对或删去要发送的线索。私人记录保留原文，完整原文可单独选择。</text>
       <view><text class="field-label">画面与经过</text><textarea v-model="clues.scenes" class="field area dream-scenes" aria-label="画面与经过" maxlength="600" /></view>
       <view><text class="field-label">人物</text><input v-model="clues.people" class="field dream-people" aria-label="人物" maxlength="160" /></view>
       <view><text class="field-label">感受</text><input v-model="clues.feelings" class="field dream-feelings" aria-label="感受" maxlength="120" /></view>
@@ -91,7 +93,7 @@ defineExpose({ preview, restoreClues })
       <view class="actions"><button class="btn primary dream-start" :disabled="pending || missing" @tap="start">
         {{ pending ? '正在创建…' : identity?.is_guest ? '登录后开启解梦对话' : '开启独立解梦对话' }}
       </button></view>
-      <text class="muted small">进入对话后，发送问题时才会调用解梦模型。</text>
+      <text class="muted small">进入对话后，可修改首问，再确认发送。解读以本人提供的片段和可能的联想为依据。</text>
     </view>
   </view>
 </template>

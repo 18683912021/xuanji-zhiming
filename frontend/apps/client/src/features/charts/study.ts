@@ -35,6 +35,8 @@ export interface Pair {
   types: string[]
   partial: boolean
   headline: string
+  overview?: Insight[]
+  priority?: string | null
 }
 export interface Study {
   version: string
@@ -51,7 +53,10 @@ export interface Study {
   bounds?: [number, number]
   annual?: string
   period?: Period
-  current_period?: Period
+  current_period?: Period | null
+  next_period?: Period | null
+  next_insight?: Insight
+  active_segment_start?: string | null
 }
 export const sampleProfiles: BirthProfile[] = [
   ['sample-a', '小岑', '1990-06-15', '10:30', '男'],
@@ -74,6 +79,7 @@ export const chapters: { key: Chapter; label: string; title: string }[] = [
   { key: 'decade', label: '看十年', title: '十年大运' },
   { key: 'annual', label: '看年份', title: '流年解读' },
 ]
+export const maxRelationMembers = 6
 export const scenes = ['日常相处', '伴侣', '家人', '朋友', '合作']
 export const topics = [
   { key: '', label: '全部' },

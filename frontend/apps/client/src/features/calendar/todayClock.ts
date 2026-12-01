@@ -2,7 +2,7 @@ import { readonly, shallowRef } from 'vue'
 import { deviceTimezone } from '../account/birth'
 import { dateKey } from '../../shared/storage'
 
-function zonedDay(now: Date, timezone: string) {
+export function zonedDay(now: Date, timezone: string) {
   try {
     const parts = new Intl.DateTimeFormat('en-CA', {
       timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit',

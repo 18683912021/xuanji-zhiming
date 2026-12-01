@@ -65,16 +65,18 @@ Web 路径相对于 `apps/client/src/static/h5/`，微信主包路径相对于 `
 | 塔罗牌桌、图鉴和回看背景 | `tarot/observatory.webp` 1536×1024／`tarot/observatory-mobile.webp` 692×1024 | `tarot/observatory.webp` 352×520 | 金棕天文仪与案台作边缘框景，中部让给牌扇及详情 | 夜紫底，牌桌与结果面板保留。`TarotBackdrop.vue` |
 | 八字运势、合盘与流盘 | `bazi/desktop.webp` 1600×901／`bazi/mobile.webp` 760×1140 | 命盘分包 `pages/charts/static/bazi.jpg` 760×1140 | 铜柱留在右侧，左侧和下方供选档案、排盘及依据 | 夜紫底和半透明阅读面板。`BaziBackdrop.vue` |
 | 登录、注册与账号安全 | `auth/desktop.webp` 1672×941／`auth/mobile.webp` 900×1350 | `auth.webp` 768×1152 | 山门留在桌面左侧或移动上方，表单在桌面右侧或移动下方 | 深紫底、半透明表单底与金边。`AuthLayout.vue` |
-| 探索卡片、详情和档案浮层绸纹 | `explore/silk.webp` 544×544 | `silk.jpg` 360×360 | 低对比布纹填满面板，保留边缘高光和正文对比度 | 面板自身渐变。`ExploreDirectory.vue`、`DetailDialog.vue`、`BirthProfilePicker.vue` |
+| 探索卡片、档案浮层等场景的绸纹 | `explore/silk.webp` 544×544 | `silk.jpg` 360×360 | 低对比布纹填满面板，保留边缘高光和正文对比度 | 面板自身渐变。`ExploreDirectory.vue`、`BirthProfilePicker.vue` 等通过 `artwork.ts` 引用 |
+| 结果卡和详情抽屉的哑光底纹 | `packages/theme/tokens.css` | 与 Web 共用 | CSS 重复渐变，允许任意宽高，文字与边缘状态分别呈现 | 纯紫底色。`ResultCardFrame.vue`、`DetailDialog.vue` |
 | 导航、入口及功能图标 | `icons/*.png`，正方形透明底 | `icons/*.png`，正方形压缩版 | 符号居中，以实际按钮尺寸显示，保留统一鎏金光向 | 尺寸与可见标签保留。`AppIcon.vue` 以 `name` 或符号选择文件 |
-| 塔罗牌背与 78 张牌面 | `frontend/assets/tarot/back.webp` 和 `faces/00.webp` 至 `faces/77.webp`，480×720 | `tarot/back.jpg` 和 `faces/00.jpg` 至 `faces/77.jpg`，2:3 | 牌框与牌面全幅可见，保留正逆位方向及牌名区 | 紫底金边与星标，结果仍显示牌名及正逆位。`tarotImage` 用 `backend/app/readings/tarot_catalog.json` 的索引匹配图片 |
+| 塔罗牌背与 78 张牌面 | `frontend/assets/tarot/back.webp` 和 `faces/00.webp` 至 `faces/77.webp`，480×720 | 主包 `tarot/back.jpg` 220×330，原 78 张 JPG 牌面 196×294 放在占卜分包 `pages/divination/static/tarot/faces`。今日和记录通过 API 域名读取同索引的公开 WebP。 | 牌框与牌面全幅可见，保留正逆位方向及牌名区 | 紫底金边与星标，结果仍显示牌名及正逆位。`tarotImage` 用 `backend/app/readings/tarot_catalog.json` 的索引匹配图片 |
 
 ### 组件、动效与构建
 
 - `packages/theme/tokens.css` 提供 `--night`（`#100B1C`）、`--gold`（`#D6B66C`）、正文、次级文字、衬线标题和金属高光。`styles/base.css` 的 `.panel`、`.btn`、`.chip`、`.field`、`.notice` 和 `.brand-bar` 分别承载阅读面板、操作、筛选、输入、状态和品牌栏。正文与表单放在烟紫色表面上。选中时同时显示标签与边框，错误保留可读文字。
 - `SceneImage` 使用浏览器的响应式图片选择，并保持场景自身的尺寸和紫底。路由切换等待页面代码，背景可以随后加载。`TarotCardArt` 保持 2:3 空间，牌扇在牌背尚未到达时已有可操作的牌框。Web 牌背从 482,828 B 压到 103,490 B，画布仍为 480×720。
 - `useReducedMotion` 统一 Web 系统设置与站内偏好。塔罗先确定牌，再演出洗牌和翻牌；跳过只结束动效。六爻、问签和星骰当前直接展示真实操作状态。后续逐爻、出签和落骰只根据已录爻值、返回的签和骰面触发，跳过时沿用同一结果。
-- 微信按原路由将占卜、命盘、关系、权益分别设为分包。专用页面组件和命盘背景随对应分包下载。导航、品牌、通用绸纹以及回看也会使用的塔罗牌组留在主包。分包规格见 [uni-app 页面路由](https://uniapp.dcloud.net.cn/collocation/pages.html#subpackages)。
+- 微信导航、品牌、通用绸纹和塔罗牌背在主包。牌桌、图鉴、每日翻牌使用占卜分包的本地牌面。分包外的今日概览和记录使用 `VITE_XUANJI_API_ORIGIN` 下的 `/api/tarot-art/v1`，配合已登记的 HTTPS 资源域名，图片不可用时显示文字和牌面占位。 [uni-app 分包说明](https://uniapp.dcloud.net.cn/collocation/manifest?id=optimization-1)
+- Web 的牌面与牌背 URL 带构建时生成的 `v` 参数。Vite 根据实际图片内容计算版本，替换其中一张并重建即可刷新整副牌的 URL。旧的无参数图片路径仍可访问。
 
 ### 00.2 验收数据
 

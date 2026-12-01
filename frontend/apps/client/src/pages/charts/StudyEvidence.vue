@@ -8,6 +8,7 @@ defineEmits<{ close: [] }>()
 const selected = ref(0)
 const fact = computed(() => props.insight.evidence[selected.value])
 const terms: Record<string, string> = {
+  五行: '查看两人哪些已确定的天干或地支含有同一五行。这里按是否出现对照。',
   历法: '交节是太阳到达相应黄经的时刻。前后相邻的两个时刻界定本次取值。',
   旺衰: '得令看季节的支持，通根看相同五行是否藏在地支，透干看哪些力量见于天干。',
   藏干: '一个地支内可以含有一个或多个天干。第一位是本气。',

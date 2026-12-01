@@ -13,6 +13,7 @@ const remoteHttps = /^https:\/\//i.test(origin) && !/^https:\/\/(localhost|127\.
 if (!release) useBackend = useBackend && (device.platform === 'devtools' ? Boolean(origin) : remoteHttps)
 // #endif
 export const live = useBackend
+export const publicAssetUrl = (path: string) => origin ? origin + path : ''
 const tokenKey = 'xuanji:client:api-token'
 
 export interface Identity {

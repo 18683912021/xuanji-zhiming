@@ -250,7 +250,7 @@ onBeforeUnmount(() => { epoch++ })
         <view class="pair-identity"><view class="pair-seal"><AppIcon name="seal" /></view><text class="panel-head">发起合盘邀请</text></view>
         <NavLink class="btn" :to="pairInbox">邀请记录</NavLink>
       </view>
-      <text class="muted">双方各自选择出生档案。邀请发出后保留 7 天，结果按双方确认的范围开放。</text>
+      <text class="muted">双方各自选择出生档案并同意共享范围后才生成结果。邀请发出后保留 7 天，双方可查看获准的结果。</text>
       <label v-if="!recipientKey" class="stack">
         <text class="field-label">对方的账号名</text>
         <input v-model="username" class="field" maxlength="24" placeholder="输入对方登录所用的账号名" aria-label="对方的账号名" />

@@ -1,4 +1,5 @@
-import { createReadStream, existsSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { createReadStream, existsSync, readFileSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { searchForWorkspaceRoot, defineConfig, type Plugin, type UserConfig } from 'vite'
@@ -7,6 +8,18 @@ import uni from '@dcloudio/vite-plugin-uni'
 const proxy = { '/api': 'http://127.0.0.1:8000' }
 const sharedAssets = fileURLToPath(new URL('../../assets', import.meta.url))
 const sharedTarot = resolve(sharedAssets, 'tarot')
+
+function tarotDeckRevision() {
+  const hash = createHash('sha256')
+  hash.update(readFileSync(resolve(sharedTarot, 'back.webp')))
+  const faces = resolve(sharedTarot, 'faces')
+  for (const file of readdirSync(faces).sort()) {
+    if (!file.endsWith('.webp')) continue
+    hash.update(file)
+    hash.update(readFileSync(resolve(faces, file)))
+  }
+  return hash.digest('hex').slice(0, 16)
+}
 
 const webTarotAssets: Plugin = {
   name: 'xuanji:web-tarot-assets',
@@ -40,9 +53,10 @@ export default defineConfig((): UserConfig => {
   const miniProgram = process.env.UNI_PLATFORM === 'mp-weixin'
   return {
     plugins: [uni(), preloadRouteComponents, ...(miniProgram ? [] : [webTarotAssets])],
+    define: miniProgram ? {} : { __TAROT_DECK_REVISION__: JSON.stringify(tarotDeckRevision()) },
     publicDir: miniProgram ? false : sharedAssets,
     server: { proxy, fs: { allow: [searchForWorkspaceRoot(process.cwd()),
-      ...['tarot_catalog.json', 'light_catalog.json', 'personality_v1.json'].map(name => fileURLToPath(new URL('../../../backend/app/readings/' + name, import.meta.url))),
+      ...['tarot_catalog.json', 'daily_tarot_editorial.json', 'light_catalog.json', 'personality_v1.json'].map(name => fileURLToPath(new URL('../../../backend/app/readings/' + name, import.meta.url))),
     ] } },
     preview: { proxy },
   }

@@ -1,77 +1,187 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import SelectField from '../../components/SelectField.vue'
 import DetailDialog from '../../components/DetailDialog.vue'
+import NavLink from '../../components/NavLink.vue'
+import { destination } from '../../shared/navigation'
 import ZodiacBadge from './ZodiacBadge.vue'
 import { pairEditorialVersion, signById, signs, zodiacPair } from './zodiac'
 
-const props = defineProps<{ initial?: string }>()
-const first = ref(signById(props.initial).id)
-const second = ref('libra')
-const compared = ref(false)
+const props = defineProps<{ initial?: string; partner?: string; readScroll?: () => number }>()
+const initial = signs.find(sign => sign.id === props.initial)?.id || ''
+const partner = signs.find(sign => sign.id === props.partner)?.id || ''
+const mode = ref<'browse' | 'known'>(initial && partner ? 'known' : 'browse')
+const browseFirst = ref(initial)
+const first = ref(initial)
+const second = ref(partner)
+const comparison = ref(initial && partner ? { first: initial, second: partner } : undefined)
 const evidence = ref(false)
-const a = computed(() => signById(first.value))
-const b = computed(() => signById(second.value))
-const options = computed(() => signs.map(({ id, name }) => ({ value: id, label: name })))
-const result = computed(() => zodiacPair(a.value, b.value))
+let candidateTop: number | undefined
 
+const groups = [
+  { id: 'all', label: '全部', description: '按黄道顺序浏览，包含和你同座的人。' },
+  { id: 'element', label: '同元素', description: '比较同一元素下熟悉的做事与表达方式。' },
+  { id: 'quality', label: '同属性', description: '比较同属开创、固定或变动的节奏。' },
+  { id: 'conversation', label: '讨论分歧', description: '用 90° 和 180° 的象征角距，找一个可以谈清分歧的话题。' },
+  { id: 'activity', label: '一起做事', description: '用 60° 和 120° 的象征角距，找一个适合共同尝试的场景。' },
+] as const
+const group = ref<(typeof groups)[number]['id']>('all')
+const groupNote = computed(() => groups.find(item => item.id === group.value)?.description)
+const options = computed(() => [{ value: '', label: '请选择星座' }, ...signs.map(({ id, name }) => ({ value: id, label: name }))])
+const candidates = computed(() => {
+  if (!browseFirst.value) return []
+  const source = signById(browseFirst.value)
+  return signs.map(sign => ({ sign, pair: zodiacPair(source, sign) })).filter(({ pair }) => {
+    switch (group.value) {
+      case 'element': return pair.sameElement
+      case 'quality': return pair.sameQuality
+      case 'conversation': return pair.angle === 90 || pair.angle === 180
+      case 'activity': return pair.angle === 60 || pair.angle === 120
+      default: return true
+    }
+  })
+})
+const details = computed(() => {
+  if (!comparison.value) return undefined
+  const a = signById(comparison.value.first)
+  const b = signById(comparison.value.second)
+  return { a, b, result: zodiacPair(a, b) }
+})
+
+function setMode(next: typeof mode.value) {
+  if (mode.value === next) return
+  mode.value = next
+  comparison.value = undefined
+  candidateTop = undefined
+  if (next === 'known' && !first.value) first.value = browseFirst.value
+}
+function changeBrowseSign(id: string) {
+  browseFirst.value = id
+  comparison.value = undefined
+  candidateTop = undefined
+}
+async function compare(a: string, b: string) {
+  if (!a || !b) return
+  const wide = uni.getWindowInfo().windowWidth >= 900
+  if (mode.value === 'browse' && !wide) candidateTop = props.readScroll?.()
+  comparison.value = { first: a, second: b }
+  if (wide && mode.value === 'browse') return
+  await nextTick()
+  uni.pageScrollTo({ selector: '#zodiac-comparison', duration: 0 })
+}
+async function returnToCandidates() {
+  comparison.value = undefined
+  if (candidateTop === undefined) return
+  const scrollTop = candidateTop
+  candidateTop = undefined
+  await nextTick()
+  uni.pageScrollTo({ scrollTop, duration: 0 })
+}
 function swap() {
-  const previous = first.value
-  first.value = second.value
-  second.value = previous
+  if (!comparison.value) return
+  const swapped = { first: comparison.value.second, second: comparison.value.first }
+  comparison.value = swapped
+  if (mode.value === 'known') {
+    first.value = swapped.first
+    second.value = swapped.second
+  }
 }
 </script>
 
 <template>
   <view class="stack">
     <view class="panel stack">
-      <view class="pair-inputs">
-        <view class="pair-input">
-          <ZodiacBadge :sign="a" />
-          <SelectField v-model="first" label="第一位星座" :options="options" />
+      <view class="chips" aria-label="配对方式">
+        <button class="chip" :class="{ selected: mode === 'browse' }" :aria-pressed="mode === 'browse'" @tap="setMode('browse')">只知道自己</button>
+        <button class="chip" :class="{ selected: mode === 'known' }" :aria-pressed="mode === 'known'" @tap="setMode('known')">已知道两座</button>
+      </view>
+      <view v-if="mode === 'known'" class="pair-grid">
+        <SelectField v-model="first" label="第一位星座" :options="options" />
+        <SelectField v-model="second" label="第二位星座" :options="options" />
+      </view>
+      <button v-if="mode === 'known'" class="btn primary pair-action" :disabled="!first || !second" @tap="compare(first, second)">查看配对</button>
+      <SelectField v-else :model-value="browseFirst" label="我的星座" :options="options" @update:model-value="changeBrowseSign" />
+    </view>
+
+    <view class="pair-layout" :class="{ 'pair-browse': mode === 'browse' && details }">
+      <view v-if="mode === 'browse' && browseFirst" class="panel stack candidate-panel">
+        <text class="panel-head">浏览候选</text>
+        <view class="chips" aria-label="候选分组">
+          <button v-for="item in groups" :key="item.id" class="chip" :class="{ selected: group === item.id }"
+            :aria-pressed="group === item.id" @tap="group = item.id">{{ item.label }}</button>
         </view>
-        <view class="pair-input">
-          <ZodiacBadge :sign="b" />
-          <SelectField v-model="second" label="第二位星座" :options="options" />
+        <text class="muted small">{{ groupNote }} 共 {{ candidates.length }} 座。</text>
+        <view class="candidate-grid">
+          <button v-for="{ sign, pair } in candidates" :key="sign.id" class="candidate"
+            :aria-pressed="!!details && [details.a.id, details.b.id].includes(sign.id) && (details.a.id === details.b.id || sign.id !== browseFirst)"
+            role="button" tabindex="0" @tap="compare(browseFirst, sign.id)" @keydown.enter.prevent="compare(browseFirst, sign.id)"
+            @keydown.space.prevent="compare(browseFirst, sign.id)">
+            <view class="candidate-heading">
+              <ZodiacBadge :sign="sign" contrast />
+              <view><text>{{ sign.name }}</text><text class="muted small">{{ sign.range }}</text></view>
+            </view>
+            <text class="muted small">{{ sign.element }}象 · {{ sign.quality }} · {{ pair.angle }}°</text>
+            <text class="small">{{ pair.theme }}</text>
+          </button>
         </view>
       </view>
-      <view class="actions">
-        <button class="btn primary" @tap="compared = true">查看配对</button>
-        <button class="btn" @tap="swap">互换双方</button>
+      <view v-if="details" class="panel stack comparison-panel">
+        <view id="zodiac-comparison" class="page-scroll-anchor" aria-hidden="true" />
+        <view class="actions">
+          <button v-if="mode === 'browse'" class="btn" @tap="returnToCandidates">返回候选</button>
+          <button class="btn" @tap="swap">互换双方</button>
+        </view>
+        <text class="panel-head" aria-live="polite">{{ details.a.name }} × {{ details.b.name }}</text>
+        <text>{{ details.result.theme }}</text>
+        <view class="notice stack"><text class="gold small">可以试一次</text><text>{{ details.result.action }}</text></view>
+        <view class="pair-grid">
+          <view v-for="(sign, index) in [details.a, details.b]" :key="index" class="pair-person stack">
+            <view class="candidate-heading">
+              <ZodiacBadge :sign="sign" contrast />
+              <view><text>{{ index === 0 ? '第一位' : '第二位' }} · {{ sign.name }}</text>
+                <text class="muted small">{{ sign.element }}象 · {{ sign.quality }}</text></view>
+            </view>
+            <text>{{ sign.relationship }}</text>
+          </view>
+        </view>
+        <view class="actions">
+          <button class="btn" aria-haspopup="dialog" role="button" tabindex="0" @tap="evidence = true"
+            @keydown.enter.prevent="evidence = true" @keydown.space.prevent="evidence = true">查看共同点、差异与依据</button>
+          <NavLink class="btn" :to="destination('charts', 'match-astro')">用出生档案做西洋合盘</NavLink>
+        </view>
       </view>
     </view>
-    <template v-if="compared">
-      <view class="panel stack">
-        <text class="panel-head">{{ a.name }} × {{ b.name }}</text>
-        <text>{{ result.theme }}</text>
-        <view class="notice stack"><text class="gold small">可以试一次</text><text>{{ result.action }}</text></view>
-        <button class="link pair-evidence" aria-haspopup="dialog" @tap="evidence = true">查看共同点、差异与依据</button>
-      </view>
-      <view class="pair-perspectives">
-        <view v-for="(sign, index) in [a, b]" :key="index" class="panel stack">
-          <text class="panel-head">{{ index === 0 ? '第一位' : '第二位' }} · {{ sign.name }}</text>
-          <text class="muted small">{{ sign.element }}象 · {{ sign.quality }}</text>
-          <text>{{ sign.relationship }}</text>
-        </view>
-      </view>
-    </template>
-    <DetailDialog v-if="evidence" title="配对依据" category="传统星座编辑参考" return-label="返回配对" @close="evidence = false">
+    <DetailDialog v-if="evidence && details" title="配对依据" category="传统星座编辑参考" return-label="返回配对" @close="evidence = false">
       <view class="stack">
-        <text class="gold">{{ result.name }} · {{ result.angle }}°</text>
+        <text class="gold">{{ details.result.name }} · {{ details.result.angle }}°</text>
         <text>用十二星座在回归黄道上每段 30° 的起点计算最短角距，用来讨论星座之间的象征关系。</text>
-        <text>{{ result.sameElement ? '共同元素 · ' + a.element + '象' : '元素差异 · ' + a.name + a.element + '象、' + b.name + b.element + '象' }}</text>
-        <text>{{ result.sameQuality ? '共同属性 · ' + a.quality : '属性差异 · ' + a.name + ' ' + a.quality + '、' + b.name + ' ' + b.quality }}</text>
+        <text>{{ details.result.sameElement ? '共同元素 · ' + details.a.element + '象' : '元素差异 · ' + details.a.name + details.a.element + '象、' + details.b.name + details.b.element + '象' }}</text>
+        <text>{{ details.result.sameQuality ? '共同属性 · ' + details.a.quality : '属性差异 · ' + details.a.name + ' ' + details.a.quality + '、' + details.b.name + ' ' + details.b.quality }}</text>
         <text class="muted small">玄机知命星座配对编辑规则 · {{ pairEditorialVersion }}。个人星体相位以实际星盘为准。</text>
       </view>
     </DetailDialog>
   </view>
 </template>
+
 <style scoped>
-.pair-inputs, .pair-perspectives { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-.pair-input { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 14px; align-items: center; }
-.pair-evidence { justify-self: start; text-align: left; }
-@media (max-width: 767px) {
-  .pair-inputs, .pair-perspectives { grid-template-columns: minmax(0, 1fr); }
-  .pair-input { padding: 4px 0; }
+.pair-action { justify-self: start; }
+.pair-grid, .pair-layout, .candidate-grid { display: grid; gap: 10px; }
+.pair-grid, .candidate-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.candidate-heading { display: flex; gap: 8px; align-items: center; }
+.candidate-heading text { display: block; }
+.candidate { display: grid; justify-items: start; gap: 6px; min-width: 0; min-height: 74px; width: 100%; margin: 0; padding: 10px; border: 1px solid #9d7c6170; border-radius: 9px; text-align: left; color: #f5e9ef; background: #251a30; line-height: 1.45; }
+.candidate::after { border: 0; }
+.candidate:hover, .candidate:focus-visible, .candidate[aria-pressed="true"] { border-color: #e0b878; background: #432f48; }
+.comparison-panel { position: relative; min-width: 0; }
+.pair-person { padding: 10px; border: 1px solid #9d7c6170; border-radius: 9px; gap: 6px; }
+@media (min-width: 900px) {
+  .pair-browse { grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr); align-items: start; }
+  .pair-browse .comparison-panel { position: sticky; top: 86px; }
+}
+@media (max-width: 899px) {
+  .pair-browse .candidate-panel { display: none; }
+}
+@media (max-width: 520px) {
+  .pair-grid { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

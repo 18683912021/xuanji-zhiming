@@ -10,10 +10,9 @@ import DataTable from '../../components/DataTable.vue'
 import SectionHeading from '../../components/SectionHeading.vue'
 import ChartWheel from './ChartWheel.vue'
 import SceneImage from '../../components/SceneImage.vue'
-import NatalWorkspace from './NatalWorkspace.vue'
+import WesternWorkspace from './WesternWorkspace.vue'
 import MansionWorkspace from './MansionWorkspace.vue'
 import AdvancedWorkspace from './AdvancedWorkspace.vue'
-import TransitWorkspace from './TransitWorkspace.vue'
 import ZiweiWorkspace from './ZiweiWorkspace.vue'
 import SynastryWorkspace from './SynastryWorkspace.vue'
 import { natalAtlas } from './astroKnowledge'
@@ -39,7 +38,7 @@ import {
   fixtureSeed,
 } from '../../features/charts/fixtures'
 import { createReading, fetchReading, loadReadingSummaries, performReading, readings, removeReading, type Reading, type ReadingSection } from '../../features/divination/records'
-import { confirmAction, destination, go, toast, type Query } from '../../shared/navigation'
+import { confirmAction, decodeRouteValue, destination, go, toast, type Query } from '../../shared/navigation'
 import { dateKey, localStore, offsetDate, parseDate } from '../../shared/storage'
 
 const titles: Record<string, string> = {
@@ -62,13 +61,15 @@ const view = computed(() => (query.value.view && Object.prototype.hasOwnProperty
 const routeLoaded = ref(false)
 let pageScroll = 0
 const currentScroll = () => pageScroll
-onPageScroll(({scrollTop}) => { pageScroll = scrollTop })
+const western = ref<InstanceType<typeof WesternWorkspace>>()
+onPageScroll(({scrollTop}) => { pageScroll = scrollTop; western.value?.updateScroll(scrollTop) })
 const studyRoute = computed(() => ['bazi','match-bazi'].includes(view.value) || (view.value==='cycles' && !query.value.source))
 const pairRoute = computed(() => ['match', 'match-astro'].includes(view.value))
 const settings = localStore('chart-settings', { ...baseSettings })
 const edits = ref({ ...settings.state.value })
 const baziSettings = computed(() => view.value === 'settings' && query.value.scope === 'bazi')
-const chartCollection = computed(() => studyRoute.value ? destination('explore') : collectionDestination(
+const chartCollection = computed(() => query.value.daily === '1' && ['astro', 'transit'].includes(view.value)
+  ? destination('today', 'personal', { date: query.value.date, timezone: query.value.timezone, id: query.value.id, period: query.value.period }) : studyRoute.value ? destination('explore') : collectionDestination(
   ['bazi', 'cycles', 'match-bazi'].includes(view.value) || baziSettings.value ? 'bazi'
     : ['ziwei', 'mansion'].includes(view.value) ? 'eastern' : 'astrology',
 ))
@@ -130,7 +131,8 @@ const cycleLoading = ref(false)
 const periodNames = cycleTypes.slice(1)
 
 onLoad(async (value) => {
-  query.value = value || {}
+  query.value = { ...value, timezone: decodeRouteValue(value?.timezone), instant: decodeRouteValue(value?.instant),
+    time: decodeRouteValue(value?.time) }
   routeLoaded.value = true
   if (studyRoute.value) { uni.setNavigationBarTitle({ title: '八字运势' }); return }
   if (pairRoute.value || ['astro', 'mansion'].includes(view.value)) return
@@ -389,14 +391,11 @@ function jumpToToday() {
       <BaziWorkspace v-else-if="!live && routeLoaded" :profile-id="query.id" :late-zi-default="settings.state.value.lateZi"
         :split-zi-default="settings.state.value.splitZi" :solar-default="settings.state.value.solar" />
     </template>
-    <template v-else-if="view === 'astro'">
-      <NatalWorkspace v-if="routeLoaded" :key="query.snapshot || query.id || query.sample || 'natal'" :query="query" :defaults="settings.state.value" />
+    <template v-else-if="view === 'astro' || view === 'transit'">
+      <WesternWorkspace v-if="routeLoaded" ref="western" :query="query" :defaults="settings.state.value" />
     </template>
     <template v-else-if="view === 'advanced'">
       <AdvancedWorkspace v-if="routeLoaded" :key="query.snapshot || [query.method, query.id, query.second].join(':')" :query="query" />
-    </template>
-    <template v-else-if="view === 'transit'">
-      <TransitWorkspace v-if="routeLoaded" :key="query.snapshot || query.natal || query.profile || 'sky'" :query="query" />
     </template>
     <template v-else-if="view === 'mansion'">
       <MansionWorkspace v-if="routeLoaded" :query="query" />

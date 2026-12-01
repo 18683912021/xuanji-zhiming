@@ -1,9 +1,10 @@
-from datetime import date, datetime
+from datetime import date, datetime, time
 from hashlib import sha256
 from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
 from pydantic import (
     AliasChoices,
     BaseModel,
@@ -11,6 +12,7 @@ from pydantic import (
     EmailStr,
     Field,
     StringConstraints,
+    ValidationError,
     model_validator,
 )
 from sqlalchemy import String, cast, delete, or_, select, update
@@ -46,6 +48,7 @@ from app.benefits.rewards import credit_inviter
 from app.core.config import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH
 from app.core.db import DbSession, utc_now
 from app.core.errors import ApiError
+from app.readings.astro_places import PlaceLocation, PlaceSource, birth_precision
 from app.readings.bazi import BirthInput
 from app.readings.models import Reading
 
@@ -472,9 +475,11 @@ async def logout(request: Request, response: Response, db: DbSession, current: I
 class ProfileDetails(BaseModel):
     relation: ShortText = "本人"
     gender: ShortText = "暂不填写"
-    city: ShortText = ""
+    city: Annotated[str, StringConstraints(strip_whitespace=True, max_length=80)] = ""
     current_city: ShortText = ""
     longitude: Annotated[float, Field(ge=-180, le=180, allow_inf_nan=False)] | None = None
+    latitude: Annotated[float, Field(gt=-90, lt=90, allow_inf_nan=False)] | None = None
+    place_source: PlaceSource | None = None
     time_precision: Literal["minute", "second"] | None = None
 
 
@@ -565,8 +570,46 @@ async def update_profile(
     await lock_profile_preferences(db, account)
     profile = await owned_profile(db, account, profile_id, lock=True)
     profile.name = payload.name
+    previous_zone = profile.birth.get("timezone", "Asia/Shanghai")
     profile.birth = payload.birth.model_dump(mode="json")
-    profile.details = payload.details.model_dump()
+    previous = profile.details
+    profile.details = {
+        **payload.details.model_dump(),
+        **{key: previous[key] for key in ("latitude", "place_source")
+           if key in previous and key not in payload.details.model_fields_set
+           and previous.get("city") == payload.details.city
+           and previous.get("longitude") == payload.details.longitude
+           and previous_zone == payload.birth.timezone},
+    }
+    await db.commit()
+    return ProfileOut.model_validate(profile)
+
+
+class ProfileBirthSettings(BaseModel):
+    birth_time: time | None
+    fold: Literal[0, 1] | None = None
+    time_precision: Literal["minute", "second"] | None = None
+    location: PlaceLocation | None = None
+
+
+@private.put("/profiles/{profile_id}/birth-settings")
+async def update_birth_settings(
+    profile_id: UUID, payload: ProfileBirthSettings, db: DbSession, account: Member,
+) -> ProfileOut:
+    profile = await owned_profile(db, account, profile_id, lock=True)
+    birth = {**profile.birth, "birth_time": payload.birth_time, "fold": payload.fold}
+    details = {**profile.details}
+    if location := payload.location:
+        birth["timezone"] = location.timezone
+        details.update(city=location.place, latitude=location.latitude, longitude=location.longitude,
+                       place_source=location.place_source.model_dump() if location.place_source else None)
+    try:
+        updated = BirthInput.model_validate(birth)
+    except ValidationError as error:
+        raise RequestValidationError(error.errors()) from error
+    details["time_precision"] = birth_precision(updated, payload.time_precision)
+    profile.birth = updated.model_dump(mode="json")
+    profile.details = details
     await db.commit()
     return ProfileOut.model_validate(profile)
 

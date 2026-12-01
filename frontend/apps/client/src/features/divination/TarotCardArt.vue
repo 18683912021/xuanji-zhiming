@@ -4,9 +4,9 @@ import { cards, tarotImage } from './tarot'
 
 defineOptions({ options: { virtualHost: true } })
 
-const props = defineProps<{ index?: number; reversed?: boolean; lazy?: boolean; decorative?: boolean }>()
+const props = defineProps<{ index?: number; reversed?: boolean; lazy?: boolean; decorative?: boolean; localDeck?: boolean }>()
 const emit = defineEmits<{ ready: [] }>()
-const src = computed(() => tarotImage(props.index))
+const src = computed(() => tarotImage(props.index, props.localDeck))
 const label = computed(() => props.index === undefined ? '塔罗牌背' : cards[props.index]?.[0] || '塔罗牌面')
 const failed = ref(false)
 watch(src, () => { failed.value = false })
@@ -20,17 +20,18 @@ function imageFailed() {
 <template>
   <view class="tarot-card-art" :aria-hidden="decorative" :aria-label="decorative ? undefined : label">
     <image
-      v-if="!failed"
+      v-if="src && !failed"
       class="tarot-card-image"
       :class="{ 'is-reversed': reversed }"
       :src="src"
       :alt="decorative ? '' : label"
       :lazy-load="lazy"
+      :webp="src.endsWith('.webp')"
       mode="aspectFit"
       @load="emit('ready')"
       @error="imageFailed"
     />
-    <view v-if="failed" class="tarot-card-fallback" aria-hidden="true">✧</view>
+    <view v-else class="tarot-card-fallback" aria-hidden="true">✧</view>
   </view>
 </template>
 

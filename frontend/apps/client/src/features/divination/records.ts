@@ -3,8 +3,9 @@ import type { DreamObservation } from './dream'
 import { dateKey, makeId, readPreviousWebData } from '../../shared/storage'
 import { accountStore, ApiError, api, identity, live, requireVisitor } from '../../shared/api'
 import { degreeText, type NatalResult, type TransitResult } from '../charts/astro'
+import type { PersonalPeriod } from '../charts/personalPeriod'
 import type { AdvancedResult } from '../charts/advancedAstro'
-import { cards, type DrawnCard } from './tarot'
+import { cards, type DailyTarotText, type DrawnCard } from './tarot'
 import { type OracleResult } from './oracle'
 import { type ZiweiResult } from '../charts/ziwei'
 import { hexagram, type CastMethod, type LiuyaoResult, type LiuyaoWireResult, type Yao } from './liuyao'
@@ -15,6 +16,7 @@ import { destination, type Destination } from '../../shared/navigation'
 
 import type { Chapter, Study } from '../charts/study'
 import type { SynastryResult } from '../charts/synastry'
+const pendingReads = new Map<string, Promise<Reading | undefined>>()
 
 export interface ReadingSection {
   title: string
@@ -82,6 +84,7 @@ export interface Reading {
   snapshot?: ReadingSnapshot | null
   cards?: DrawnCard[]
   spreadReading?: string
+  dailyText?: DailyTarotText
   lines?: Yao[]
   liuyao?: LiuyaoResult
   bazi?: BaziReading
@@ -95,6 +98,7 @@ export interface Reading {
   natal?: NatalResult
   advanced?: AdvancedResult
   transit?: TransitResult
+  personalPeriod?: PersonalPeriod
   ziwei?: ZiweiResult
   dice?: DiceReading
   book?: BookReading
@@ -240,7 +244,7 @@ export async function removeReading(id: string) {
 }
 
 type WireResult =
-  | { kind: 'tarot' | 'daily'; result: { spread: { id: string; name: string }; cards: (DrawnCard & { name: string; meaning: string })[]; spread_reading?: string } }
+  | { kind: 'tarot' | 'daily'; result: { spread: { id: string; name: string }; cards: (DrawnCard & { name: string; meaning: string })[]; spread_reading?: string; daily_text?: DailyTarotText } }
   | { kind: 'oracle'; result: OracleResult }
   | { kind: 'liuyao'; result: LiuyaoWireResult }
   | { kind: 'bazi-study'; result: Study }
@@ -249,6 +253,7 @@ type WireResult =
   | { kind: 'astro'; result: NatalResult }
   | { kind: 'advanced-astro'; result: AdvancedResult }
   | { kind: 'astro-transit'; result: TransitResult }
+  | { kind: 'astro-period'; result: PersonalPeriod }
   | { kind: 'ziwei'; result: ZiweiResult }
   | { kind: 'match-astro'; result: SynastryResult }
   | { kind: 'dice'; result: { planet_index: number; planet: string; sign: string; sign_name: string; house: number; mapping_version?: string; faces?: DiceFace[] } }
@@ -282,7 +287,7 @@ function project(value: ApiReading): Reading {
         ...common, title: daily ? '今日塔罗' : '塔罗 · ' + value.result.spread.name,
         summary: value.snapshot?.summary ?? value.result.cards.map((card) => card.name + ' · ' + (card.reversed ? '逆位' : '正位')).join(' / '),
         cards: value.result.cards.map((card) => ({ ...card, position: daily ? '今日' : card.position })),
-        spreadReading: value.result.spread_reading,
+        spreadReading: value.result.spread_reading, dailyText: value.result.daily_text,
         sections: value.result.cards.map((card) => ({
           title: (daily ? '今日' : card.position) + ' · ' + card.name,
           content: card.meaning,
@@ -368,17 +373,17 @@ function project(value: ApiReading): Reading {
     case 'dream':
       return {
         ...common, title: '梦境记录', topic: value.request_data.text || '',
-        summary: '醒来的感受 · ' + value.result.mood,
+        summary: value.result.mood ? '醒来的感受 · ' + value.result.mood : '私人梦境记录',
         sections: [], dream: value.result,
         source: destination('divination', 'dream'),
       }
     case 'astro':
       return {
-        ...common, title: '西洋本命盘', summary: value.result.ascendant === null ? '出生日期盘 · 日内黄经范围' : '上升点 ' + degreeText(value.result.ascendant),
+        ...common, title: '西洋本命盘', summary: value.snapshot?.summary || (value.result.ascendant == null ? (value.result.mode === 'date' ? '出生日期盘 · 日内黄经范围' : '西洋本命盘 · 地心星体') : '上升点 ' + degreeText(value.result.ascendant)),
         natal: value.result,
         sections: value.result.planets.map((body) => ({
           title: body.name, content: body.range ? degreeText(body.range.from, 3) + ' 至 ' + degreeText(body.range.to, 3)
-            : degreeText(body.longitude ?? 0) + ' · 第 ' + body.house + ' 宫' + (body.retrograde ? ' · 逆行' : ''),
+            : degreeText(body.longitude ?? 0) + (body.house == null ? '' : ' · 第 ' + body.house + ' 宫') + (body.retrograde ? ' · 逆行' : ''),
         })),
         source: destination('charts', 'astro'),
       }
@@ -388,6 +393,12 @@ function project(value: ApiReading): Reading {
         summary: value.snapshot?.summary || value.result.members.map(member => member.name).join(' × '),
         sections: [{ title: '计算口径', content: value.result.convention }],
         source: destination('charts', 'advanced', { snapshot: value.id }),
+      }
+    case 'astro-period':
+      return {
+        ...common, title: '西洋个人行运', summary: value.result.summary,
+        personalPeriod: value.result, sections: [{ title: value.result.theme, content: value.result.action }],
+        source: destination('today', 'personal', { snapshot: value.id }),
       }
     case 'astro-transit':
       return {
@@ -484,14 +495,19 @@ export async function loadReadingSummaries(filters: SummaryFilters) {
 }
 
 export async function fetchReading(id: string) {
-  if (!live || !identity.value || !/^[a-f0-9-]{36}$/i.test(id)) return
+  if (!live || !identity.value || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) return
   const user = identity.value.id
-  try {
-    const item = project(await api<ApiReading>('/readings/' + id))
-    if (identity.value?.id === user) return remember(item)
-  } catch (cause) {
-    if (cause instanceof ApiError && cause.status === 404 && identity.value?.id === user)
-      readings.write(readings.state.value.filter((item) => item.id !== id))
-    throw cause
+  const key = user + ':' + id
+  let pending = pendingReads.get(key)
+  if (!pending) {
+    pending = api<ApiReading>('/readings/' + id).then(value => {
+      if (identity.value?.id === user) return remember(project(value))
+    }).catch(cause => {
+      if (cause instanceof ApiError && cause.status === 404 && identity.value?.id === user)
+        readings.write(readings.state.value.filter((item) => item.id !== id))
+      throw cause
+    }).finally(() => { pendingReads.delete(key) })
+    pendingReads.set(key, pending)
   }
+  return pending
 }

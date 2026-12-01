@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
 import AppSwitch from '../../components/AppSwitch.vue'
+import AppIcon from '../../components/AppIcon.vue'
 import DataTable from '../../components/DataTable.vue'
 import DateField from '../../components/DateField.vue'
 import DetailDialog from '../../components/DetailDialog.vue'
@@ -9,13 +10,16 @@ import SelectField from '../../components/SelectField.vue'
 import BirthProfilePicker from '../../features/account/BirthProfilePicker.vue'
 import ProfileRequired from '../../features/account/ProfileRequired.vue'
 import { openChartProfileEditor } from '../../features/account/profileFlow'
-import { birthInput } from '../../features/account/birth'
-import { defaultProfile, refreshBirthProfiles, savedProfiles, type BirthProfile } from '../../features/account/state'
+import ChartBirthFields from '../../features/charts/ChartBirthFields.vue'
+import ChartPlaceField from '../../features/charts/ChartPlaceField.vue'
+import { chartBirth, chartBirthInput, chartSite, emptySite, placePrecision } from '../../features/charts/chartBirth'
+import { defaultProfile, refreshBirthProfiles, savedProfiles } from '../../features/account/state'
 import { signById } from '../../features/catalog/zodiac'
-import { advancedDestination, advancedMethods } from '../../features/charts/advancedAstro'
-import { birthCities, degreeText, houseSystems, type AstroAspect } from '../../features/charts/astro'
+import { advancedDestination, advancedGroups, advancedMethods } from '../../features/charts/advancedAstro'
+import { supportedCalendarDate } from '../../features/calendar/calendar'
+import { degreeText, houseSystems, type AstroAspect } from '../../features/charts/astro'
 import { fetchReading, performReading, updateReading, type Reading } from '../../features/divination/records'
-import { apiMessage, identity, live, requestId, restoreIdentity } from '../../shared/api'
+import { ApiError, apiMessage, identity, live, requestId, restoreIdentity } from '../../shared/api'
 import { destination, type Query } from '../../shared/navigation'
 import { dateKey } from '../../shared/storage'
 import AstroWheel from './AstroWheel.vue'
@@ -34,24 +38,25 @@ const isPair = computed(() => method.value === 'composite')
 const isReturn = computed(() => method.value === 'solar-return' || method.value === 'lunar-return')
 const useLocation = computed(() => isReturn.value || method.value === 'relocation')
 const useDate = computed(() => !isPair.value && method.value !== 'relocation')
-const needs = computed(() => !profile.value || (isPair.value && !alternatives.value.length))
-const methodOptions = advancedMethods.map(item => ({ value: item.value, label: item.label }))
-const description = computed(() => advancedMethods.find(item => item.value === (reading.value?.advanced?.method || method.value))?.description)
+const group = computed(() => advancedGroups.find(item => item.methods.includes(method.value))!)
+const methodOptions = computed(() => advancedMethods.filter(item => group.value.methods.includes(item.value)))
+const description = computed(() => advancedMethods.find(item => item.value === method.value)?.description)
 
-const firstSite = reactive({ place: '', longitude: '', latitude: '' })
-const secondSite = reactive({ place: '', longitude: '', latitude: '' })
-const location = reactive({ place: '', longitude: '', latitude: '', timezone: '' })
-const target = ref(dateKey())
+const firstBirth = ref(chartBirth())
+const secondBirth = ref(chartBirth())
+const location = ref(emptySite())
+const target = ref(supportedCalendarDate(props.query.date) ? props.query.date : dateKey())
 const windowDays = ref(method.value === 'lunar-return' ? '30' : '370')
-const house = ref('placidus')
-const zodiac = ref('tropical')
-const orb = ref('6')
-const extras = ref(false)
+const house = ref(houseSystems.find(item => item.value === props.query.house)?.value || 'placidus')
+const zodiac = ref(props.query.zodiac === 'sidereal' ? 'sidereal' : 'tropical')
+const orb = ref(props.query.orb || '6')
+const extras = ref(props.query.extras === '1')
 const node = ref('true')
 const pending = ref(false)
 const saving = ref(false)
 const ready = ref(false)
 const error = ref('')
+const highLatitude = ref(false)
 const unavailable = props.query.method === 'methods'
 const rules = ref(false)
 const settings = ref(true)
@@ -61,20 +66,14 @@ const origin = ref(false)
 const selectedPlanet = ref('')
 const highlighted = shallowRef<AstroAspect>()
 let last: { payload: string; key: string } | undefined
+let loadingRevision = 0
 
-function loadSite(site: typeof firstSite, item?: BirthProfile) {
-  const city = item?.city || ''
-  const coordinates = birthCities[city.trim().replace(/市$/, '')]
-  site.place = city
-  site.longitude = (item?.longitude ?? coordinates?.[0])?.toString() || ''
-  site.latitude = coordinates?.[1].toString() || ''
-}
-
-watch(() => profile.value?.id, () => { loadSite(firstSite, profile.value) }, { immediate: true })
-watch(() => other.value?.id, () => { loadSite(secondSite, other.value) }, { immediate: true })
+watch(() => profile.value?.id, () => { firstBirth.value = chartBirth(profile.value) }, { immediate: true, flush: 'sync' })
+watch(() => other.value?.id, () => { secondBirth.value = chartBirth(other.value) }, { immediate: true, flush: 'sync' })
 watch(method, () => {
   windowDays.value = method.value === 'lunar-return' ? '30' : '370'
   error.value = ''
+  highLatitude.value = false
 })
 const output = computed(() => reading.value?.advanced)
 const outputHouse = computed(() => houseSystems.find(item => item.value === output.value?.settings.house_system)?.label)
@@ -84,7 +83,25 @@ const active = computed(() => periods.value.find(period => period.active))
 const activeSub = computed(() => active.value?.subperiods?.find(period => period.active))
 const subperiodIndex = ref(-1)
 const subperiods = computed(() => periods.value[subperiodIndex.value]?.subperiods || [])
-const canRun = computed(() => profile.value?.time && (!isPair.value || other.value?.time))
+const draftKey = computed(() => JSON.stringify([method.value, profile.value?.id, firstBirth.value,
+  isPair.value && [other.value?.id, secondBirth.value], useDate.value && target.value, isReturn.value && windowDays.value,
+  useLocation.value && location.value, house.value, zodiac.value, orb.value, extras.value, extras.value && node.value]))
+const calculatedKey = ref('')
+const blocked = computed(() => {
+  if (!profile.value) return '请选择出生档案。'
+  if (isPair.value && !other.value) return '关系组合盘需要两份不同的出生档案，请选择或添加 B。'
+  if (!/^\d{2}:\d{2}(:\d{2})?$/.test(firstBirth.value.clock.trim())) return '请填写有效的出生时刻。'
+  if (!chartSite(firstBirth.value.site)) return '请补齐出生地坐标与时区。'
+  if (isPair.value && (!/^\d{2}:\d{2}(:\d{2})?$/.test(secondBirth.value.clock.trim()) || !chartSite(secondBirth.value.site)))
+    return '请补齐 B 的出生时刻、经纬度与时区。'
+  if (useDate.value && !supportedCalendarDate(target.value)) return '请选择有效的目标日期。'
+  if (useLocation.value && !chartSite(location.value)) return isReturn.value ? '请选择返照地点及其时区。' : '请选择重置地点及其时区。'
+  return ''
+})
+const comparisonTarget = computed(() => destination('charts', 'match-astro', {
+  id: profile.value?.id, second: other.value?.id, zodiac: zodiac.value, house: house.value, orb: orb.value,
+  extras: extras.value ? '1' : '0',
+}))
 const isNightTable = computed(() => output.value?.method === 'firdaria')
 const shortTime = (value: string) => value.replace('T', ' ').replace(/\.\d+/, '')
 const chartTime = (value: string) => value.replace('T', ' ').replace(/\.(\d{3})\d+/, '.$1')
@@ -100,39 +117,54 @@ const relocatedAngles = computed(() => {
   ]
 })
 
-onMounted(async () => {
+async function load() {
   if (unavailable) return
+  const revision = ++loadingRevision
   if (!live) { ready.value = true; return }
+  ready.value = false
+  error.value = ''
   try {
     await restoreIdentity()
     if (source) {
-      reading.value = await fetchReading(source)
+      const record = await fetchReading(source)
+      if (revision !== loadingRevision) return
+      reading.value = record
       if (!reading.value?.advanced) error.value = '找不到这份进阶星盘。'
       selectPeriod()
     } else await refreshBirthProfiles()
-  } catch (cause) { error.value = apiMessage(cause) }
-  finally { ready.value = true }
+  } catch (cause) { if (revision === loadingRevision) error.value = apiMessage(cause) }
+  finally { if (revision === loadingRevision) ready.value = true }
+}
+onMounted(load)
+watch(() => identity.value?.id, (current, previous) => {
+  if (!previous || current === previous) return
+  reading.value = undefined
+  calculatedKey.value = ''
+  last = undefined
+  void load()
 })
 
 function edit(slot: 'first' | 'second', id?: string) {
-  const target = advancedDestination(method.value, profile.value?.id, other.value?.id)
-  void openChartProfileEditor(target, slot, savedId => {
+  const route = advancedDestination(method.value, profile.value?.id, other.value?.id)
+  route.query = { ...route.query, date: target.value, house: house.value, zodiac: zodiac.value, orb: orb.value, extras: extras.value ? '1' : '0' }
+  void openChartProfileEditor(route, slot, savedId => {
     if (slot === 'first') selected.value = savedId
     else secondSelected.value = savedId
   }, id)
 }
 
 function copyBirthPlace() {
-  const item = profile.value
-  if (!item) return
-  Object.assign(location, firstSite, { timezone: birthInput(item.date, item.time, item.timezone).timezone })
+  location.value = { ...firstBirth.value.site }
 }
 
-function coordinates(site: typeof firstSite) {
-  const latitude = site.latitude.trim() ? Number(site.latitude) : NaN
-  const longitude = site.longitude.trim() ? Number(site.longitude) : NaN
-  if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(latitude) >= 90 || Math.abs(longitude) > 180) return
-  return { place: site.place, longitude, latitude }
+function swapMembers() {
+  if (pending.value || !profile.value || !other.value) return
+  const [a, b] = [profile.value.id, other.value.id]
+  const [first, second] = [firstBirth.value, secondBirth.value]
+  selected.value = b
+  secondSelected.value = a
+  firstBirth.value = second
+  secondBirth.value = first
 }
 
 function selectPeriod() {
@@ -140,12 +172,13 @@ function selectPeriod() {
 }
 
 async function calculate() {
-  if (!canRun.value || !profile.value || pending.value) return
+  if (blocked.value || !profile.value || pending.value) return
   error.value = ''
-  const first = coordinates(firstSite)
-  const second = isPair.value && other.value ? coordinates(secondSite) : undefined
-  const targetSite = useLocation.value ? coordinates(location) : undefined
-  if (!first || (isPair.value && !second) || (useLocation.value && (!targetSite || !location.timezone.trim()))) {
+  highLatitude.value = false
+  const first = chartSite(firstBirth.value.site)
+  const second = isPair.value && other.value ? chartSite(secondBirth.value.site) : undefined
+  const targetSite = useLocation.value ? chartSite(location.value) : undefined
+  if (!first || (isPair.value && !second) || (useLocation.value && (!targetSite || !location.value.timezone.trim()))) {
     error.value = '请填齐所需坐标及时区。纬度在 ±90° 之间，经度在 ±180° 内。'
     return
   }
@@ -160,20 +193,23 @@ async function calculate() {
     return
   }
   const input = {
-    method: method.value, first: { ...first, profile_id: profile.value.id },
-    second: second && other.value ? { ...second, profile_id: other.value.id } : undefined,
+    method: method.value, first: { ...first, ...chartBirthInput(profile.value, firstBirth.value), profile_id: profile.value.id },
+    second: second && other.value ? { ...second, ...chartBirthInput(other.value, secondBirth.value), profile_id: other.value.id } : undefined,
     target_date: useDate.value ? target.value : undefined,
     window_days: isReturn.value ? days : undefined,
-    location: targetSite ? { ...targetSite, timezone: location.timezone.trim() } : undefined,
+    location: targetSite ? { ...targetSite, timezone: location.value.timezone.trim() } : undefined,
     house_system: house.value, zodiac: zodiac.value, orb: limit, extras: extras.value, node_type: node.value,
   }
   const payload = JSON.stringify(input)
+  const requested = draftKey.value
+  const owner = identity.value?.id
   if (last?.payload !== payload) last = { payload, key: requestId() }
   pending.value = true
   try {
-    const entry = await performReading('advanced-astro', input, last.key)
-    if (!entry.advanced) return
+    const entry = await performReading('advanced-astro', input, last.key, undefined, undefined, owner)
+    if (!entry.advanced || identity.value?.id !== owner) return
     reading.value = entry
+    calculatedKey.value = requested
     origin.value = false
     selectedPlanet.value = ''
     highlighted.value = undefined
@@ -183,7 +219,12 @@ async function calculate() {
       await nextTick()
       uni.pageScrollTo({ selector: '#advanced-result', duration: 0 })
     }
-  } catch (cause) { error.value = apiMessage(cause) }
+  } catch (cause) {
+    if (identity.value?.id === owner) {
+      highLatitude.value = cause instanceof ApiError && cause.code === 'high_latitude_house_system'
+      error.value = apiMessage(cause)
+    }
+  }
   finally { pending.value = false }
 }
 
@@ -206,7 +247,8 @@ async function save() {
 
 function nextInput() {
   const data = output.value
-  return advancedDestination(data?.method, data?.members[0]?.id, data?.members[1]?.id)
+  const route = advancedDestination(data?.method, data?.members[0]?.id, data?.members[1]?.id)
+  return { ...route, query: { ...route.query, date: data?.settings.target_date || undefined } }
 }
 </script>
 
@@ -221,6 +263,7 @@ function nextInput() {
     <view v-else-if="!live || !ready || (source && !output)" class="panel stack">
       <text role="status">{{ !live ? '连接星历服务后可计算进阶星盘。' : error || '正在读取盘面…' }}</text>
       <NavLink v-if="source && error && !identity" class="btn" :to="destination('login', undefined, { nextView: 'result', id: source })">登录后回看</NavLink>
+      <button v-else-if="error" class="btn" @tap="load">重新读取</button>
     </view>
     <view v-else class="advanced-layout" :class="{ 'has-output': !!output, 'snapshot-layout': !!source }">
       <view v-if="!source" class="panel stack advanced-panel advanced-settings">
@@ -228,48 +271,48 @@ function nextInput() {
           <text class="panel-head">进阶盘设置</text><text class="gold small">{{ settings ? '收起' : '展开' }}</text>
         </button>
         <view v-if="settings" class="stack">
-          <SelectField v-model="method" label="盘型" :options="methodOptions" />
-          <button class="link" @tap="rules = true">查看计算口径</button>
-          <ProfileRequired v-if="needs" :pair="isPair" :add="() => edit(isPair && !!profile ? 'second' : 'first')" />
+          <view class="advanced-purposes" aria-label="选盘用途">
+            <button v-for="item in advancedGroups" :key="item.label" class="advanced-purpose chip" :class="{ selected: group === item }"
+              :aria-pressed="group === item" :disabled="pending" role="button" tabindex="0"
+              @tap="method = item.methods[0]!" @keydown.enter.prevent="method = item.methods[0]!">
+              <AppIcon :name="item.icon" /><text>{{ item.label }}</text>
+            </button>
+          </view>
+          <SelectField v-if="methodOptions.length > 1" v-model="method" label="计算方法" :options="methodOptions" />
+          <view class="actions">
+            <NavLink class="link" :to="comparisonTarget">双人比较盘</NavLink>
+            <button class="link" @tap="rules = true">查看计算口径</button>
+          </view>
+          <ProfileRequired v-if="!profile" :add="() => edit('first')" />
           <template v-else>
             <view class="stack birthplace">
               <BirthProfilePicker :model-value="profile?.id || ''" :items="savedProfiles" :label="isPair ? '成员 A' : '出生档案'" @update:model-value="selected = $event" />
-              <button v-if="!profile?.time" class="btn" @tap="edit('first', profile?.id)">补充出生时刻</button>
-              <text class="muted small">{{ profile?.date }} · {{ profile?.time || '时刻待补' }} · {{ profile?.city || '自填出生地' }}</text>
-              <view class="cols-2">
-                <view><text class="field-label">出生地经度{{ isPair ? ' · A' : '' }}</text><input v-model="firstSite.longitude" class="field advanced-origin-lon" maxlength="16" placeholder="东正西负" /></view>
-                <view><text class="field-label">出生地纬度{{ isPair ? ' · A' : '' }}</text><input v-model="firstSite.latitude" class="field advanced-origin-lat" maxlength="16" placeholder="北正南负" /></view>
-              </view>
+              <text class="muted small">{{ profile?.date }}</text>
+              <ChartBirthFields :key="profile?.id" v-model="firstBirth" :profile="profile" :disabled="pending" />
             </view>
             <view v-if="isPair" class="stack birthplace">
-              <BirthProfilePicker :model-value="other?.id || ''" :items="alternatives" label="成员 B" @update:model-value="secondSelected = $event" />
-              <button v-if="other && !other.time" class="btn" @tap="edit('second', other.id)">补充 B 的出生时刻</button>
-              <text v-if="other" class="muted small">{{ other.date }} · {{ other.time || '时刻待补' }} · {{ other.city || '自填出生地' }}</text>
-              <view v-if="other" class="cols-2">
-                <view><text class="field-label">出生地经度 · B</text><input v-model="secondSite.longitude" class="field advanced-second-lon" maxlength="16" placeholder="东正西负" /></view>
-                <view><text class="field-label">出生地纬度 · B</text><input v-model="secondSite.latitude" class="field advanced-second-lat" maxlength="16" placeholder="北正南负" /></view>
-              </view>
+              <BirthProfilePicker v-if="alternatives.length" :model-value="other?.id || ''" :items="alternatives" label="成员 B" :clearable="!other" @update:model-value="secondSelected = $event" />
+              <button v-else class="btn" @tap="edit('second')">添加 B 的档案</button>
+              <text v-if="other" class="muted small">{{ other.date }}</text>
+              <ChartBirthFields v-if="other" :key="other.id" v-model="secondBirth" :profile="other" :disabled="pending" />
+              <button v-if="other" class="link" :disabled="pending" @tap="swapMembers">互换 A / B</button>
             </view>
             <DateField v-if="useDate" v-model="target" :label="isReturn ? '当地搜索起始日' : '目标日期（出生地）'" start="1901-01-01" end="2099-12-31" />
             <view v-if="isReturn"><text class="field-label">搜索天数</text><input v-model="windowDays" class="field advanced-window" type="number" maxlength="3" /></view>
             <view v-if="useLocation" class="stack birthplace">
-              <text class="panel-head">{{ isReturn ? '返回地点' : '新地点' }}</text>
-              <button class="link" @tap="copyBirthPlace">使用出生地点</button>
-              <view><text class="field-label">地点名称</text><input v-model="location.place" class="field advanced-place" placeholder="可选" maxlength="80" /></view>
-              <view><text class="field-label">地点时区（IANA）</text><input v-model="location.timezone" class="field advanced-zone" placeholder="如 Asia/Tokyo" maxlength="64" /></view>
-              <view class="cols-2">
-                <view><text class="field-label">地点经度</text><input v-model="location.longitude" class="field advanced-location-lon" maxlength="16" placeholder="东正西负" /></view>
-                <view><text class="field-label">地点纬度</text><input v-model="location.latitude" class="field advanced-location-lat" maxlength="16" placeholder="北正南负" /></view>
-              </view>
+              <ChartPlaceField v-model="location" :label="isReturn ? '返照地点' : '重置地点'" :disabled="pending" />
+              <button class="link" :disabled="!chartSite(firstBirth.site)" @tap="copyBirthPlace">使用出生地点</button>
             </view>
             <SelectField v-model="house" label="宫位制" :options="houseSystems" />
             <SelectField v-model="zodiac" label="黄道制" :options="[{ value: 'tropical', label: '回归黄道' }, { value: 'sidereal', label: '恒星黄道 · Lahiri' }]" />
             <view><text class="field-label">相位容许度（°）</text><input v-model="orb" class="field" type="digit" /></view>
             <view class="switch-row"><text>包含凯龙星与北交点</text><AppSwitch label="包含凯龙星与北交点" :checked="extras" @change="extras = $event" /></view>
             <SelectField v-if="extras" v-model="node" label="交点类型" :options="[{ value: 'true', label: '真北交点' }, { value: 'mean', label: '平均北交点' }]" />
-            <button class="btn primary advanced-calculate" :disabled="!canRun || pending" @tap="calculate">{{ pending ? '正在计算…' : '计算盘面' }}</button>
+            <text v-if="blocked" class="muted small">{{ blocked }}</text>
+            <button class="btn primary advanced-calculate" :disabled="Boolean(blocked) || pending" @tap="calculate">{{ pending ? '正在计算…' : '计算盘面' }}</button>
           </template>
           <text v-if="error" class="error" role="alert">{{ error }}</text>
+          <button v-if="highLatitude" class="btn" @tap="house = 'equal'; calculate()">改用等宫制计算</button>
         </view>
       </view>
 
@@ -277,11 +320,11 @@ function nextInput() {
         <template v-if="output">
           <text class="panel-head advanced-title">{{ output.title }}</text>
           <text class="small gold">{{ output.convention }} · {{ output.version }}</text>
-          <text v-if="method !== output.method && !source" class="notice">当前展示上一次的{{ output.title }}。计算后更新为所选盘型。</text>
+          <text v-if="!source && draftKey !== calculatedKey" class="notice">待重算 · 当前展示上一次的{{ output.title }}。</text>
           <text class="small muted">{{ outputHouse }} · {{ output.settings.zodiac === 'sidereal' ? '恒星黄道 · Lahiri' : '回归黄道' }}</text>
           <text v-if="output.settings.target_date" class="small">目标日期 {{ output.settings.target_date }}</text>
           <text v-if="output.details.houses_defined === false" class="notice">中点宫头未能按顺序组成十二宫，盘面保留星体、上升和天顶。</text>
-          <text v-if="output.details.tie_points?.length" class="notice">精确对冲取较小中点 · {{ output.details.tie_points.join('、') }}</text>
+          <text v-if="output.details.tie_points?.length" class="notice">相差 180° 时有两个中点，本盘取黄经较小者。涉及 {{ output.details.tie_points.join('、') }}。</text>
           <template v-if="chart">
             <view v-if="output.method === 'relocation'" class="chips">
               <button class="chip" :class="{ selected: !origin }" @tap="selectChart(false)">重置盘</button>
@@ -350,6 +393,7 @@ function nextInput() {
             <template v-if="output.method === 'relocation'">
               <text>原地与重置地宫位</text>
               <text class="muted small">重置地点 {{ output.settings.location?.place || '自填坐标' }} · {{ output.settings.location?.latitude }} / {{ output.settings.location?.longitude }}</text>
+              <text v-if="output.settings.location?.place_source" class="muted small">{{ placePrecision(output.settings.location.place_source) }}</text>
               <DataTable :headings="['宫位或四轴', '原盘', '重置盘']" :rows="relocatedAngles" />
             </template>
           </template>
@@ -359,6 +403,7 @@ function nextInput() {
             <text class="gold">{{ person.name }} · 本命档案</text>
             <text v-if="person.chart.local_time">{{ chartTime(person.chart.local_time) }} · {{ person.chart.timezone }}</text>
             <text class="muted small">{{ person.chart.place || '自填出生地' }} · 纬度 {{ person.chart.latitude }}° · 经度 {{ person.chart.longitude }}°</text>
+            <text v-if="person.chart.place_source" class="muted small">{{ placePrecision(person.chart.place_source) }}</text>
           </view>
         </template>
       </view>
@@ -385,6 +430,9 @@ function nextInput() {
 .advanced-panel { min-width:0; border-color:#c8a36e71; background:radial-gradient(ellipse at 13% 0%, #57395186, transparent 64%), #22162dda; box-shadow:inset 0 1px #f5d8a425, 0 16px 40px #12091c82; }
 .advanced-settings-toggle { display:flex; justify-content:space-between; align-items:center; color:inherit; background:transparent; margin:0; padding:0; text-align:left; gap:10px; }
 .advanced-title { font:700 clamp(26px,3vw,38px)/1.2 var(--serif); text-shadow:0 2px 10px #0d0715; }
+.advanced-purposes { display:grid; gap:6px; }
+.advanced-purpose { display:flex; align-items:center; gap:6px; margin:0; text-align:left; min-height:44px; }
+.advanced-purpose .app-icon { width:22px; height:22px; flex:0 0 22px; }
 .birthplace,.advanced-rule { padding:10px 0; border-block-end:1px solid #c4a27c46; }
 .advanced-source { gap:5px; overflow-wrap:anywhere; }
 .advanced-aspects { color:#d2b5e3; }

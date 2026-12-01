@@ -7,12 +7,18 @@ import { confirmAction, destination, go } from '../../shared/navigation'
 import { personalityCatalog, syncPersonality, type PersonalityResult } from './personality'
 import PersonalityTypeDetail from './PersonalityTypeDetail.vue'
 
-const props = defineProps<{ value: PersonalityResult; readingId?: string; online?: boolean }>()
+const props = defineProps<{ value: PersonalityResult; readingId?: string; online?: boolean; example?: boolean }>()
 const expanded = ref(false)
 const inspected = ref('')
 const pending = ref(false)
 const message = ref('')
 const failed = ref(false)
+const axisColors: Record<string, [string, string]> = {
+  energy: ['#ceb291', '#a798ba'],
+  information: ['#b7c4a3', '#a4a5c5'],
+  decision: ['#c7a0a5', '#b9b1cd'],
+  pace: ['#c5ba90', '#9cb4bc'],
+}
 
 function sync() {
   if (!props.readingId || pending.value || props.value.pattern.includes('X')) return
@@ -39,10 +45,11 @@ function sync() {
 <template>
   <view class="stack preference-results">
     <view class="preference-heading">
-      <text class="field-label">本次四维偏好</text>
+      <text class="field-label">{{ example ? '示例结果 · 合成答卷' : '本次四维偏好' }}</text>
       <text class="preference-pattern">{{ value.pattern }}</text>
       <text v-if="value.pattern.includes('X')" class="muted">X 表示该维两侧并列，本次结果保留并列。</text>
-      <text v-else class="gold">{{ personalityCatalog.types[value.pattern]?.title }}</text>
+      <text v-if="example" class="muted small">用一组示例答案展示分数、并列和计分依据。</text>
+      <text v-if="!value.pattern.includes('X')" class="gold">{{ personalityCatalog.types[value.pattern]?.title }}</text>
     </view>
     <view v-for="axis in value.axes" :key="axis.id" class="stack preference-axis">
       <view class="preference-row">
@@ -50,8 +57,8 @@ function sync() {
         <text class="muted small">{{ axis.preference === 'X' ? '并列' : axis.near_midline ? '接近中线' : '偏向 ' + axis.preference }} · 0–{{ axis.total }} 分</text>
       </view>
       <view class="preference-meter" aria-hidden="true">
-        <view class="left-pole" :style="{ width: axis.left_score / axis.total * 100 + '%' }" />
-        <view class="right-pole" :style="{ width: axis.right_score / axis.total * 100 + '%' }" />
+        <view class="left-pole" :style="{ width: axis.left_score / axis.total * 100 + '%', backgroundColor: axisColors[axis.id]?.[0] }" />
+        <view class="right-pole" :style="{ width: axis.right_score / axis.total * 100 + '%', backgroundColor: axisColors[axis.id]?.[1] }" />
       </view>
       <view class="preference-row pole-labels">
         <text>{{ axis.left }} {{ axis.left_score }} · {{ axis.left_label }}</text>
@@ -74,6 +81,7 @@ function sync() {
         :disabled="pending" @tap="sync">写入个人资料</button>
     </view>
     <text v-if="message" class="small" :class="failed ? 'error' : 'gold'" role="status">{{ message }}</text>
+    <NavLink v-if="live && message && !failed" class="link" :to="destination('social', 'profile-edit')">去设置社区公开范围</NavLink>
     <view v-if="expanded" class="stack">
       <view v-for="(item, index) in value.review" :key="item.id" class="stack preference-audit">
         <text>{{ index + 1 }}. {{ item.prompt }}</text>

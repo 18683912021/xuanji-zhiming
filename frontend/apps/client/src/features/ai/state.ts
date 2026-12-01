@@ -117,6 +117,7 @@ export interface Session {
   online?: boolean
   archived?: boolean
   readingId?: string
+  dreamSourceRemoved?: boolean
   hasOlder?: boolean
 }
 function previousSessions(): Session[] {

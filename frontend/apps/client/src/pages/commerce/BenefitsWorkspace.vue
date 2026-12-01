@@ -5,13 +5,13 @@ import DetailDialog from '../../components/DetailDialog.vue'
 import NavLink from '../../components/NavLink.vue'
 import { apiMessage, identity, live, restoreIdentity } from '../../shared/api'
 import { silkTexture } from '../../shared/artwork'
-import { confirmAction, destination, toast, urlFor } from '../../shared/navigation'
+import { confirmAction, destination, toast, urlFor, type Query } from '../../shared/navigation'
 import {
   beijingTime, benefitPageSize, benefits, fetchQuotaEntries, fetchStarEntries, loadBenefits,
   type QuotaEntry, type StarEntry,
 } from '../../features/commerce/benefits'
 
-const props = defineProps<{ view: string }>()
+const props = defineProps<{ view: string; context: Query }>()
 const member = computed(() => !!identity.value && !identity.value.is_guest)
 const loading = ref(true)
 const changing = ref(false)
@@ -24,7 +24,8 @@ const filter = ref('')
 const more = ref(false)
 const detail = ref<QuotaEntry | StarEntry>()
 const reset = computed(() => beijingTime(benefits.value?.reset_at))
-const login = computed(() => destination('login', undefined, { next:'commerce', nextView:props.view }))
+const login = computed(() => destination('login', undefined, { next:'commerce', nextView:props.view, ...props.context }))
+const benefitPage = (view: string) => destination('commerce', view, props.context)
 const labels = { ai: 'AI 额度', report: '报告额度' }
 const states = { consumed:'已用 1 次', reserved:'生成中暂占 1 次', released:'未扣额度' }
 const history = computed(() => props.view === 'wallet' ? coins.value : quotaRows.value)
@@ -38,7 +39,7 @@ async function load() {
     await restoreIdentity()
     if (!live || !member.value) return
     await loadBenefits()
-    if (['wallet','member'].includes(props.view)) await readHistory()
+    if (['index','wallet','member'].includes(props.view)) await readHistory()
   } catch (cause) { error.value = apiMessage(cause) }
   finally { loading.value = false }
 }
@@ -52,7 +53,13 @@ async function readHistory(append = false) {
   rowsError.value = ''
   try {
     const offset = append ? history.value.length : 0
-    if (props.view === 'wallet') {
+    if (props.view === 'index') {
+      const [stars, usage] = await Promise.allSettled([fetchStarEntries(0), fetchQuotaEntries(0)])
+      if (!current()) return
+      if (stars.status === 'fulfilled') coins.value = stars.value.slice(0, 3)
+      if (usage.status === 'fulfilled') quotaRows.value = usage.value.slice(0, 3)
+      if (stars.status === 'rejected' || usage.status === 'rejected') rowsError.value = '部分流水暂未同步。'
+    } else if (props.view === 'wallet') {
       const next = await fetchStarEntries(offset)
       if (!current()) return
       coins.value = append ? unique([...coins.value, ...next]) : next
@@ -86,7 +93,7 @@ async function change(action: 'trial' | 'check-in' | 'invite-code', message: str
     await loadBenefits(action)
     if (identity.value?.id !== owner) return
     toast(message)
-    if (props.view === 'wallet') await readHistory()
+    if (props.view === 'wallet' || props.view === 'index') await readHistory()
   } catch (cause) { error.value = apiMessage(cause) }
   finally { changing.value = false }
 }
@@ -157,6 +164,7 @@ defineExpose({ refresh:load, sharePath })
         <view class="stack">
           <view class="panel stack benefit-card benefit-hero">
             <image class="benefit-texture" :src="silkTexture" mode="aspectFill" aria-hidden="true" />
+            <text class="gold small mobile-balance">星币余额 {{ benefits.balance }} 星币</text>
             <view class="benefit-heading"><view class="benefit-emblem"><AppIcon name="seal" /></view>
               <view><text class="section-title block">今日可用额度</text><text class="muted small">北京时间 {{ reset }} 恢复</text></view></view>
             <view class="benefit-counts">
@@ -188,13 +196,21 @@ defineExpose({ refresh:load, sharePath })
           <view class="panel stack benefit-card">
             <view class="benefit-heading"><view class="benefit-emblem"><AppIcon name="mansion" /></view>
               <view><text class="section-title block">星币余额</text><text class="gold">{{ benefits.balance }} 星币</text></view></view>
-            <NavLink class="btn" :to="destination('commerce','wallet')">签到与流水</NavLink>
-            <NavLink class="link" :to="destination('commerce','referral')">邀请奖励</NavLink>
+            <view class="actions">
+              <button v-if="benefits.checkin.available && !benefits.checkin.completed" class="btn" :disabled="changing" @tap="change('check-in','签到成功。')">签到领 {{ benefits.checkin.reward }} 星币</button>
+              <text v-else class="muted small">{{ benefits.checkin.completed ? '今日已签到' : '签到活动已暂停' }}</text>
+              <NavLink class="link" :to="benefitPage('referral')">邀请奖励</NavLink>
+            </view>
           </view>
           <view class="panel stack benefit-card">
-            <text class="section-title">额度明细</text>
-            <text class="muted">按请求查看扣除、占用和释放原因。</text>
-            <NavLink class="btn" :to="destination('commerce','member')">查看额度流水</NavLink>
+            <view class="benefit-heading"><view class="benefit-emblem small-emblem"><AppIcon name="note" /></view><text class="section-title">近期流水</text></view>
+            <view v-for="item in coins" :key="item.id" class="row"><text>{{ item.reason }} · {{ item.day }}</text><text class="gold">+{{ item.delta }} 星币</text></view>
+            <view v-for="item in quotaRows" :key="item.id" class="row"><text>{{ item.reason }} · {{ item.day }}</text><text class="gold">{{ states[item.state] }}</text></view>
+            <text v-if="rowsLoading" class="muted">正在读取流水…</text>
+            <button v-else-if="rowsError" class="link benefit-left" @tap="readHistory()">{{ rowsError }} 重试</button>
+            <text v-else-if="!coins.length && !quotaRows.length" class="muted">还没有流水。</text>
+            <view class="actions"><NavLink class="btn" :to="benefitPage('wallet')">星币流水</NavLink>
+              <NavLink class="btn" :to="benefitPage('member')">额度流水</NavLink></view>
           </view>
         </view>
         <view v-else class="panel stack benefit-card">
@@ -232,7 +248,7 @@ defineExpose({ refresh:load, sharePath })
               签到领取 {{ benefits.checkin.reward }} 星币
             </button>
           </view>
-          <NavLink class="btn" :to="destination('commerce','referral')">邀请奖励</NavLink>
+          <NavLink class="btn" :to="benefitPage('referral')">邀请奖励</NavLink>
         </view>
         <view class="panel stack benefit-card">
           <view class="benefit-heading"><view class="benefit-emblem small-emblem"><AppIcon name="note" /></view>
@@ -275,7 +291,7 @@ defineExpose({ refresh:load, sharePath })
           <text class="section-title">奖励规则</text>
           <text>好友通过你的邀请码创建新账号后，你获得 {{ benefits.referral.reward }} 星币。</text>
           <text>每个新账号只归属一次邀请。已有账号登录、重复提交和自邀均不发奖。</text>
-          <NavLink class="btn" :to="destination('commerce','wallet')">查看星币流水</NavLink>
+          <NavLink class="btn" :to="benefitPage('wallet')">查看星币流水</NavLink>
         </view>
       </view>
     </template>
@@ -327,9 +343,11 @@ defineExpose({ refresh:load, sharePath })
 .checkin-status { display:block; padding:10px; text-align:center; color:#e4c78d; background:#251a33; border:1px solid #a78a6577; border-radius:8px; }
 .referral-code { display:block; max-width:100%; padding:12px; text-align:center; color:#ffe5aa; letter-spacing:.11em; overflow-wrap:anywhere; background:#140d217e; border:1px solid #b99b7366; border-radius:9px; }
 .entry-id { overflow-wrap:anywhere; }
+.mobile-balance { display:block; }
 /* #ifdef H5 */
 @media (min-width:768px) {
   .benefit-grid { grid-template-columns:minmax(270px,1fr) minmax(320px,1.12fr); }
+  .mobile-balance { display:none; }
 }
  /* #endif */
 </style>

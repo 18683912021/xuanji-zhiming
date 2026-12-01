@@ -1,4 +1,5 @@
-import type { Reading } from '../divination/records'
+import { identity } from '../../shared/api'
+import { watch } from 'vue'
 
 interface RecordReturn {
   owner: string
@@ -7,15 +8,16 @@ interface RecordReturn {
   search: string
   kind: string
   day: string
-  mode: string
+  mode: 'recent' | 'saved' | 'drafts'
   filtersOpen: boolean
-  items: Reading[] | null
+  itemIds: string[] | null
   offset: number | null
   listTop: number
   pageTop: number
 }
 
 let previous: RecordReturn | undefined
+watch(() => identity.value?.id, () => { previous = undefined }, { flush: 'sync' })
 
 export function rememberRecordReturn(value: RecordReturn) {
   previous = value

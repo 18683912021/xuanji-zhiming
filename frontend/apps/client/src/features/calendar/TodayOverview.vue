@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import AppIcon from '../../components/AppIcon.vue'
 import NavLink from '../../components/NavLink.vue'
+import ResultCardFrame from '../../components/ResultCardFrame.vue'
 import SelectField from '../../components/SelectField.vue'
 import { defaultProfile, preferences } from '../../features/account/state'
 import { calendarDay } from '../../features/calendar/calendar'
@@ -10,6 +11,7 @@ import { todayActivation, todayClock } from '../../features/calendar/todayClock'
 import { todaySignOptions, useTodaySubject } from '../../features/calendar/todaySubject'
 import { useCalendarStatus, useFortunePeriod, type FortunePeriod } from '../../features/catalog/remote'
 import ZodiacBadge from '../../features/catalog/ZodiacBadge.vue'
+import { aspectTitle, clockText, leadMark, markLabels, personalDayTarget, usePersonalDaily } from '../../features/charts/personalDaily'
 import { useDailyTarot } from '../../features/divination/dailyTarot'
 import TarotCardArt from '../../features/divination/TarotCardArt.vue'
 import { identity, live } from '../../shared/api'
@@ -29,8 +31,20 @@ const dayEvents = computed(() => member.value ? events.state.value.filter(item =
 const visibleEvents = computed(() => dayEvents.value.slice(0, 3))
 const calendarTarget = computed(() => destination('today', 'calendar', { date: day.value, timezone: todayClock.value.timezone }))
 const dailyCard = computed(() => daily.value?.cards?.[0])
+const tarotState = computed(() => tarotError.value ? 'error' : daily.value ? 'success' : tarotLoading.value ? 'loading' : undefined)
 const readingTarget = computed(() => destination('divination', 'daily'))
-const annualTarget = computed(() => destination('charts', 'bazi', { chapter: 'annual', year: day.value.slice(0, 4), id: defaultProfile.value?.id }))
+const personalZone = computed(() => todayClock.value.timezone)
+const dailyProfile = usePersonalDaily(day, personalZone, defaultProfile, personal)
+const { result: personalResult, issue: personalIssue, retry: retryPersonal } = dailyProfile
+const personalEvent = computed(() => personalResult.value?.facts.events[0])
+const personalMark = computed(() => personalEvent.value && leadMark(personalEvent.value))
+const dailyFortuneTarget = computed(() => personalDayTarget(day.value, personalZone.value, defaultProfile.value?.id))
+const zodiacFortuneTarget = computed(() => destination('today', 'fortune', {
+  sign: sign.value.id, date: day.value, timezone: todayClock.value.timezone,
+}))
+const annualTarget = computed(() => destination('charts', 'bazi', {
+  chapter: 'annual', year: day.value.slice(0, 4), id: defaultProfile.value?.id, sample: defaultProfile.value ? undefined : '1',
+}))
 
 watch([() => identity.value?.id, todayActivation, eventRetry], ([owner], _old, onCleanup) => {
   eventFailed.value = false
@@ -52,46 +66,54 @@ watch([() => identity.value?.id, todayActivation, eventRetry], ([owner], _old, o
         <text class="muted small">{{ calendar?.lunar.label || localDay.lunar }} · {{ todayClock.timezone }}</text>
       </view>
       <view class="today-picker"><SelectField label="选择星座" :model-value="sign.id" :options="todaySignOptions" @update:model-value="chooseSign" /></view>
-      <button class="btn today-subject" @tap="togglePersonal">{{ personal ? '切回星座' : '切换个人运势' }}</button>
+      <button class="btn today-subject" @tap="togglePersonal">{{ personal ? '切回星座今日' : '个人每日' }}</button>
     </view>
 
     <view class="overview-grid">
       <view class="panel stack overview-panel today-theme">
         <view class="today-module-head">
-          <AppIcon v-if="personal" name="bazi" class="today-module-icon" />
+          <AppIcon v-if="personal" name="chart" class="today-module-icon" />
           <ZodiacBadge v-else :sign="sign" small />
           <view class="stack today-module-title">
-            <text class="panel-head">{{ personal ? defaultProfile?.name + ' · 个人流年' : sign.name + ' · 今日主题' }}</text>
+            <text class="panel-head">{{ personal ? defaultProfile?.name + ' · 个人每日' : sign.name + ' · 星座今日' }}</text>
             <text v-if="!personal && !fortuneLoading" class="gold small">{{ fortune?.availability === 'published' ? '今日编辑稿' : '星座图鉴 · 常驻内容' }}</text>
           </view>
         </view>
         <template v-if="personal">
-          <text class="muted">结合默认档案的原局、大运和流年，查看这一年的主题。</text>
-          <view class="actions"><NavLink class="btn primary" :to="annualTarget">查看八字流年</NavLink></view>
+          <text class="gold small">西洋个人行运 · {{ personalZone }}</text>
+          <text class="theme-copy">{{ personalResult?.editorial.theme || personalIssue || '正在读取当天主题…' }}</text>
+          <text v-if="personalEvent && personalMark" class="muted small">{{ aspectTitle(personalEvent) }} · {{ markLabels[personalMark.kind] }} {{ clockText(personalMark.local) }}</text>
+          <view class="actions">
+            <NavLink class="btn primary" :to="dailyFortuneTarget">查看当天相位</NavLink>
+            <button v-if="personalIssue" class="link" @tap="retryPersonal">重试读取</button>
+            <NavLink class="link" :to="annualTarget">查看八字流年</NavLink>
+          </view>
         </template>
         <template v-else>
           <text v-if="fortuneLoading" class="muted" role="status">正在读取今日主题…</text>
           <text v-else class="theme-copy">{{ fortune?.summary || sign.prompt }}</text>
+          <text v-if="live && !fortuneLoading && !fortuneFailed && fortune?.availability !== 'published'" class="muted small">今日暂无发布稿。</text>
           <view v-if="fortuneFailed" class="actions"><text class="muted small">今日内容暂时无法读取。</text><button class="link" @tap="reloadFortune">重试</button></view>
-          <view class="actions"><NavLink class="btn" :to="destination('today', 'fortune', { sign: sign.id })">查看星座运势</NavLink></view>
+          <view class="actions"><NavLink class="btn" :to="zodiacFortuneTarget">查看星座运势</NavLink>
+            <NavLink class="link" :to="dailyFortuneTarget">{{ defaultProfile ? '查看个人每日' : '查看个人每日示例' }}</NavLink>
+            <NavLink class="link" :to="annualTarget">{{ defaultProfile ? '查看八字流年' : '查看八字流年例盘' }}</NavLink></view>
         </template>
       </view>
 
-      <view class="panel overview-panel today-tarot">
-        <NavLink class="today-card-art" :to="readingTarget">
-          <TarotCardArt :index="dailyCard?.index" :reversed="dailyCard?.reversed" decorative />
-        </NavLink>
-        <view class="stack tarot-copy">
-          <text class="panel-head">每日塔罗</text>
+      <view class="today-tarot">
+        <ResultCardFrame title="每日塔罗" :date="displayDate(day)" :state="tarotState">
+          <template #media>
+            <TarotCardArt :index="dailyCard?.index" :reversed="dailyCard?.reversed" decorative lazy />
+          </template>
           <text v-if="daily" class="gold daily-card-name">{{ daily.summary }}</text>
-          <text v-else-if="tarotLoading" class="muted" role="status">正在读取今天的日签…</text>
+          <text v-else-if="tarotLoading" class="muted small">正在查找今天的日签。</text>
           <text v-else-if="!tarotError" class="muted small">每天翻开一张，当天随时回看。</text>
           <view v-if="tarotError" class="stack daily-failure">
             <text class="muted small">{{ daily ? '当前显示已保存的日签。' : '暂时无法读取日签。' }}</text>
             <button class="link" @tap="reloadTarot">重试读取</button>
           </view>
-          <view class="actions"><NavLink class="btn primary" :to="readingTarget">{{ daily ? '回看今日塔罗' : tarotLoading ? '打开每日塔罗' : '翻开今日塔罗' }}</NavLink></view>
-        </view>
+          <view class="actions"><NavLink class="btn primary" :to="readingTarget">{{ daily ? '回看今日塔罗' : tarotLoading || tarotError ? '打开每日塔罗' : '翻开今日塔罗' }}</NavLink></view>
+        </ResultCardFrame>
       </view>
 
       <view class="panel stack overview-panel today-sky">
@@ -145,14 +167,13 @@ watch([() => identity.value?.id, todayActivation, eventRetry], ([owner], _old, o
 .today-date-copy { min-height: 47px; display: grid; align-content: center; gap: 4px; }
 .today-date-main { color: #f4d8a0; font: 700 clamp(21px, 3vw, 30px)/1.25 var(--serif); text-shadow: 0 2px 8px #140d20; }
 .today-theme { grid-area: theme; }
-.today-tarot { grid-area: tarot; display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 17px; align-items: center; }
+.today-tarot { grid-area: tarot; }
 .today-sky { grid-area: sky; }
 .today-events { grid-area: events; }
 .today-module-head { display: flex; align-items: center; gap: 11px; min-width: 0; }
 .today-module-icon { flex: 0 0 37px; width: 37px; height: 37px; }
 .today-module-title { gap: 4px; }
 .theme-copy { line-height: 1.75; }
-.today-card-art { display: block; width: 76px; border: 1px solid #d5b16da1; border-radius: 8px; box-shadow: 0 8px 16px #110919; overflow: hidden; }
 .daily-card-name { font: 650 17px/1.35 var(--serif); }
 .daily-failure { gap: 4px; }
 .today-sky-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
@@ -163,7 +184,5 @@ watch([() => identity.value?.id, todayActivation, eventRetry], ([owner], _old, o
   .overview-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "theme" "tarot" "sky" "events"; gap: 13px; }
   .today-datebar { grid-template-columns: minmax(0, 1fr) auto; gap: 9px; }
   .today-date-copy { grid-column: 1 / -1; }
-  .today-tarot { grid-template-columns: 63px minmax(0, 1fr); gap: 13px; }
-  .today-card-art { width: 63px; }
 }
 </style>

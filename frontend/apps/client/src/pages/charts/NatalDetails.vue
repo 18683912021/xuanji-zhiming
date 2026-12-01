@@ -7,7 +7,7 @@ import { signById } from '../../features/catalog/zodiac'
 import { houses } from '../../features/divination/content'
 
 const props = defineProps<{ chart: NatalResult; pane: string; selection?: string; evidenceLabel?: string }>()
-const emit = defineEmits<{ inspect: [id: string]; mark: [aspect?: AstroAspect] }>()
+const emit = defineEmits<{ inspect: [id: string]; mark: [aspect?: AstroAspect]; house: [index: number] }>()
 const opened = ref<AstroAspect>()
 const planet = computed(() => props.chart.planets.find(item => item.id === props.selection))
 const labels = computed(() => Object.fromEntries(props.chart.planets.map(body => [body.id, body.name])))
@@ -50,7 +50,7 @@ function inspectAspect(item?: AstroAspect) {
       <template v-if="chart.cusps.length">
         <text class="panel-head">宫头 · {{ houseSystem }}</text>
         <view class="cusp-grid">
-          <view v-for="(cusp, i) in chart.cusps" :key="i" class="cusp-item"><text class="muted small">第 {{ i + 1 }} 宫</text><text>{{ degreeText(cusp, 3) }}</text></view>
+          <button v-for="(cusp, i) in chart.cusps" :key="i" class="cusp-item" @tap="emit('house', i + 1)"><text class="muted small">第 {{ i + 1 }} 宫</text><text>{{ degreeText(cusp, 3) }}</text></button>
         </view>
       </template>
       <template v-if="chart.mode !== 'date' && chart.aspects.length">
@@ -104,6 +104,6 @@ function inspectAspect(item?: AstroAspect) {
 .aspect-row { display:flex; align-items:center; justify-content:space-between; width:100%; min-height:44px; padding:9px 10px; text-align:left; gap:8px; margin:0; font-size:14px; line-height:1.45; color:#f0eaf6; background:#271a33; border:1px solid #9b748438; border-radius:7px; }
 .aspect-row:hover { background:#3c2946; border-color:#c7a16983; }
 .cusp-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; }
-.cusp-item { display:grid; padding:5px; border:1px solid #987b613e; border-radius:5px; }
+.cusp-item { display:grid; margin:0; line-height:1.45; color:inherit; background:#251932; padding:5px; border:1px solid #987b613e; border-radius:5px; }
 @media (max-width:767px) { .natal-grid { min-width:372px; } }
 </style>

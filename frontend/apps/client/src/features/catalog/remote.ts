@@ -16,6 +16,9 @@ export interface Fortune {
   availability: 'published' | 'missing'
   content_kind: 'base_editorial' | 'period_editorial' | 'transit_theme'
   content_version: string
+  revision?: number
+  primary_topic?: string | null
+  previous_published_start?: string | null
   source: string
   published_at?: string
   summary: string
@@ -41,20 +44,24 @@ export function useFortune(sign: Readonly<Ref<Zodiac>>, date: Readonly<Ref<strin
   return useFortunePeriod(sign, date, shallowRef('today')).result
 }
 
-export function useFortunePeriod(sign: Readonly<Ref<Zodiac>>, date: Readonly<Ref<string>>, period: Readonly<Ref<FortunePeriod>>) {
+export function useFortunePeriod(sign: Readonly<Ref<Zodiac>>, date: Readonly<Ref<string>>, period: Readonly<Ref<FortunePeriod>>,
+  pinned?: { timezone: Readonly<Ref<string>>; revision: Readonly<Ref<number | undefined>> }) {
   const result = shallowRef<Fortune>()
   const loading = shallowRef(false)
   const failed = shallowRef(false)
   const refresh = shallowRef(0)
-  const timezone = computed(() => todayClock.value.timezone)
-  watch([sign, date, period, refresh, timezone], ([current, day, cycle, _count, zone], _old, onCleanup) => {
+  const timezone = computed(() => pinned?.timezone.value || todayClock.value.timezone)
+  const revision = computed(() => pinned?.revision.value)
+  const clockDay = computed(() => date.value ? '' : todayClock.value.day)
+  watch([sign, date, period, refresh, timezone, revision, clockDay], ([current, day, cycle, _count, zone, edition], _old, onCleanup) => {
     result.value = undefined
     failed.value = false
     if (!live) return
     let active = true
     loading.value = true
     onCleanup(() => { active = false })
-    const params = 'period=' + cycle + '&timezone=' + encodeURIComponent(zone) + (day ? '&day=' + encodeURIComponent(day) : '')
+    const params = 'period=' + cycle + '&timezone=' + encodeURIComponent(zone)
+      + (day ? '&day=' + encodeURIComponent(day) : '') + (edition ? '&revision=' + edition : '')
     void api<Fortune>('/fortune/' + current.id + '?' + params)
       .then((data) => { if (active) result.value = data })
       .catch(() => { if (active) failed.value = true })

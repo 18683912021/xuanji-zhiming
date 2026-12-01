@@ -11,6 +11,7 @@ import { localStore } from '../../shared/storage'
 
 const props = defineProps<{ query: Query }>()
 const atlas = props.query.mode === 'atlas'
+const showExample = ref(false)
 const inspected = ref(props.query.type && personalityCatalog.types[props.query.type] ? props.query.type : '')
 const bank = shallowRef(personalityCatalog)
 const ready = ref(!live || atlas)
@@ -26,6 +27,19 @@ const available = computed(() => attempt.value?.version === bank.value.version &
 const selected = computed(() => current.value && attempt.value?.answers[current.value.id])
 const unanswered = computed(() => order.value.filter(id => attempt.value?.answers[id] == null))
 const result = computed(() => attempt.value && previewPersonality(bank.value, attempt.value))
+const sampleResult = computed(() => {
+  const questions = personalityCatalog.questions
+  const leftQuestions: Record<string, number> = { energy: 7, information: 4, decision: 3, pace: 0 }
+  return previewPersonality(personalityCatalog, {
+    version: personalityCatalog.version,
+    order: questions.map(item => item.id),
+    answers: Object.fromEntries(questions.map(item => {
+      const position = Number(item.id.split('-').at(-1))
+      const left = position <= (leftQuestions[item.axis] ?? 0)
+      return [item.id, Number(left === item.reverse) as Choice]
+    })),
+  })
+})
 const history = destination('account', 'records', { kind: 'mbti' })
 let loadNumber = 0
 
@@ -34,6 +48,7 @@ function write(next: NonNullable<typeof attempt.value>) {
 }
 function start() {
   if (pending.value) return
+  showExample.value = false
   bank.value = personalityCatalog
   error.value = ''
   write({
@@ -119,10 +134,12 @@ async function save() {
   pending.value = true
   try {
     const owner = identity.value?.id
+    let submittedOwner = owner
     let record
     if (live) {
       const visitor = await requireVisitor()
       if (owner && visitor.id !== owner) throw new ApiError(409, 'reading_account_changed', '账号已切换，请打开当前账号的答卷。')
+      submittedOwner = visitor.id
       if (!owner && !write(draft)) return
       record = await performReading('mbti', {
         version: draft.version, order: draft.order, answers: draft.answers,
@@ -133,7 +150,7 @@ async function save() {
         personality: preview, topic: '', sections: [], source: destination('divination', 'mbti'),
       }, true, draft.version)
     }
-    if (!record) return
+    if (!record || (live && submittedOwner !== identity.value?.id)) return
     write({ ...draft, readingId: record.id })
     void go(destination('account', 'result', { id: record.id }))
   } catch (cause) { error.value = apiMessage(cause) }
@@ -160,21 +177,25 @@ async function save() {
     </template>
     <view v-else class="panel stack preference-card">
       <view class="preference-top">
-        <view class="preference-symbols" aria-hidden="true">☉ ◇ △ ◴</view>
         <NavLink class="link preference-history" :to="history">测验历史</NavLink>
       </view>
       <text v-if="error" class="notice error" role="alert">{{ error }}</text>
       <text v-if="!ready" class="muted" role="status">正在读取答题进度…</text>
       <template v-else-if="!attempt">
-        <text class="panel-head">{{ personalityCatalog.questions.length }} 道情境题</text>
+        <text class="panel-head">{{ personalityCatalog.questions.length }} 道情境题 · 约 2–4 分钟</text>
         <text>选出更符合你平时做法的一项。可以跳过、回退修改，答完四维后查看结果。</text>
         <text class="muted small">答案用于观察偏好，会随答题情境变化。保存测验与同步个人资料是两项操作。</text>
         <view class="actions">
           <button class="btn primary preference-start" role="button" tabindex="0" @tap="start" @keydown.enter.prevent="start">开始测验</button>
+          <button class="btn preference-example" :aria-expanded="showExample" role="button" tabindex="0"
+            @tap="showExample = !showExample" @keydown.enter.prevent="showExample = !showExample">{{ showExample ? '收起示例' : '查看示例结果' }}</button>
           <NavLink class="btn" :to="destination('divination','mbti',{mode:'atlas'})">16 型图鉴</NavLink>
           <button v-if="oldDeviceDraft.state.value.answers.length" class="btn" @tap="restoreDevice">导入本设备的旧答卷</button>
         </view>
         <text v-if="oldDeviceDraft.state.value.answers.length" class="muted small">旧答卷可以继续作答，并按新版权重计算。</text>
+        <view v-if="showExample && sampleResult" class="preference-example-result">
+          <PersonalityResult :value="sampleResult" example />
+        </view>
       </template>
 
       <template v-else-if="!available">
@@ -182,7 +203,7 @@ async function save() {
         <view class="actions"><button class="btn" @tap="loadBank">重试</button><button class="btn" @tap="restart">开始新版测验</button></view>
       </template>
 
-      <template v-else-if="attempt.phase === 'questions' && current">
+      <template v-else-if="attempt?.phase === 'questions' && current">
         <text class="muted small preference-position">第 {{ step + 1 }} / {{ order.length }} 题</text>
         <text class="panel-head preference-question">{{ current.prompt }}</text>
         <view class="stack">
@@ -205,7 +226,7 @@ async function save() {
         </view>
       </template>
 
-      <template v-else-if="attempt.phase === 'review'">
+      <template v-else-if="attempt?.phase === 'review'">
         <text class="panel-head">核对答卷</text>
         <text class="muted">{{ unanswered.length ? '还有 ' + unanswered.length + ' 题未答，点击题号继续。' : order.length + ' 题均已回答，可以回退修改或查看结果。' }}</text>
         <view class="type-index review-index">
@@ -236,7 +257,8 @@ async function save() {
 .preference-page { padding-bottom: 30px; }
 .preference-card { width: 100%; max-width: 750px; margin: 0 auto; background: linear-gradient(135deg, #39284b, #21172b); }
 .preference-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
-.preference-symbols { color: #dfbc8b; font-size: 19px; letter-spacing: .4em; }
+.preference-history { margin-left: auto; }
+.preference-example-result { border-top: 1px solid #c49c6344; padding-top: 16px; }
 .preference-progress { background: #ffffff17; height: 6px; overflow: hidden; border-radius: 20px; }
 .preference-progress view { height: 100%; background: #e9bd85; }
 .preference-option, .type-cell { color: inherit; background: #ffffff08; border: 1px solid #957d9f91; border-radius: 10px; margin: 0; min-height: 48px; line-height: 1.45; font-size: 15px; }

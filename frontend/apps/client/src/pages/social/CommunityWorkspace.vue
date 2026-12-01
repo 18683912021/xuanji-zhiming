@@ -207,7 +207,9 @@ defineExpose({ refresh })
         </view>
       </template>
 
-      <PublicProfileEditor v-else-if="view === 'profile-edit' && profile" :key="profile.account_id" :original="profile" />
+      <PublicProfileEditor v-else-if="view === 'profile-edit' && profile" :key="profile.account_id" :original="profile"
+        :return-to="query.from === 'birthday' || query.from === 'matching'
+          ? destination('social', query.from, { matchTab: query.matchTab === 'saved' ? 'saved' : undefined }) : undefined" />
 
       <template v-else-if="view === 'feed' || view === 'person' || view === 'post'">
         <view v-if="view === 'feed'" class="section-heading">
@@ -360,7 +362,7 @@ defineExpose({ refresh })
       <view class="stack">
         <text class="field-label">举报原因</text>
         <view class="chips"><button v-for="item in reasonLabels" :key="item" class="chip" :class="{selected: reason === item}" @tap="reason = item">{{ item }}</button></view>
-        <textarea v-model="detail" class="field area" maxlength="320" placeholder="补充情况（选填）" />
+        <textarea v-model="detail" class="field area" maxlength="320" :adjust-position="false" placeholder="补充情况（选填）" />
         <button class="btn primary" :disabled="!reason || busy" @tap="submitFlag">提交举报</button>
       </view>
     </DetailDialog>

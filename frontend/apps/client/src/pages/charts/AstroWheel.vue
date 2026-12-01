@@ -4,10 +4,10 @@ import { angularDistance, astroGlyphs, type AstroAspect, type AstroPlanet } from
 import { signs } from '../../features/catalog/zodiac'
 
 const props = defineProps<{
-  planets: AstroPlanet[]; cusps?: number[]; ascendant?: number | null; aspects?: AstroAspect[]
+  planets: AstroPlanet[]; cusps?: number[]; ascendant?: number | null; midheaven?: number | null; aspects?: AstroAspect[]
   transit?: AstroPlanet[]; highlight?: { first: string; second: string; transit?: boolean }
 }>()
-const emit = defineEmits<{ planet: [id: string, moving: boolean] }>()
+const emit = defineEmits<{ planet: [id: string, moving: boolean]; house: [index: number] }>()
 const center = computed(() => props.ascendant ?? 0)
 function point(degree: number, radius: number) {
   const angle = (180 - degree + center.value) * Math.PI / 180
@@ -35,13 +35,19 @@ function positions(items: AstroPlanet[], firstRadius: number, laneWidth: number)
 }
 const natalPoints = computed(() => positions(props.planets, props.transit ? 28 : 34, 5.6))
 const movingPoints = computed(() => positions(props.transit || [], 36, 3.2))
-const links = computed(() => {
+const axes = computed(() => [
+  { label: '上升', opposite: '下降', value: props.ascendant },
+  { label: '天顶', opposite: '天底', value: props.midheaven },
+].flatMap(axis => axis.value == null ? [] : [
+  { label: axis.label, degree: axis.value }, { label: axis.opposite, degree: axis.value + 180 },
+]))
+const connections = computed(() => {
   const select = props.highlight
-  const aspects = select ? [{ first: select.first, second: select.second }] : props.aspects?.slice(0, 26) || []
+  const aspects: { first: string; second: string; angle?: number }[] = select ? [{ first: select.first, second: select.second }] : props.aspects?.slice(0, 26) || []
   return aspects.flatMap(item => {
     const first = (select?.transit ? movingPoints.value : natalPoints.value).find(planet => planet.planet.id === item.first)
     const second = natalPoints.value.find(planet => planet.planet.id === item.second)
-    return first && second ? [{ id: item.first + item.second, style: segment(point(first.degree, select?.transit ? 30 : 21), point(second.degree, 21)) }] : []
+    return first && second ? [{ id: item.first + item.second, angle: item.angle, style: segment(point(first.degree, select?.transit ? 30 : 21), point(second.degree, 21)) }] : []
   })
 })
 </script>
@@ -54,8 +60,13 @@ const links = computed(() => {
       :style="segment(point(tick * 5, 48), point(tick * 5, tick % 6 === 0 ? 42 : 46))" />
     <view v-for="(cusp,index) in cusps || []" :key="'house' + index" class="house-spoke" :class="{ angular: index % 3 === 0 }"
       :style="segment(point(cusp, 44), point(cusp, 23))" />
+    <view v-for="axis in axes" :key="axis.label" class="wheel-axis" :style="segment(point(axis.degree, 42), point(axis.degree, 23))" />
+    <text v-for="axis in axes" :key="axis.label" class="wheel-axis-label" :style="place(axis.degree, 39)">{{ axis.label }}</text>
+    <button v-for="(cusp, index) in cusps || []" :key="'label' + index" class="wheel-house-label"
+      :aria-label="'第 ' + (index + 1) + ' 宫'" :style="place(cusp + (((cusps?.[(index + 1) % 12] || 0) - cusp + 360) % 360) / 2, 18)"
+      @tap="emit('house', index + 1)" @keydown.enter.prevent="emit('house', index + 1)">{{ index + 1 }}</button>
     <text v-for="(sign,index) in signs" :key="sign.id" class="sign-glyph" :style="place(index * 30 + 15, 44)">{{ sign.glyph.replace(/[\uFE0E\uFE0F]/g,'') + '\uFE0E' }}</text>
-    <view v-for="link in links" :key="link.id" class="aspect-connector" :class="{ highlighted: !!highlight }" :style="link.style" />
+    <view v-for="link in connections" :key="link.id" class="aspect-connector" :class="{ highlighted: !!highlight, tense: link.angle === 90 || link.angle === 180, harmonic: link.angle === 60 || link.angle === 120 }" :style="link.style" />
     <view v-for="item in natalPoints" :key="'n' + item.planet.id">
       <text class="point-core" :style="place(item.degree, 22)" />
       <button class="planet-marker" :class="{ selected: highlight?.second === item.planet.id || (!highlight?.transit && highlight?.first === item.planet.id) }"
@@ -78,6 +89,12 @@ const links = computed(() => {
 .wheel-tick,.house-spoke,.aspect-connector { position:absolute; height:1px; transform-origin:left center; pointer-events:none; }
 .wheel-tick { background:#c9a66d80; }.wheel-tick.major { background:#e5bf83; }.house-spoke { background:#8e726b88; }.house-spoke.angular { background:#d3ac75a8; }
 .aspect-connector { background:#b497bc44; }.aspect-connector.highlighted { height:2px; background:#f5ce83; box-shadow:0 0 5px #e6b56e; }
+.wheel-axis { position:absolute; height:2px; background:#e6b974a8; transform-origin:left center; pointer-events:none; }
+.wheel-axis-label,.wheel-house-label { position:absolute; transform:translate(-50%,-50%); font-size:10px; color:#ffe3a3; white-space:nowrap; }
+.wheel-axis-label { pointer-events:none; }
+.wheel-house-label { display:grid; place-items:center; margin:0; padding:0; width:19px; height:19px; min-height:0; border-radius:50%; background:#2b1c37; line-height:1; }
+.aspect-connector.tense { background:#d884875f; }
+.aspect-connector.harmonic { background:#90bbb272; }
 .sign-glyph,.planet-marker,.point-core { position:absolute; transform:translate(-50%,-50%); }
 .sign-glyph { color:#eed49c; font:400 clamp(12px,2.6vw,27px)/1 "Times New Roman",serif; pointer-events:none; }
 .planet-marker { display:grid; place-items:center; width:31px; height:31px; min-height:0; border-radius:50%; padding:0; margin:0; color:#ffdda0; font:400 17px/1 "Times New Roman",serif; background:#30213c; border:1px solid #bb986bab; box-shadow:0 3px 8px #0f081a9c; }

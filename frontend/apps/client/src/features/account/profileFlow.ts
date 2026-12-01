@@ -6,10 +6,11 @@ const chartViews = new Set(['bazi', 'match-bazi', 'cycles', 'astro', 'match-astr
 let active: { key: string; page: ReturnType<typeof getCurrentPages>[number]; apply: (id: string) => void } | undefined
 
 export function profileReturnFields(query: Query): Query {
-  const { profileFlow, returnView, returnFirst, returnSecond, returnSlot, chapter, year, topic, scene, members, method, mode } = query
+  const { profileFlow, returnView, returnFirst, returnSecond, returnSlot, chapter, year, topic, scene, members, method, mode, date, timezone, period, tab, daily, zodiac, house, orb, extras } = query
+  if (returnView === 'personal') return { profileFlow, returnView, returnFirst, date, timezone, period }
   if (!returnView || !chartViews.has(returnView)) return {}
   return { profileFlow, returnView, returnFirst, returnSecond, returnSlot, chapter, year, topic, scene, members,
-    method: returnView === 'advanced' ? method : undefined, mode: returnView === 'mansion' ? mode : undefined }
+    method: returnView === 'advanced' ? method : undefined, mode: returnView === 'mansion' ? mode : undefined, date, timezone, tab, daily, zodiac, house, orb, extras }
 }
 
 export function openChartProfileEditor(target: Destination, slot: 'first' | 'second', apply: (id: string) => void, id?: string) {
@@ -29,14 +30,17 @@ export function openChartProfileEditor(target: Destination, slot: 'first' | 'sec
 export function chartAfterProfile(query: Query, id?: string) {
   const fields = profileReturnFields(query)
   if (!fields.returnView) return
-  const { chapter, year, topic, scene, members, method, mode, returnFirst, returnSecond, returnSlot } = fields
+  if (fields.returnView === 'personal') return destination('today', 'personal', {
+    id: id || fields.returnFirst, date: fields.date, timezone: fields.timezone, period: fields.period,
+  })
+  const { chapter, year, topic, scene, members, method, mode, date, timezone, tab, daily, zodiac, house, orb, extras, returnFirst, returnSecond, returnSlot } = fields
   const selected = id && members !== undefined
     ? chapter === 'relations' ? [...new Set([...members.split('~').filter(Boolean), id])].join('~') : id
     : members
   return destination('charts', fields.returnView, {
     id: returnSlot === 'second' ? returnFirst : id || returnFirst,
     second: returnSlot === 'second' ? id || returnSecond : returnSecond,
-    chapter, year, topic, scene, method, mode, members: selected,
+    chapter, year, topic, scene, method, mode, date, timezone, tab, daily, zodiac, house, orb, extras, members: selected,
   })
 }
 

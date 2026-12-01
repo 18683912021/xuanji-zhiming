@@ -3,12 +3,13 @@ import { computed, ref } from 'vue'
 import AppSwitch from '../../components/AppSwitch.vue'
 import SelectField from '../../components/SelectField.vue'
 import { apiMessage, identity } from '../../shared/api'
-import { destination, go, toast } from '../../shared/navigation'
+import { back, destination, go, toast, type Destination } from '../../shared/navigation'
 import { signById, signs } from '../../features/catalog/zodiac'
 import CommunityAvatar from '../../features/social/CommunityAvatar.vue'
 import { avatarOptions, putCommunity, type OwnProfile } from '../../features/social/community'
 
-const props = defineProps<{ original: OwnProfile }>()
+const props = defineProps<{ original: OwnProfile; birthdaySetup?: boolean; returnTo?: Destination }>()
+const emit = defineEmits<{ saved: []; cancel: [] }>()
 const { account_id, suspended, ...settings } = props.original
 const draft = ref(settings)
 const error = ref('')
@@ -38,6 +39,10 @@ function useAccountValues() {
 
 async function save() {
   if (saving.value) return
+  if (props.birthdaySetup && (!draft.value.enabled || !draft.value.show_birthday)) {
+    error.value = '请确认开放主页和公开生日月日。'
+    return
+  }
   if (draft.value.show_birthday && !dateLabel.value) {
     error.value = '请选择要公开的生日月日，或关闭此字段。'
     return
@@ -49,7 +54,9 @@ async function save() {
       birthday: dateLabel.value || null, personality: draft.value.personality || null })
     if (identity.value?.id !== account_id) return
     toast('公开范围已保存。')
-    go(destination('social', 'person', { id: 'self' }), 'replace')
+    if (props.birthdaySetup) emit('saved')
+    else if (props.returnTo) void back(props.returnTo)
+    else go(destination('social', 'person', { id: 'self' }), 'replace')
   } catch (cause) {
     error.value = apiMessage(cause)
   } finally { saving.value = false }
@@ -64,6 +71,7 @@ async function save() {
         <AppSwitch label="开放我的主页" :checked="draft.enabled" @change="draft.enabled = $event" />
       </view>
       <text v-if="suspended" class="notice">主页当前由社区审核隐藏。你仍可以调整资料。</text>
+      <template v-if="!birthdaySetup">
       <button class="link apply-account" @tap="useAccountValues">填入已有昵称、生日月日和类型</button>
       <view class="profile-field stack">
         <view class="switch-row"><text class="field-label">公开昵称</text>
@@ -88,6 +96,7 @@ async function save() {
           <AppSwitch label="公开星座" :checked="draft.show_sign" @change="draft.show_sign = $event" /></view>
         <SelectField label="星座" :model-value="draft.sign || ''" :options="signChoices" @update:model-value="draft.sign = $event" />
       </view>
+      </template>
       <view class="profile-field stack">
         <view class="switch-row"><text class="field-label">公开生日月日</text>
           <AppSwitch label="公开生日月日" :checked="draft.show_birthday" @change="draft.show_birthday = $event" /></view>
@@ -96,14 +105,17 @@ async function save() {
           <SelectField v-model="day" label="日期" :options="dateOptions(dayCount, ' 日')" />
         </view>
       </view>
-      <view class="profile-field stack">
+      <view v-if="!birthdaySetup" class="profile-field stack">
         <view class="switch-row"><text class="field-label">公开四维类型</text>
           <AppSwitch label="公开四维类型" :checked="draft.show_personality" @change="draft.show_personality = $event" /></view>
         <SelectField label="四维类型" :model-value="draft.personality || ''"
           :options="['', ...types].map(item => ({value:item,label:item || '未填写'}))" @update:model-value="draft.personality = $event" />
       </view>
       <text v-if="error" class="error" role="alert">{{ error }}</text>
-      <button class="btn primary" :disabled="saving" @tap="save">{{ saving ? '正在保存…' : '保存公开范围' }}</button>
+      <view class="actions">
+        <button class="btn primary" :disabled="saving" @tap="save">{{ saving ? '正在保存…' : birthdaySetup ? '保存公开范围并返回' : '保存公开范围' }}</button>
+        <button v-if="birthdaySetup" class="link" :disabled="saving" @tap="emit('cancel')">取消</button>
+      </view>
     </view>
     <view class="panel stack community-preview">
       <text class="gold small">访客视角</text>

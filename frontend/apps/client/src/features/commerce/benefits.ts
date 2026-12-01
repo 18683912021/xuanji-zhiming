@@ -49,16 +49,37 @@ export interface StarEntry {
 }
 
 export const benefits = shallowRef<Benefits>()
+export const benefitsIssue = shallowRef(false)
 let sequence = 0
+let lookup: { owner: string; task: Promise<Benefits | undefined> } | undefined
 const root = '/me/benefits'
-watch(() => identity.value?.id, () => { sequence++; benefits.value = undefined }, { flush:'sync' })
+watch(() => identity.value?.id, () => { sequence++; lookup = undefined; benefits.value = undefined; benefitsIssue.value = false }, { flush:'sync' })
 
 export async function loadBenefits(action?: 'trial' | 'check-in' | 'invite-code') {
   const member = identity.value
   if (!live || !member || member.is_guest) return
+  if (!action && lookup?.owner === member.id) return lookup.task
+  if (action) lookup = undefined
   const stamp = ++sequence
-  const value = await api<Benefits>(root + (action ? '/' + action : ''), action ? { method:'POST' } : {})
-  if (identity.value?.id === member.id && stamp === sequence) benefits.value = value
+  const current = () => identity.value?.id === member.id && stamp === sequence
+  const task = api<Benefits>(root + (action ? '/' + action : ''), action ? { method:'POST' } : {}).then(value => {
+    if (current()) {
+      benefitsIssue.value = false
+      benefits.value = value
+    }
+    return value
+  }).catch(cause => {
+    if (current()) benefitsIssue.value = true
+    throw cause
+  }).finally(() => {
+    if (lookup?.task === task) lookup = undefined
+  })
+  if (!action) lookup = { owner: member.id, task }
+  const value = await task
+  if (action && !current() && identity.value?.id === member.id) {
+    lookup = undefined
+    await loadBenefits().catch(() => undefined)
+  }
   return value
 }
 

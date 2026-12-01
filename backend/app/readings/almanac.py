@@ -9,11 +9,14 @@ from lunar_python import Solar
 from app.core.errors import ApiError
 
 router = APIRouter(prefix="/calendar", tags=["传统历法"])
+LUNAR_VERSION = version("lunar-python")
 SOURCE = {
     "name": "lunar-python",
-    "version": version("lunar-python"),
+    "version": LUNAR_VERSION,
     "url": "https://github.com/6tail/lunar-python",
-    "basis": "UTC+08:00 公历自然日；日宜忌使用库的日级节月口径（sect=1）。",
+    "basis": "采用 UTC+08:00 公历自然日。日宜忌使用历法库的日级节月口径（sect=1）。",
+    "rule_version": f"lunar-python-{LUNAR_VERSION}-day-sect1",
+    "timezone": "UTC+08:00",
 }
 EARLIEST = date(1901, 1, 1)
 LATEST = date(2099, 12, 31)
@@ -34,6 +37,8 @@ def daily_almanac(day: date) -> dict:
     return {
         "date": day.isoformat(),
         "lunar": lunar.getMonthInChinese() + "月" + lunar.getDayInChinese(),
+        "leap_month": lunar.getMonth() < 0,
+        "term": lunar.getJieQi() or None,
         "year_pillar": lunar.getYearInGanZhiByLiChun(),
         "month_pillar": lunar.getMonthInGanZhi(),
         "day_pillar": lunar.getDayInGanZhi(),
@@ -52,15 +57,15 @@ def daily_almanac(day: date) -> dict:
 
 
 @router.get("/almanac")
-def almanac(day: date) -> dict:
+def almanac(day: date, include_hours: bool = True) -> dict:
     validate_date(day)
-    lunar = Solar.fromYmd(day.year, day.month, day.day).getLunar()
+    hours = Solar.fromYmd(day.year, day.month, day.day).getLunar().getTimes() if include_hours else []
     return {
         **daily_almanac(day), "source": SOURCE,
         "hours": [
             {"pillar": clock.getGanZhi(), "start": clock.getMinHm(), "end": clock.getMaxHm(),
              "yi": clock.getYi(), "ji": clock.getJi(), "clash": clock.getChongDesc(), "sha": clock.getSha()}
-            for clock in lunar.getTimes()
+            for clock in hours
         ],
     }
 
@@ -89,16 +94,22 @@ def auspicious(
     key = ACTIVITY_KEYS[activity]
     items = []
     excluded = {"weekday": 0, "taboo": 0, "not_listed": 0}
+    exclusions = []
+
+    def exclude(day: date, reason: str, evidence: str):
+        excluded[reason] += 1
+        exclusions.append({"date": day.isoformat(), "reason": reason, "evidence": evidence})
+
     for step in range(days):
         day = start + timedelta(days=step)
         if weekends_only and day.weekday() < 5:
-            excluded["weekday"] += 1
+            exclude(day, "weekday", "公历星期一至星期五")
             continue
         row = daily_almanac(day)
         if key in row["ji"]:
-            excluded["taboo"] += 1
+            exclude(day, "taboo", f"日忌列有「{key}」")
         elif key not in row["yi"]:
-            excluded["not_listed"] += 1
+            exclude(day, "not_listed", f"日宜未列「{key}」")
         else:
             items.append({
                 "date": row["date"], "lunar": row["lunar"], "day_pillar": row["day_pillar"],
@@ -108,5 +119,7 @@ def auspicious(
     return {
         "items": items[offset:offset + limit], "total": len(items),
         "next_offset": offset + limit if offset + limit < len(items) else None,
-        "excluded": excluded, "source": SOURCE, "activity": activity, "activity_key": key,
+        "excluded": excluded, "exclusions": exclusions, "status": "matched" if items else "empty",
+        "query": {"start": start.isoformat(), "end": end.isoformat(), "activity": activity, "weekends_only": weekends_only},
+        "source": SOURCE, "activity": activity, "activity_key": key,
     }

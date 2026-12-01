@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import ZiweiPalaceDetails from './ZiweiPalaceDetails.vue'
 import DetailDialog from '../../components/DetailDialog.vue'
 import NavLink from '../../components/NavLink.vue'
 import SelectField from '../../components/SelectField.vue'
@@ -29,6 +30,11 @@ const advanced = ref(false)
 const details = ref(false)
 const showRules = ref(false)
 const layout = ref('matrix')
+const enlarged = ref(false)
+const inlinePalace = ref(uni.getWindowInfo().windowWidth >= 1000)
+function measureLayout() { inlinePalace.value = uni.getWindowInfo().windowWidth >= 1000 }
+onMounted(() => uni.onWindowResize?.(measureLayout))
+onBeforeUnmount(() => uni.offWindowResize?.(measureLayout))
 const activeTab = ref<'natal' | 'decadal' | 'yearly'>('natal')
 const reading = shallowRef<Reading>()
 const diagram = shallowRef<ZiweiResult>()
@@ -53,7 +59,19 @@ const palace = computed(() => diagram.value?.palaces[selection.value ?? diagram.
 const layer = computed(() => activeTab.value === 'decadal' ? period.value?.decadal : activeTab.value === 'yearly' ? period.value?.yearly : undefined)
 const transformations = computed(() => (activeTab.value === 'natal' ? diagram.value?.transformations : layer.value?.transformations || []) || [])
 const selectedTransformations = computed(() => transformations.value.filter(item => item.palace === palace.value?.index))
-const relationIndexes = computed(() => palace.value ? [palace.value.opposite, ...palace.value.trines] : [])
+const yearPalace = computed(() => period.value && diagram.value?.palaces[period.value.yearly.index])
+const decadePalace = computed(() => period.value?.decadal && diagram.value?.palaces[period.value.decadal.index])
+const periodTheme = computed(() => yearPalace.value && palaceThemes[yearPalace.value.name])
+const decades = computed(() => [...(diagram.value?.palaces || [])].sort((a, b) => a.decade[0] - b.decade[0]))
+function decadeYear(item: ZiweiPalace) {
+  const current = period.value
+  return current ? current.year - current.nominal_age + item.decade[0] : 0
+}
+function chooseDecade(item: ZiweiPalace) {
+  activeTab.value = 'decadal'
+  selection.value = item.index
+  void changeYear(decadeYear(item))
+}
 const timeLabel = computed(() => {
   const item = diagram.value?.input
   return item ? (item.hour_index === 0 ? '早子时' : item.hour_index === 12 ? '晚子时' : item.hour_branch + '时') : ''
@@ -74,6 +92,7 @@ function setDiagram(result: ZiweiResult, record?: Reading) {
   chosenYear.value = String(result.period.year)
   selection.value = result.soul_palace
   activeTab.value = 'natal'
+  openPalace.value = false
   yearError.value = ''
 }
 
@@ -175,7 +194,10 @@ async function changeYear(year: number) {
 }
 
 function atInitialYear() { if (diagram.value) void changeYear(diagram.value.period.year) }
-function tapPalace(palace: ZiweiPalace) { selection.value = palace.index; openPalace.value = true }
+function tapPalace(palace: ZiweiPalace) {
+  selection.value = palace.index
+  if (!inlinePalace.value) openPalace.value = true
+}
 
 async function save() {
   const item = reading.value
@@ -207,7 +229,7 @@ function position(index: number) {
             <BirthProfilePicker :model-value="profile.id" :items="savedProfiles" @update:model-value="selected = $event" />
             <SelectField v-model="gender" label="排盘口径" :options="genderOptions" placeholder="选择男命或女命" />
           </view>
-          <view v-if="incomplete" class="notice stack"><text>需要出生时辰才能确定命宫与身宫。</text>
+          <view v-if="incomplete" class="notice stack"><text>出生时辰未知。可以先看公开例盘，再补出生时刻。</text>
             <button class="btn" @tap="editProfile(profile.id)">补充出生时刻</button>
           </view>
           <view v-if="advanced" class="ziwei-fields">
@@ -233,6 +255,12 @@ function position(index: number) {
           <view class="row ziwei-heading-title"><text class="panel-head">{{ sample ? '公开例盘' : diagram.profile_name || '紫微命盘' }} · {{ diagram.element }}</text>
             <button class="link" @tap="showRules = true">查看排盘口径</button></view>
           <text class="muted small ziwei-origin">{{ diagram.input.date }} · {{ timeLabel }} · {{ diagram.input.timezone }}</text>
+          <view class="ziwei-brief">
+            <view><text class="gold">紫微命宫</text><text>{{ diagram.palaces[diagram.soul_palace]?.branch }}宫 · 命主{{ diagram.soul_star }}</text></view>
+            <view><text class="gold">紫微身宫</text><text>{{ diagram.palaces[diagram.body_palace]?.branch }}宫 · 身主{{ diagram.body_star }}</text></view>
+            <view><text class="gold">当期大限</text><text>{{ decadePalace && period.decadal?.age_range ? decadePalace.name + ' · 虚岁 ' + period.decadal.age_range.join('–') : '虚岁 ' + diagram.decade_start_age + ' 起限' }}</text></view>
+            <view><text class="gold">{{ period.year }} 农历年 · 流年</text><text>{{ yearPalace?.name }} · {{ periodTheme }}</text></view>
+          </view>
           <text v-if="needsCalculate" class="notice ziwei-origin">资料已调整。当前显示上次计算的命盘。</text>
           <view class="chips ziwei-tabs">
             <button v-for="tab in tabs" :key="tab.id" class="chip" :class="{ selected: activeTab === tab.id }" @tap="activeTab = tab.id">{{ tab.label }}</button>
@@ -254,13 +282,27 @@ function position(index: number) {
           </view>
           <view class="actions ziwei-controls">
             <button class="btn" @tap="layout = layout === 'matrix' ? 'list' : 'matrix'">{{ layout === 'matrix' ? '切换列表' : '切换宫格' }}</button>
+            <button v-if="layout === 'matrix'" class="btn ziwei-zoom" :aria-pressed="enlarged" @tap="enlarged = !enlarged">{{ enlarged ? '恢复宫格' : '放大宫格' }}</button>
             <button class="btn" @tap="details = !details">{{ details ? '切换简版' : '切换详版' }}</button>
             <button v-if="reading" class="btn primary" :disabled="saving || reading.saved" @tap="save">{{ reading.saved ? '已保存' : '保存紫微盘' }}</button>
           </view>
         </view>
 
         <view class="ziwei-result-layout">
-          <view class="ziwei-board" :class="{ 'ziwei-list': layout === 'list' }">
+          <view class="panel stack ziwei-panel ziwei-period-rail">
+            <text class="gold">大限轨道 · 虚岁</text>
+            <scroll-view scroll-x class="ziwei-track">
+              <view class="ziwei-track-items">
+                <button v-for="item in decades" :key="item.index" class="chip" :class="{ selected: decadePalace?.index === item.index }"
+                  :aria-pressed="decadePalace?.index === item.index" :disabled="loadingYear || decadeYear(item) < 1901 || decadeYear(item) > 2099"
+                  @tap="chooseDecade(item)">
+                  {{ item.decade[0] }}–{{ item.decade[1] }} · {{ item.name }}
+                </button>
+              </view>
+            </scroll-view>
+          </view>
+          <scroll-view :scroll-x="enlarged && layout === 'matrix'" class="ziwei-board-scroll">
+          <view class="ziwei-board" :class="{ 'ziwei-list': layout === 'list', 'ziwei-expanded': enlarged && layout === 'matrix' }">
             <view class="ziwei-center">
               <text class="center-emblem" aria-hidden="true">斗</text>
               <text class="gold center-title">{{ diagram.element }}</text>
@@ -269,7 +311,8 @@ function position(index: number) {
             </view>
             <button v-for="item in diagram.palaces" :key="item.index" class="ziwei-palace"
               :class="{ 'palace-current': selection === item.index, 'palace-key': item.soul || item.body, 'palace-layer': layer?.index === item.index }"
-              :style="position(item.index)" @tap="tapPalace(item)">
+              :style="position(item.index)" :aria-pressed="selection === item.index" role="button" tabindex="0"
+              @tap="tapPalace(item)" @keydown.enter.prevent="tapPalace(item)" @keydown.space.prevent="tapPalace(item)">
               <view class="palace-heading"><text>{{ layer?.palace_names[item.index] || item.name }}</text><text class="palace-branch">{{ item.stem }}{{ item.branch }}</text></view>
               <text class="palace-stars">{{ item.major.map(star => star.name).join('、') || '无主星' }}</text>
               <text v-if="details || layer" class="muted small palace-secondary">{{ layer?.stars[item.index]?.join('、') || (details ? item.minor.map(star => star.name).join('、') : '') }}</text>
@@ -279,8 +322,14 @@ function position(index: number) {
               </view>
             </button>
           </view>
+          </scroll-view>
 
           <view class="panel stack ziwei-panel ziwei-evidence">
+            <template v-if="inlinePalace && palace">
+              <text class="panel-head">{{ palace.name }} · {{ palace.stem }}{{ palace.branch }}</text>
+              <ZiweiPalaceDetails :palace="palace" :chart="diagram" :period="period" :layer="layer" :marks="selectedTransformations"
+                :expanded="details" @select="selection = $event" />
+            </template>
             <text class="panel-head">盘面依据</text>
             <view class="stack ziwei-facts">
               <text>命宫 {{ diagram.palaces[diagram.soul_palace]?.branch }} · 身宫 {{ diagram.palaces[diagram.body_palace]?.branch }}</text>
@@ -288,6 +337,7 @@ function position(index: number) {
               <text>{{ diagram.element }} · 虚岁 {{ diagram.decade_start_age }} 起限 · {{ diagram.direction }}</text>
             </view>
             <text class="gold">{{ tabs.find(item => item.id === activeTab)?.label }}四化</text>
+            <text class="muted small">禄、权、科、忌分别标记化禄、化权、化科、化忌。</text>
             <view class="stack ziwei-facts">
               <text v-if="!transformations.length" class="muted small">当前层暂无四化。</text>
               <button v-for="mark in transformations" :key="mark.kind" class="link transformation-row" :disabled="mark.palace == null"
@@ -303,25 +353,10 @@ function position(index: number) {
     </template>
   </view>
 
-  <DetailDialog v-if="openPalace && palace && diagram" :title="palace.name + ' · ' + palace.stem + palace.branch"
+  <DetailDialog v-if="openPalace && palace && diagram && period" :title="palace.name + ' · ' + palace.stem + palace.branch"
     category="紫微十二宫" return-label="返回十二宫" side @close="openPalace = false">
-    <view class="stack">
-      <text v-if="layer" class="gold">运限宫名 {{ layer.palace_names[palace.index] }}</text>
-      <text class="gold">本命主星</text>
-      <text>{{ palace.major.map(star => star.name + (star.brightness && details ? ' · ' + star.brightness : '')).join('、') || '本宫无主星，可兼看对宫。' }}</text>
-      <text v-if="details && palace.minor.length">辅曜 · {{ palace.minor.map(star => star.name).join('、') }}</text>
-      <text v-if="details && palace.other.length">杂曜 · {{ palace.other.map(star => star.name).join('、') }}</text>
-      <text v-if="layer?.stars[palace.index]?.length">该层运曜 · {{ layer.stars[palace.index]?.join('、') }}</text>
-      <text v-if="selectedTransformations.length">四化 · {{ selectedTransformations.map(mark => mark.star + '化' + mark.kind).join('、') }}</text>
-      <text class="gold">三方四正</text>
-      <view class="chips">
-        <button v-for="(index, i) in relationIndexes" :key="index" class="chip" @tap="selection = index">
-          {{ i === 0 ? '对宫' : '三合' }} · {{ diagram.palaces[index]?.name }}
-        </button>
-      </view>
-      <text>传统上以{{ palaceThemes[palace.name] || palace.name }}为观察主题。解读可结合本宫、对宫和两处三合宫的星曜与四化。</text>
-      <text class="muted small">依据 {{ diagram.version }} · 该宫序号 {{ palace.index + 1 }}</text>
-    </view>
+    <ZiweiPalaceDetails :palace="palace" :chart="diagram" :period="period" :layer="layer" :marks="selectedTransformations"
+      :expanded="details" @select="selection = $event" />
   </DetailDialog>
   <DetailDialog v-if="showRules && diagram" title="紫微斗数排盘口径" category="规则与出处" return-label="返回紫微盘" @close="showRules = false">
     <view class="stack">
@@ -342,7 +377,17 @@ function position(index: number) {
 .ziwei-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:13px; }
 .ziwei-heading { padding:16px 20px; gap:9px; }
 .ziwei-heading .panel-head { font:700 clamp(24px,3vw,35px)/1.2 var(--serif); text-shadow:0 2px 9px #08050f; }
-.ziwei-result-layout { display:grid; grid-template-columns:minmax(0,1.75fr) minmax(238px,.7fr); gap:14px; align-items:start; }
+.ziwei-brief { display:grid; grid-column:1 / -1; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; }
+.ziwei-brief > view { min-width:0; display:grid; align-content:start; gap:4px; padding:9px; border:1px solid var(--gilt-edge); border-radius:7px; background:var(--matte-purple); font-size:13px; }
+.ziwei-track, .ziwei-board-scroll { width:100%; min-width:0; }
+.ziwei-track-items { display:inline-flex; gap:6px; white-space:nowrap; padding:2px; }
+.ziwei-track-items .chip { min-height:40px; margin:0; }
+.ziwei-board.ziwei-expanded { min-width:560px; }
+.ziwei-zoom { display:none; }
+.ziwei-result-layout { display:grid; grid-template-columns:minmax(0,1.75fr) minmax(238px,.7fr); grid-template-areas:"board rail" "board evidence"; grid-template-rows:auto 1fr; gap:14px; align-items:start; }
+.ziwei-board-scroll { grid-area:board; }
+.ziwei-period-rail { grid-area:rail; min-width:0; padding:13px; }
+.ziwei-evidence { grid-area:evidence; }
 .ziwei-board { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); grid-template-rows:repeat(4,minmax(88px,auto)); gap:6px; padding:8px; border-radius:13px; border:1px solid #c9a1647d; background:#1b1026a5; box-shadow:0 16px 38px #0e0818a3,inset 0 0 0 2px #e4ba7830; }
 .ziwei-center { display:grid; justify-items:center; align-content:center; grid-row:2 / 4; grid-column:2 / 4; gap:3px; padding:8px; text-align:center; color:#e5c891; border:1px solid #98765561; border-radius:7px; background:radial-gradient(circle,#4c335d8c,#21152fbd); }
 .center-emblem { display:grid; place-items:center; width:40px; height:40px; margin-bottom:4px; border:1px solid #caab727e; border-radius:50%; font:700 22px/1 var(--serif); }
@@ -361,8 +406,12 @@ function position(index: number) {
   .ziwei-natal-heading { grid-template-columns:minmax(0,1fr) auto; }
   .ziwei-heading-title,.ziwei-origin { grid-column:1 / -1; }
 }
+@media (max-width: 999px) {
+  .ziwei-zoom { display:inline-flex; }
+}
 @media (max-width: 767px) {
-  .ziwei-result-layout { grid-template-columns:minmax(0,1fr); }
+  .ziwei-brief { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .ziwei-result-layout { grid-template-columns:minmax(0,1fr); grid-template-areas:"rail" "board" "evidence"; grid-template-rows:auto; }
   .ziwei-fields { gap:10px; }
   .ziwei-board { gap:4px; padding:5px; grid-template-rows:repeat(4,minmax(73px,auto)); }
   .ziwei-palace { padding:5px 4px; min-height:72px; font-size:11px; }

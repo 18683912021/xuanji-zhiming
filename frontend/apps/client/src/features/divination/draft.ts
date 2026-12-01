@@ -3,6 +3,7 @@ import { accountStore, live } from '../../shared/api'
 import type { CastMethod, CoinRound, Yao } from './liuyao'
 import type { DrawnCard } from './tarot'
 import { destination } from '../../shared/navigation'
+import { todayClock } from '../calendar/todayClock'
 import { personalityDraft } from './personality'
 import { readingAttempts, type AttemptKind } from './readingAttempts'
 
@@ -57,7 +58,7 @@ export const experienceNames: Record<string, string> = {
   mbti: '性格测验', 'match-astro': '西洋比较盘',
 }
 
-export function continuableDrafts() {
+export function continuableDrafts(day = todayClock.value.day) {
   const kinds: AttemptKind[] = ['tarot', 'daily', 'liuyao', 'oracle', 'dice', 'book', 'dream', 'bazi-study', 'match-astro']
   const drafts = kinds.flatMap(kind => {
     const attempt = readingAttempts.state.value[kind]
@@ -65,7 +66,10 @@ export function continuableDrafts() {
       : kind === 'match-astro' ? destination('charts', 'match-astro', { resume: '1' })
       : destination('divination', kind)
     const base = { kind, title: experienceNames[kind]!, to }
-    if (attempt) return attempt.readingId ? [] : [{ ...base, status: '待确认提交', time: attempt.createdAt || attempt.day || '', submitted: true }]
+    if (attempt) {
+      if (attempt.readingId || (kind === 'daily' && attempt.day !== day)) return []
+      return [{ ...base, status: '待确认提交', time: attempt.createdAt || attempt.day || '', submitted: true }]
+    }
     if (kind === 'bazi-study' || kind === 'daily' || kind === 'match-astro') return []
     if (kind === 'tarot') {
       const draft = tarotDraft.state.value

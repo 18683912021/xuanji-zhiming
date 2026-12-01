@@ -9,6 +9,7 @@ import NavLink from '../../components/NavLink.vue'
 import BenefitsWorkspace from './BenefitsWorkspace.vue'
 import { silkTexture } from '../../shared/artwork'
 import { catalogViews, demoAllowed, demoViews, useShopAccess } from '../../features/commerce/shop'
+import { benefitContext, benefitReturn } from '../../features/commerce/benefitFlow'
 import { identity, restoreIdentity } from '../../shared/api'
 import { destination, urlFor, type Query } from '../../shared/navigation'
 import ShopWorkspace from './ShopWorkspace.vue'
@@ -50,10 +51,10 @@ const parentViews: Partial<Record<View, View>> = {
   product: 'shop', referral: 'wallet', 'demo-addresses': 'demo', 'demo-address': 'demo-addresses',
   'demo-checkout': 'demo', 'demo-orders': 'demo', 'demo-order': 'demo-orders',
 }
-const returnLabel = computed(() => '返回' + (view.value === 'index' ? '我的' : titles[parentViews[view.value] || 'index']))
-const returnTo = computed(() => view.value === 'index'
-  ? destination('account')
-  : destination('commerce', parentViews[view.value]))
+const origin = computed(() => benefitReturn(query.value))
+const returnLabel = computed(() => origin.value?.label || '返回' + (view.value === 'index' ? '我的' : titles[parentViews[view.value] || 'index']))
+const returnTo = computed(() => origin.value?.target || (view.value === 'index'
+  ? destination('account') : destination('commerce', parentViews[view.value])))
 const showBenefits = computed(() => access.value.benefits && (view.value === 'index' || benefitsViews.some(item => item === view.value)))
 
 async function refreshPage() {
@@ -74,7 +75,7 @@ onShareAppMessage(() => {
 </script>
 
 <template>
-  <AppShell section="commerce" :back-label="returnLabel" :back-to="returnTo" :title="titles[view]" :detail="view !== 'index'">
+  <AppShell section="commerce" :back-label="returnLabel" :back-to="returnTo" :title="titles[view]" :detail="view !== 'index' || !!origin">
     <template v-if="showBenefits" #backdrop><view class="benefits-mist">
       <image :src="silkTexture" class="benefits-silk" mode="aspectFill" aria-hidden="true" />
     </view></template>
@@ -88,7 +89,7 @@ onShareAppMessage(() => {
         <text class="muted">正在检查开放状态…</text>
       </view>
       <template v-else-if="view === 'index'">
-        <BenefitsWorkspace v-if="showBenefits" ref="benefitsPage" view="index" />
+        <BenefitsWorkspace v-if="showBenefits" ref="benefitsPage" view="index" :context="benefitContext(query)" />
         <view v-else class="panel stack">
           <text class="panel-head">免费体验</text>
           <text>当前可使用基础工具、已开放的 AI 角色和报告功能。</text>
@@ -108,7 +109,7 @@ onShareAppMessage(() => {
           </NavLink>
         </view>
       </template>
-      <BenefitsWorkspace v-else-if="showBenefits" :key="view" ref="benefitsPage" :view="view" />
+      <BenefitsWorkspace v-else-if="showBenefits" :key="view" ref="benefitsPage" :view="view" :context="benefitContext(query)" />
       <ShopWorkspace
         v-else-if="showShop"
         :key="view + ':' + (query.id || '') + ':' + (identity?.id || '')"
@@ -121,9 +122,10 @@ onShareAppMessage(() => {
         <text>支付入口现已关闭。</text>
         <text v-if="failed && gated" class="muted">暂时无法检查开放状态，可稍后重试。</text>
         <view class="actions">
-          <NavLink v-if="access.benefits" class="btn primary" :to="destination('commerce', 'member')">查看体验权益</NavLink>
+          <NavLink v-if="origin" class="btn primary" :to="origin.target">{{ origin.label }}</NavLink>
+          <NavLink v-if="access.benefits" class="btn" :to="destination('commerce', 'member')">查看体验权益</NavLink>
           <NavLink v-if="access.catalog" class="btn" :to="destination('commerce', 'shop')">返回珍宝阁目录</NavLink>
-          <NavLink v-if="!access.benefits && !access.catalog" class="btn primary" :to="destination('explore')">浏览体验工具</NavLink>
+          <NavLink v-if="!access.benefits && !access.catalog" class="btn primary" :to="destination('commerce')">返回体验权益</NavLink>
         </view>
       </view>
     </view>

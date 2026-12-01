@@ -14,7 +14,7 @@ import { supportedCalendarDate } from '../../features/calendar/calendar'
 import { mansionForDate, mansionGroups, mansionPair, mansionReference, mansionRule, mansions, mansionSource, type Mansion } from '../../features/charts/mansions'
 import { apiMessage, live, restoreIdentity } from '../../shared/api'
 import { destination, type Query } from '../../shared/navigation'
-import { offsetDate } from '../../shared/storage'
+import { dateKey, offsetDate, parseDate } from '../../shared/storage'
 
 const props = defineProps<{ query: Query }>()
 let groupArt = '/static/h5/mansions/mansion-four.webp'
@@ -48,6 +48,7 @@ const pair = computed(() => natal.value && other.value ? mansionPair(natal.value
 const selectedGroup = ref('')
 const visibleGroups = computed(() => mansionGroups.filter(item => !selectedGroup.value || item.id === selectedGroup.value))
 const detail = ref<Mansion>()
+const detailContext = ref('')
 const loading = ref(false)
 const error = ref('')
 let timer: ReturnType<typeof setInterval>
@@ -65,7 +66,7 @@ async function loadProfiles() {
 
 onMounted(() => {
   timer = setInterval(() => { now.value = new Date() }, 15_000)
-  if (props.query.atlas === '1') detail.value = daily.value?.mansion
+  if (props.query.atlas === '1' && daily.value) inspect(daily.value.mansion, '值日星宿 · ' + date.value + ' · ' + zone.value)
 })
 watch(mode, value => { if (value === 'natal' || value === 'pair') void loadProfiles() }, { immediate: true })
 onUnmounted(() => clearInterval(timer))
@@ -74,6 +75,17 @@ function chooseDate(value: string) {
   if (supportedCalendarDate(value)) explicitDate.value = value
 }
 
+function monthDate(offset: number) {
+  const current = parseDate(date.value)
+  const month = new Date(current.getFullYear(), current.getMonth() + offset, 1)
+  const end = new Date(month.getFullYear(), month.getMonth() + 1, 0)
+  month.setDate(Math.min(current.getDate(), end.getDate()))
+  return dateKey(month)
+}
+function inspect(mansion: Mansion, context = '二十八星宿图鉴') {
+  detailContext.value = context
+  detail.value = mansion
+}
 function today() {
   now.value = new Date()
   explicitDate.value = ''
@@ -106,23 +118,25 @@ function copy(url: string) { uni.setClipboardData({ data: url }) }
 
     <view v-if="mode === 'day'" class="mansion-layout">
       <view class="panel stack">
-        <DateField :model-value="date" label="公历日期" start="1901-01-01" @update:model-value="chooseDate" />
+        <DateField :model-value="date" label="公历日期" start="1901-01-01" end="2099-12-31" @update:model-value="chooseDate" />
         <SelectField v-model="zone" label="值日时区" :options="choices" />
         <view class="actions">
+          <button class="link" :disabled="!supportedCalendarDate(monthDate(-1))" @tap="chooseDate(monthDate(-1))">上个月</button>
+          <button class="link" :disabled="!supportedCalendarDate(monthDate(1))" @tap="chooseDate(monthDate(1))">下个月</button>
           <button class="btn" :disabled="date <= '1901-01-01'" @tap="chooseDate(offsetDate(date, -1))">前一日</button>
           <button class="btn" @tap="today">回今天</button>
           <button class="btn" :disabled="date >= '2099-12-31'" @tap="chooseDate(offsetDate(date, 1))">后一日</button>
         </view>
       </view>
       <view v-if="daily" class="panel stack mansion-result" :class="daily.mansion.group">
-        <text class="field-label">传统值日</text>
+        <text class="field-label">二十八星宿 · 值日</text>
         <text class="mansion-name">{{ daily.mansion.id }}宿</text>
         <text>{{ daily.mansion.label }} · {{ daily.mansion.groupName }}</text>
         <text class="muted">{{ date }} · {{ daily.weekday }} · 农历{{ daily.lunar }}</text>
         <text class="muted small">日支{{ daily.branch }}与星期查表。当地 00:00 换宿，连续轮值，每 28 日一轮。</text>
         <view class="actions">
-          <button class="btn primary mansion-detail" role="button" tabindex="0" @tap="detail = daily.mansion"
-            @keydown.enter.prevent="detail = daily.mansion" @keydown.space.prevent="detail = daily.mansion">查{{ daily.mansion.id }}宿图鉴</button>
+          <button class="btn primary mansion-detail" role="button" tabindex="0" @tap="inspect(daily.mansion, '值日星宿 · ' + date + ' · ' + zone)"
+            @keydown.enter.prevent="inspect(daily.mansion, '值日星宿 · ' + date + ' · ' + zone)" @keydown.space.prevent="inspect(daily.mansion, '值日星宿 · ' + date + ' · ' + zone)">查{{ daily.mansion.id }}宿图鉴</button>
           <NavLink class="btn" :to="destination('today', 'calendar', { date, timezone: zone })">查看当天日历</NavLink>
         </view>
       </view>
@@ -142,8 +156,8 @@ function copy(url: string) { uni.setClipboardData({ data: url }) }
           </view>
           <view class="mansion-list">
             <button v-for="item in mansions.filter(row => row.group === group.id)" :key="item.id" class="atlas-entry"
-              role="button" tabindex="0" :aria-label="item.id + '宿 · ' + item.label" @tap="detail = item"
-              @keydown.enter.prevent="detail = item" @keydown.space.prevent="detail = item">
+              role="button" tabindex="0" :aria-label="item.id + '宿 · ' + item.label" @tap="inspect(item)"
+              @keydown.enter.prevent="inspect(item)" @keydown.space.prevent="inspect(item)">
               <text class="mansion-mark">{{ item.id }}</text><text>{{ item.label }}</text>
             </button>
           </view>
@@ -172,20 +186,21 @@ function copy(url: string) { uni.setClipboardData({ data: url }) }
         <text class="muted small">取出生地的当地公历日期。农历档案按原闰月标记换算，生时可留空。</text>
       </view>
       <view v-if="mode === 'natal' && natal" class="panel stack mansion-result" :class="natal.mansion.group">
-        <text class="field-label">出生当日所值</text>
+        <text class="field-label">二十八星宿 · 出生本命</text>
         <text class="mansion-name">{{ natal.mansion.id }}宿</text>
         <text>{{ natal.mansion.label }} · {{ natal.mansion.groupName }}</text>
         <text class="muted">{{ manual ? birthday : first?.name + ' · ' + first?.date + ' · ' + birthTimezoneLabel(first?.timezone || '') }}</text>
         <text class="muted small">农历{{ natal.lunar }} · 日支{{ natal.branch }} · {{ natal.weekday }}</text>
-        <view class="actions"><button class="btn primary mansion-detail" role="button" tabindex="0" @tap="detail = natal.mansion" @keydown.enter.prevent="detail = natal.mansion" @keydown.space.prevent="detail = natal.mansion">查{{ natal.mansion.id }}宿图鉴</button></view>
+        <view class="actions"><button class="btn primary mansion-detail" role="button" tabindex="0" @tap="inspect(natal.mansion, '出生本命星宿 · ' + (manual ? birthday : first?.date))" @keydown.enter.prevent="inspect(natal.mansion, '出生本命星宿 · ' + (manual ? birthday : first?.date))" @keydown.space.prevent="inspect(natal.mansion, '出生本命星宿 · ' + (manual ? birthday : first?.date))">查{{ natal.mansion.id }}宿图鉴</button></view>
       </view>
       <view v-else-if="mode === 'pair' && natal && other && pair" class="panel stack mansion-result">
+        <text class="field-label">二十八星宿 · 双人主题</text>
         <text class="panel-head">{{ pair.label }}</text>
         <view class="pair-mansions">
-          <button class="atlas-entry mansion-detail" :class="natal.mansion.group" role="button" tabindex="0" @tap="detail = natal.mansion" @keydown.enter.prevent="detail = natal.mansion" @keydown.space.prevent="detail = natal.mansion">
+          <button class="atlas-entry mansion-detail" :class="natal.mansion.group" role="button" tabindex="0" @tap="inspect(natal.mansion, '出生本命星宿 · ' + (manual ? birthday : first?.date))" @keydown.enter.prevent="inspect(natal.mansion, '出生本命星宿 · ' + (manual ? birthday : first?.date))" @keydown.space.prevent="inspect(natal.mansion, '出生本命星宿 · ' + (manual ? birthday : first?.date))">
             <text class="mansion-mark">{{ natal.mansion.id }}</text><text>{{ first?.name }} · {{ natal.mansion.label }}</text>
           </button>
-          <button class="atlas-entry mansion-detail" :class="other.mansion.group" role="button" tabindex="0" @tap="detail = other.mansion" @keydown.enter.prevent="detail = other.mansion" @keydown.space.prevent="detail = other.mansion">
+          <button class="atlas-entry mansion-detail" :class="other.mansion.group" role="button" tabindex="0" @tap="inspect(other.mansion, '出生本命星宿 · ' + second?.date)" @keydown.enter.prevent="inspect(other.mansion, '出生本命星宿 · ' + second?.date)" @keydown.space.prevent="inspect(other.mansion, '出生本命星宿 · ' + second?.date)">
             <text class="mansion-mark">{{ other.mansion.id }}</text><text>{{ second?.name }} · {{ other.mansion.label }}</text>
           </button>
         </view>
@@ -207,7 +222,7 @@ function copy(url: string) { uni.setClipboardData({ data: url }) }
       <button class="link" @tap="copy(mansionReference)">复制《协纪辨方书》出处</button>
       <!-- #endif -->
     </view>
-    <MansionDetail v-if="detail" :mansion="detail" :artwork="groupArt" @close="detail = undefined" />
+    <MansionDetail v-if="detail" :mansion="detail" :artwork="groupArt" :context="detailContext" @close="detail = undefined" />
   </view>
 </template>
 

@@ -3,7 +3,7 @@ import DetailDialog from '../../components/DetailDialog.vue'
 import TarotCardArt from './TarotCardArt.vue'
 import { cards, tarotFamilies, tarotFamily, tarotVersion } from './tarot'
 
-defineProps<{ index: number; orientation?: string; returnLabel: string }>()
+defineProps<{ index: number; orientation?: string; returnLabel: string; localDeck?: boolean }>()
 defineEmits<{ close: [] }>()
 const directions = [{ id: 'upright', name: '正位', field: 1 }, { id: 'reversed', name: '逆位', field: 2 }]
 </script>
@@ -12,7 +12,7 @@ const directions = [{ id: 'upright', name: '正位', field: 1 }, { id: 'reversed
   <DetailDialog v-if="cards[index]" :title="cards[index]![0]!" :category="'塔罗牌义 · ' + tarotFamilies[tarotFamily(index)]" :return-label="returnLabel" @close="$emit('close')">
     <view class="meaning-layout">
       <view class="meaning-art">
-        <TarotCardArt :index="index" :reversed="orientation === 'reversed'" />
+        <TarotCardArt :index="index" :reversed="orientation === 'reversed'" :local-deck="localDeck" />
       </view>
       <view class="meaning-copy">
         <view v-for="d in directions" :key="d.id" class="meaning-row" :class="{ 'drawn-direction': orientation === d.id }">

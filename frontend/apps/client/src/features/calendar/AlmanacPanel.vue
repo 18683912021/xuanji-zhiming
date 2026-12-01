@@ -3,25 +3,35 @@ import { ref, watch } from 'vue'
 import DetailDialog from '../../components/DetailDialog.vue'
 import NavLink from '../../components/NavLink.vue'
 import { apiMessage, live } from '../../shared/api'
-import { destination } from '../../shared/navigation'
+import { silkTexture } from '../../shared/artwork'
+import { destination, type Destination } from '../../shared/navigation'
+import { displayDate } from '../../shared/storage'
 import { fetchAlmanac, type AlmanacDay } from './almanac'
+import { calendarDay } from './calendar'
 
-const props = defineProps<{ date: string }>()
+const props = defineProps<{
+  date: string; timezone: string; summary?: boolean; preview?: boolean; rule?: string; detailsTo?: Destination
+}>()
 const almanac = ref<AlmanacDay>()
 const error = ref('')
 const pending = ref(false)
-const showHours = ref(false)
-const sourceOpen = ref(false)
+const drawer = ref<'hours' | 'directions' | 'source'>()
+const hours = ref<AlmanacDay['hours']>()
+const hoursError = ref('')
+const hoursPending = ref(false)
 let request = 0
+
 async function load() {
   if (!live) return
   const current = ++request
   almanac.value = undefined
   error.value = ''
+  hours.value = undefined
+  hoursPending.value = false
+  drawer.value = undefined
   pending.value = true
-  showHours.value = false
   try {
-    const data = await fetchAlmanac(props.date)
+    const data = await fetchAlmanac(props.date, false)
     if (request === current) almanac.value = data
   } catch (cause) {
     if (request === current) error.value = apiMessage(cause)
@@ -31,56 +41,118 @@ async function load() {
 }
 watch(() => props.date, load, { immediate: true })
 
-function copySource() {
-  if (almanac.value) uni.setClipboardData({ data: almanac.value.source.url })
+async function openHours() {
+  drawer.value = 'hours'
+  if (hours.value || hoursPending.value) return
+  const current = request
+  hoursPending.value = true
+  hoursError.value = ''
+  try {
+    const data = await fetchAlmanac(props.date)
+    if (request !== current) return
+    if (data.source.rule_version !== almanac.value?.source.rule_version) {
+      hoursError.value = '规则版本已更新，请重新读取当天黄历。'
+      return
+    }
+    hours.value = data.hours
+  } catch (cause) {
+    if (request === current) hoursError.value = apiMessage(cause)
+  } finally {
+    if (request === current) hoursPending.value = false
+  }
 }
+
+function formatEntries(items: string[]) {
+  return props.summary && !props.preview && items.length > 3 ? items.slice(0, 3).join('、') + '等' : items.join('、') || '无条目'
+}
+
+function copySource(url: string) { uni.setClipboardData({ data: url }) }
 </script>
 
 <template>
-  <view class="stack almanac">
-    <text class="panel-head">传统黄历</text>
-    <text v-if="pending" class="muted" role="status">正在读取传统条目…</text>
+  <view class="stack almanac" :style="{ '--almanac-silk': 'url(' + silkTexture + ')' }">
+    <text class="panel-head">{{ summary ? '当日宜忌' : '传统黄历' }}</text>
+    <view class="almanac-date">
+      <text>{{ displayDate(date) }} · {{ calendarDay(date).weekday }}</text>
+      <text class="gold">农历 {{ almanac?.lunar || calendarDay(date).lunar }}</text>
+    </view>
+    <text v-if="pending" class="muted small" role="status">正在读取传统条目…</text>
     <view v-else-if="error" class="stack">
       <text class="notice error">{{ error }}</text>
       <button class="btn" @tap="load">重试读取黄历</button>
     </view>
-    <text v-else-if="!live" class="muted">连接服务后可查询带版本的宜忌、冲煞和时辰。</text>
+    <text v-else-if="!live" class="muted">连接服务后可查看传统宜忌。</text>
     <template v-else-if="almanac">
-      <text class="gold">{{ almanac.year_pillar }}年 · {{ almanac.month_pillar }}月 · {{ almanac.day_pillar }}日</text>
-      <view class="almanac-row"><text class="gold">宜</text><text>{{ almanac.yi.join('、') }}</text></view>
-      <view class="almanac-row"><text class="gold">忌</text><text>{{ almanac.ji.join('、') }}</text></view>
-      <view class="almanac-row"><text class="gold">冲煞</text><text>冲{{ almanac.clash }} · 煞{{ almanac.sha }}</text></view>
-      <view class="almanac-row"><text class="gold">方位</text><text>{{ almanac.directions.map(item => item.name + item.value).join(' · ') }}</text></view>
-      <view class="actions">
-        <button class="btn" :aria-expanded="showHours" @tap="showHours = !showHours">{{ showHours ? '收起时辰' : '查看传统时辰' }}</button>
-        <button class="link" aria-haspopup="dialog" @tap="sourceOpen = true">查看传统来源</button>
+      <text v-if="!summary" class="gold">{{ almanac.year_pillar }}年 · {{ almanac.month_pillar }}月 · {{ almanac.day_pillar }}日</text>
+      <view class="almanac-row"><text class="entry-label">宜</text><text>{{ formatEntries(almanac.yi) }}</text></view>
+      <view class="almanac-row"><text class="entry-label">忌</text><text>{{ formatEntries(almanac.ji) }}</text></view>
+      <view v-if="!summary || preview" class="almanac-row"><text class="entry-label">冲煞</text><text>冲{{ almanac.clash }} · 煞{{ almanac.sha }}</text></view>
+      <view v-if="!summary" class="almanac-row directions-inline"><text class="entry-label">方位</text>
+        <text>{{ almanac.directions.map(item => item.name + item.value).join(' · ') }}</text>
       </view>
-      <view v-if="showHours" class="stack">
-        <view v-for="slot in almanac.hours" :key="slot.start" class="hour-row stack">
-          <text class="gold">{{ slot.start }}–{{ slot.end }} · {{ slot.pillar }}时</text>
-          <text>宜 {{ slot.yi.join('、') }}　忌 {{ slot.ji.join('、') }}</text>
-          <text class="muted small">冲{{ slot.clash }} · 煞{{ slot.sha }}</text>
-        </view>
+      <text v-if="!summary || preview" class="muted small">天象时区 {{ timezone }} · 传统宜忌按 {{ almanac.source.timezone }} 同名公历日</text>
+      <text v-if="rule && rule !== almanac.source.rule_version" class="notice">原查询采用 {{ rule }}。当前黄历采用 {{ almanac.source.rule_version }}。</text>
+      <view v-if="!summary" class="actions">
+        <button class="btn" aria-haspopup="dialog" @tap="openHours">查看传统时辰</button>
+        <button class="btn directions-button" aria-haspopup="dialog" @tap="drawer = 'directions'">查看方位</button>
+        <button class="btn" aria-haspopup="dialog" @tap="drawer = 'source'">查看传统来源</button>
       </view>
-      <DetailDialog v-if="sourceOpen" title="传统条目的来源" category="老黄历" return-label="返回黄历" @close="sourceOpen = false">
+      <DetailDialog v-if="drawer === 'hours'" title="传统时辰" category="老黄历" return-label="返回黄历" @close="drawer = undefined">
         <view class="stack">
-          <text class="gold">{{ almanac.source.name }} {{ almanac.source.version }}</text>
+          <text class="muted small">{{ displayDate(date) }} · {{ almanac.source.timezone }} 自然日</text>
+          <text v-if="hoursPending" role="status">正在读取时辰…</text>
+          <view v-else-if="hoursError" class="stack">
+            <text class="notice error">{{ hoursError }}</text>
+            <button class="btn" @tap="openHours">重试读取时辰</button>
+          </view>
+          <view v-for="slot in hours" :key="slot.start" class="hour-row stack">
+            <text class="gold">{{ slot.start }}–{{ slot.end }} · {{ slot.pillar }}时</text>
+            <text>宜 {{ slot.yi.join('、') || '无条目' }}</text>
+            <text>忌 {{ slot.ji.join('、') || '无条目' }}</text>
+            <text class="muted small">冲{{ slot.clash }} · 煞{{ slot.sha }}</text>
+          </view>
+        </view>
+      </DetailDialog>
+      <DetailDialog v-else-if="drawer === 'directions'" title="传统方位" category="老黄历" return-label="返回黄历" @close="drawer = undefined">
+        <view class="stack">
+          <view v-for="item in almanac.directions" :key="item.name" class="almanac-row">
+            <text class="entry-label">{{ item.name }}</text><text>{{ item.value }}</text>
+          </view>
+        </view>
+      </DetailDialog>
+      <DetailDialog v-else-if="drawer === 'source'" title="传统条目的来源" category="老黄历" return-label="返回黄历" @close="drawer = undefined">
+        <view class="stack">
+          <text class="gold">{{ almanac.source.rule_version }}</text>
           <text>{{ almanac.source.basis }}</text>
           <text>宜忌、冲煞和方位是传统历书条目。时辰取当天 00:00 至 23:59 的分段。</text>
           <!-- #ifdef H5 -->
           <a class="link" :href="almanac.source.url" target="_blank" rel="noopener noreferrer">查看历法库</a>
           <!-- #endif -->
           <!-- #ifdef MP-WEIXIN -->
-          <button class="link" @tap="copySource">复制历法库链接</button>
+          <button class="link" @tap="copySource(almanac.source.url)">复制历法库链接</button>
           <!-- #endif -->
         </view>
       </DetailDialog>
     </template>
-    <NavLink class="btn" :to="destination('today', 'auspicious', { date })">打开择吉</NavLink>
+    <view class="actions">
+      <NavLink v-if="summary" class="btn" :to="detailsTo || destination('today', 'almanac', { date, timezone, from: 'perpetual' })">查看当日黄历</NavLink>
+      <NavLink v-else class="btn" :to="destination('today', 'auspicious', { date, timezone })">按事项查询择吉</NavLink>
+    </view>
   </view>
 </template>
 <style scoped>
-.almanac { padding: 14px 0; border-block: 1px solid #b28d515c; }
-.almanac-row { display: grid; grid-template-columns: 3.1rem minmax(0, 1fr); gap: 9px; line-height: 1.6; }
-.hour-row { padding: 10px 0; border-bottom: 1px solid #b28d5147; font-size: 14px; }
+.almanac {
+  gap: 9px; padding: 14px; border: 1px solid #664e6b; border-radius: 12px; background-color: #2b2035;
+  background-image: linear-gradient(#23172de8, #35223beb), var(--almanac-silk);
+  background-size: cover, 360px auto;
+}
+.almanac-date { display: flex; flex-wrap: wrap; gap: 5px 12px; align-items: baseline; }
+.almanac-row { display: grid; grid-template-columns: 3.45rem minmax(0, 1fr); gap: 9px; line-height: 1.55; }
+.entry-label { color: var(--gold); font-weight: 600; }
+.directions-button { display: none; }
+.hour-row { gap: 4px; padding: 8px 0; border-bottom: 1px solid #b28d5147; font-size: 14px; }
+@media (max-width: 767px) {
+  .directions-inline { display: none; }
+  .directions-button { display: inline-flex; }
+}
 </style>

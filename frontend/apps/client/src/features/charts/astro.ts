@@ -1,3 +1,4 @@
+import type { PlaceSource } from './chartBirth'
 import { birthInput } from '../account/birth'
 import type { BirthProfile } from '../account/state'
 import { signById } from '../catalog/zodiac'
@@ -28,12 +29,21 @@ export interface NatalResult {
   local_time?: string | null
   latitude?: number | null
   longitude?: number | null
+  place_source?: PlaceSource
   place?: string
   orb?: number
   node_type?: 'true' | 'mean' | null
   ayanamsa?: 'lahiri' | null
   time_precision?: string
   ephemeris_version?: string
+}
+
+export interface NatalBasis {
+  chart: NatalResult
+  id?: string
+  input?: object
+  sample?: boolean
+  label?: string
 }
 
 export interface TransitAspect extends AstroAspect {

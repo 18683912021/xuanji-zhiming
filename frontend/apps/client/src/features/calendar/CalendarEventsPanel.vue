@@ -10,11 +10,11 @@ import LunarBirthField from '../account/LunarBirthField.vue'
 import { deviceTimezone } from '../account/birth'
 import { defaultProfile, preferences, refreshBirthProfiles, savedProfiles } from '../account/state'
 import { apiMessage, identity, live, requestId, restoreIdentity } from '../../shared/api'
-import { confirmAction, destination, go, toast, type Query } from '../../shared/navigation'
+import { back, confirmAction, decodeRouteValue, destination, go, toast, type Query } from '../../shared/navigation'
 import { dateKey, displayDate, parseDate } from '../../shared/storage'
 import { solarDateToLunar } from '../charts/bazi'
 import {
-  countdown, events, eventSolarDate, nextOccurrence, refreshCalendarEvents, removeCalendarEvent, saveCalendarEvent,
+  calendarEventReturn, countdown, events, eventSolarDate, nextOccurrence, refreshCalendarEvents, removeCalendarEvent, saveCalendarEvent,
   type CalendarEvent, type LunarEventDay, type Overflow, type Repeat,
 } from './events'
 import { checkEventReminders, readReminderPermission, reminderDelivery, reminderLog, requestCalendarPermission } from './eventReminders'
@@ -27,7 +27,9 @@ const pending = ref(false)
 const loading = ref(live)
 const error = ref('')
 const title = ref('')
-const timeZone = ref(validZone(props.query.timezone) ? props.query.timezone : deviceTimezone())
+const note = ref('')
+const initialZone = decodeRouteValue(props.query.timezone)
+const timeZone = ref(validZone(initialZone) ? initialZone : deviceTimezone())
 const initialDate = props.query.date || ''
 const chosenDate = ref(/^\d{4}-\d{2}-\d{2}$/.test(initialDate) && dateKey(parseDate(initialDate)) === initialDate ? initialDate : dateKey())
 const calendar = ref<'solar' | 'lunar'>('solar')
@@ -76,6 +78,7 @@ function lunarParts(): LunarEventDay {
 
 function useEvent(item: CalendarEvent) {
   title.value = item.title
+  note.value = item.note || ''
   chosenDate.value = item.date
   repeat.value = item.repeat
   overflow.value = item.overflow || 'skip'
@@ -94,7 +97,6 @@ function useEvent(item: CalendarEvent) {
 
 onMounted(async () => {
   readReminderPermission()
-  if (current.value) useEvent(current.value)
   try {
     if (live) {
       await restoreIdentity()
@@ -104,6 +106,7 @@ onMounted(async () => {
     if (current.value) useEvent(current.value)
     checkEventReminders()
   } catch (cause) {
+    if (current.value) useEvent(current.value)
     error.value = apiMessage(cause)
   } finally {
     loading.value = false
@@ -134,13 +137,13 @@ async function save() {
     const lunarDate = calendar.value === 'lunar' ? lunarParts() : undefined
     const date = lunarDate ? eventSolarDate(lunarDate) : chosenDate.value
     const value = await saveCalendarEvent({
-      id: eventId.value, title: title.value.trim(), date, timezone: timeZone.value.trim() || deviceTimezone(),
+      id: eventId.value, title: title.value.trim(), note: note.value.trim(), date, timezone: timeZone.value.trim() || deviceTimezone(),
       repeat: repeat.value, overflow: overflow.value, birthday: birthday.value, reminder: reminder.value, lunar: lunarDate,
       source_profile_id: sourceId.value || undefined, source_profile_name: sourceName.value || undefined,
     })
     if (value) {
       checkEventReminders()
-      void go(destination('account', 'events'), 'replace')
+      returnToCalendar()
     }
   } catch (cause) {
     error.value = cause instanceof Error && cause.message === '所选农历月没有这一天。' ? cause.message : apiMessage(cause)
@@ -149,13 +152,19 @@ async function save() {
   }
 }
 
+function returnToCalendar() {
+  const target = calendarEventReturn(props.query)
+  if (target) void back(target)
+  else void go(destination('account', 'events'), 'replace')
+}
+
 function remove() {
   const item = current.value
   if (!item || pending.value) return
   confirmAction('删除事件？', '这条事件及后续的重复提醒会从私人日历移除。', async () => {
     pending.value = true
     try {
-      if (await removeCalendarEvent(item)) void go(destination('account', 'events'), 'replace')
+      if (await removeCalendarEvent(item)) returnToCalendar()
     } catch (cause) { toast(apiMessage(cause)) }
     finally { pending.value = false }
   })
@@ -190,7 +199,8 @@ function status(date: string | undefined, timezone?: string) {
         <text v-if="!loading && !occurrences.length" class="muted">暂无私人事件。</text>
       </view>
     </template>
-    <text v-else-if="query.id && !current" class="panel muted">{{ loading ? '正在读取事件…' : '这条事件已删除或当前账号无权查看。' }}</text>
+    <text v-else-if="loading" class="panel muted" role="status">正在读取事件…</text>
+    <text v-else-if="query.id && !current" class="panel muted">这条事件已删除或当前账号无权查看。</text>
     <view v-else class="panel stack event-form">
       <view v-if="!query.id && profile" class="stack">
         <BirthProfilePicker :model-value="profile.id" :items="savedProfiles" @update:model-value="profileOverride = $event" />
@@ -198,6 +208,7 @@ function status(date: string | undefined, timezone?: string) {
       </view>
       <text v-if="sourceName" class="muted small">来源 · {{ sourceName }}的档案快照</text>
       <view><text class="field-label">事件名称</text><input v-model="title" class="field" aria-label="事件名称" maxlength="48" placeholder="例如第一次观星" /></view>
+      <view><text class="field-label">私人备注</text><textarea v-model="note" class="field area" aria-label="私人备注" maxlength="500" placeholder="写下想记住的细节" /></view>
       <view class="chips">
         <button class="chip" :class="{ selected: calendar === 'solar' }" @tap="setCalendar('solar')">公历</button>
         <button class="chip" :class="{ selected: calendar === 'lunar' }" @tap="setCalendar('lunar')">农历</button>

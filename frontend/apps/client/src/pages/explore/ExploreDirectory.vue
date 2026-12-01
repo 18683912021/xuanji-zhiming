@@ -8,6 +8,7 @@ import { computed, nextTick, onActivated, onMounted, ref, watch } from 'vue'
 import AppIcon from '../../components/AppIcon.vue'
 import NavLink from '../../components/NavLink.vue'
 import SectionHeading from '../../components/SectionHeading.vue'
+import ResultLinks from '../../features/divination/ResultLinks.vue'
 import ConcernGrid from '../../features/catalog/ConcernGrid.vue'
 import TopicsList from '../../features/catalog/TopicsList.vue'
 import { catalogWords, searchConcerns, searchTools } from '../../features/catalog/search'
@@ -121,6 +122,8 @@ function suggest(value: string) {
         </view>
       </view>
 
+      <ResultLinks v-if="view === 'index'" class="directory-result-links" from="explore" @leaving="remember" />
+
       <view v-if="matchingConcerns.length" class="explore-concerns" @click="remember" @tap="remember">
         <SectionHeading title="你想了解什么？" />
         <ConcernGrid :ids="matchingConcerns" />
@@ -219,6 +222,7 @@ function suggest(value: string) {
   box-shadow: inset 0 2px 10px #08050db6, 0 10px 25px #08050c75;
   transition: border-color 170ms ease, box-shadow 170ms ease;
 }
+.directory-result-links { margin: 0 0 20px; }
 .explore-search.is-focused {
   border-color: #e9c788;
   box-shadow: inset 0 2px 10px #08050d99, 0 0 0 3px #c5b6e235, 0 10px 25px #08050c75;

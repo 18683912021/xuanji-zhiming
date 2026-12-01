@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, onMounted, ref, shallowRef, watch } from 'vue'
+import AppIcon from '../../components/AppIcon.vue'
 import DateField from '../../components/DateField.vue'
 import DetailDialog from '../../components/DetailDialog.vue'
 import NavLink from '../../components/NavLink.vue'
@@ -11,9 +12,12 @@ import MoonDisk from '../../features/calendar/MoonDisk.vue'
 import { astronomicalEventDate, calendarSelection, dateInZone, fetchCalendarDetail, fetchCalendarMonth, validZone, zoneOptions,
   type AstronomicalEvent, type CalendarDetail, type CalendarMonth } from '../../features/calendar/astronomy'
 import { calendarDay, monthDays, monthOffset, supportedCalendarDate } from '../../features/calendar/calendar'
-import { events, happensOn } from '../../features/calendar/events'
+import { countdown, events, happensOn, refreshCalendarEvents, type CalendarEvent } from '../../features/calendar/events'
+import { preferences } from '../../features/account/state'
+import { readReminderPermission, reminderDelivery } from '../../features/calendar/eventReminders'
+import { todayActivation } from '../../features/calendar/todayClock'
 import { isFavorited, toggleFavorite } from '../../features/account/favorites'
-import { apiMessage, live } from '../../shared/api'
+import { apiMessage, identity, live, restoreIdentity } from '../../shared/api'
 import { destination, type Query } from '../../shared/navigation'
 import { displayDate } from '../../shared/storage'
 
@@ -39,6 +43,31 @@ const loadingMonth = ref(false)
 const retryMonth = ref(0)
 const retryDay = ref(0)
 const opened = ref<AstronomicalEvent>()
+const tracking = ref(referenced.value)
+const pane = ref(props.query.pane === 'private' && !referenced.value ? 'private' : 'sky')
+const member = computed(() => !!identity.value && !identity.value.is_guest)
+const privateLoading = ref(false)
+const privateError = ref('')
+let privateSequence = 0
+const groups = {
+  term: { label: '节气', mark: '节', icon: 'today' }, phase: { label: '月相时刻', mark: '月', icon: 'today' },
+  station: { label: '顺逆变化', mark: '转', icon: 'explore' }, ingress: { label: '换座', mark: '换', icon: 'zodiac' },
+  aspect: { label: '精确相位', mark: '相', icon: 'chart' },
+} as const
+
+async function loadPrivate() {
+  const request = ++privateSequence
+  privateError.value = ''
+  privateLoading.value = false
+  if (!live || !member.value) return
+  privateLoading.value = true
+  try { await refreshCalendarEvents() }
+  catch (cause) { if (request === privateSequence) privateError.value = apiMessage(cause) }
+  finally { if (request === privateSequence) privateLoading.value = false }
+}
+
+onMounted(() => { readReminderPermission(); void restoreIdentity(); void loadPrivate() })
+watch([() => identity.value?.id, todayActivation], loadPrivate)
 
 watch([date, timezone], ([current, zone]) => calendarSelection.write({ date: current, timezone: zone }), { immediate: true })
 watch([month, timezone, gridMode, retryMonth], ([value, zone, show], _previous, onCleanup) => {
@@ -80,17 +109,21 @@ const grid = computed(() => {
   const days = new Map(loadedMonth.value?.days.map(item => [item.date, item]))
   return monthDays(month.value).map(day => {
     const astronomy = monthEvents.value.get(day.day) || []
-    const personal = events.state.value.some(item => happensOn(item, day.day))
+    const personal = events.state.value.filter(item => happensOn(item, day.day))
     const holiday = days.get(day.day)?.holiday
     const term = astronomy.find(item => item.kind === 'term')
-    const marks = [...(astronomy.length ? ['天'] : []), ...(personal ? ['事'] : []), ...(holiday ? [holiday.kind === 'work' ? '班' : '休'] : [])]
+    const marker = (['term', 'phase', 'station', 'ingress', 'aspect'] as const).find(kind => astronomy.some(item => item.kind === kind))
+    const marks = [...(marker ? [groups[marker].mark] : []), ...(personal.length ? [personal.some(item => item.birthday) ? '生' : '事'] : []),
+      ...(holiday ? [holiday.kind === 'work' ? '班' : '休'] : [])]
     return { ...day, available: supportedCalendarDate(day.day), mark: marks,
       description: term?.name || day.description,
-      summary: [day.day, term?.name || day.description, ...(astronomy.length ? ['有天象'] : []),
-        ...(personal ? ['有私人事件'] : []), ...(holiday ? [holiday.name + (holiday.kind === 'work' ? '补班' : '放假')] : [])].join('，') }
+      summary: [day.day, term?.name || day.description, ...(marker ? [groups[marker].label] : []),
+        ...(personal.length ? ['有私人事件'] : []), ...(holiday ? [holiday.name + (holiday.kind === 'work' ? '补班' : '放假')] : [])].join('，') }
   })
 })
 const holidays = computed(() => detail.value?.holiday_source || loadedMonth.value?.holiday_source)
+const holidaySources = computed(() => detail.value?.holiday_sources || loadedMonth.value?.holiday_sources || [])
+const holidaySourcesOpen = ref(false)
 const holiday = computed(() => detail.value?.holiday || loadedMonth.value?.days.find(item => item.date === date.value)?.holiday)
 const festivals = computed(() => detail.value
   ? [...new Set([...detail.value.festivals, ...(detail.value.gregorian_festivals || [])])].join('、') : local.value.holiday)
@@ -107,6 +140,7 @@ watch(observed, items => {
 function selectDay(value: string) {
   if (!supportedCalendarDate(value)) return
   referenced.value = undefined
+  tracking.value = undefined
   opened.value = undefined
   date.value = value
 }
@@ -117,8 +151,35 @@ function switchMonth(step: number) {
 
 function chooseZone(zone: string) {
   timezone.value = zone
-  const eventDay = astronomicalEventDate(referenced.value, zone)
-  if (supportedCalendarDate(eventDay)) date.value = eventDay
+  const eventDay = astronomicalEventDate(tracking.value, zone)
+  if (supportedCalendarDate(eventDay)) {
+    opened.value = undefined
+    referenced.value = tracking.value
+    date.value = eventDay
+  }
+}
+
+function openEvent(event: AstronomicalEvent) {
+  tracking.value = event.id
+  opened.value = event
+}
+
+function selectPane(value: 'sky' | 'private') {
+  pane.value = value
+  if (value === 'private') {
+    tracking.value = undefined
+    referenced.value = undefined
+  }
+}
+
+function editEvent(item?: CalendarEvent) {
+  return destination('account', 'event-edit', { id: item?.id, date: date.value, timezone: timezone.value,
+    calendarView: props.mode, calendarDay: date.value, calendarZone: timezone.value })
+}
+
+function eventDistance(item: CalendarEvent) {
+  const days = countdown(date.value, item.timezone)
+  return days === 0 ? '今天' : days > 0 ? `还有 ${days} 天` : `已过去 ${Math.abs(days)} 天`
 }
 
 function dateLink(view: string, event?: AstronomicalEvent) {
@@ -141,6 +202,7 @@ function copySource(url: string) { uni.setClipboardData({ data: url }) }
         <SelectField :model-value="timezone" label="天象时区" :options="options" @update:model-value="chooseZone" />
       </view>
       <view class="actions"><button class="btn" @tap="selectDay(dateInZone(timezone))">回到今天</button></view>
+      <AlmanacPanel v-if="mode === 'perpetual'" :date="date" :timezone="timezone" summary />
       <template v-if="gridMode">
         <view class="calendar-month-heading">
           <button class="btn" :disabled="!allowedPrevious" @tap="switchMonth(-1)">上月</button>
@@ -156,20 +218,24 @@ function copySource(url: string) { uni.setClipboardData({ data: url }) }
             <text class="day-number">{{ cell.number }}</text>
             <text class="day-lunar">{{ cell.description }}</text>
             <view class="day-marks" aria-hidden="true">
-              <text v-for="mark in cell.mark" :key="mark" :class="{ 'work-mark': mark === '班', 'holiday-mark': mark === '休', 'private-mark': mark === '事' }">{{ mark }}</text>
+              <text v-for="mark in cell.mark" :key="mark" :class="{ 'work-mark': mark === '班', 'holiday-mark': mark === '休', 'private-mark': mark === '事' || mark === '生' }">{{ mark }}</text>
             </view>
           </button>
         </view>
-        <text class="muted small">天 · 天象　事 · 私人事件　休 · 放假　班 · 补班</text>
+        <text class="muted small">月 月相　节 节气　相 相位　换 换座　转 顺逆　生 生日　事 私人事项　休 放假　班 补班</text>
         <text v-if="loadingMonth" class="muted small" role="status">正在读取本月天象与班休…</text>
         <view v-if="monthError" class="actions"><text class="error">{{ monthError }}</text><button class="btn" @tap="retryMonth++">重试本月</button></view>
       </template>
     </view>
 
     <view class="panel stack calendar-details">
+      <AlmanacPanel v-if="mode === 'almanac'" :date="date" :timezone="timezone"
+        :rule="date === query.date && /^[\w.-]{1,90}$/.test(query.rule || '') ? query.rule : undefined" />
       <view class="stack calendar-date-head">
-        <text class="panel-head">{{ displayDate(date) }} · {{ local.weekday }}</text>
-        <text class="gold">农历 {{ detail?.lunar.label || local.lunar }}</text>
+        <template v-if="mode !== 'almanac'">
+          <text class="panel-head">{{ displayDate(date) }} · {{ local.weekday }}</text>
+          <text class="gold">农历 {{ detail?.lunar.label || local.lunar }}</text>
+        </template>
         <text v-if="festivals">历法节日 {{ festivals }}</text>
         <text v-if="holiday" class="calendar-holiday" :class="{ 'work-mark': holiday.kind === 'work', 'holiday-mark': holiday.kind === 'holiday' }">
           中国大陆班休 · {{ holiday.name }}{{ holiday.kind === 'work' ? '补班' : '放假' }}
@@ -177,6 +243,18 @@ function copySource(url: string) { uni.setClipboardData({ data: url }) }
         <text v-else-if="holidays" class="muted small">中国大陆班休 · 当日无通知安排</text>
         <text v-else-if="detail || loadedMonth" class="muted small">中国大陆班休 · {{ date.slice(0, 4) }} 年资料未收录</text>
         <text v-else-if="!live || (dayError && (monthError || !gridMode))" class="muted small">中国大陆班休 · 暂无可核对数据</text>
+        <view v-if="holidaySources.length" class="actions">
+          <text class="muted small">班休覆盖 {{ holidaySources.map(item => item.year).join('、') }} 年</text>
+          <button class="link" aria-haspopup="dialog" @tap="holidaySourcesOpen = true">查看班休来源</button>
+        </view>
+        <view v-if="holidays" class="source-link">
+          <!-- #ifdef H5 -->
+          <a class="link" :href="holidays.url" target="_blank" rel="noopener noreferrer">{{ holidays.name }}</a>
+          <!-- #endif -->
+          <!-- #ifdef MP-WEIXIN -->
+          <button class="link" @tap="copySource(holidays.url)">复制班休来源</button>
+          <!-- #endif -->
+        </view>
       </view>
       <view v-if="detail?.moon_phase && Number.isFinite(detail.moon_phase.illumination)" class="moon-row">
         <MoonDisk :illumination="detail.moon_phase.illumination" :elongation="detail.moon_phase.elongation" />
@@ -186,48 +264,69 @@ function copySource(url: string) { uni.setClipboardData({ data: url }) }
       <text v-else-if="loadingDay" class="muted small" role="status">正在读取当地中午月相…</text>
       <text v-else class="muted small">当前可查公农历。月相照明与发生时刻需连接历法服务。</text>
       <view v-if="dayError" class="actions"><text class="error">{{ dayError }}</text><button class="btn" @tap="retryDay++">重试当日</button></view>
-      <view class="stack">
-        <text class="field-label">当日天象</text>
-        <button v-for="event in observed" :key="event.id" class="row-link event-line" aria-haspopup="dialog" role="button" tabindex="0"
-          @tap="opened = event" @keydown.enter.prevent="opened = event" @keydown.space.prevent="opened = event">
-          <text>{{ event.kind === 'term' ? '节气' : '月相时刻' }} · {{ event.name }}</text><text class="gold">{{ event.local.slice(11, 19) }}</text>
-        </button>
-        <text v-if="!observed.length && detail" class="muted small">当日没有朔、望、上下弦或节气节点。</text>
+      <view class="chips" role="tablist" aria-label="选中日期的时间线">
+        <button class="chip" :class="{ selected: pane === 'sky' }" role="tab" tabindex="0" :aria-selected="pane === 'sky'"
+          @tap="selectPane('sky')" @keydown.enter.prevent="selectPane('sky')" @keydown.space.prevent="selectPane('sky')">天象变化</button>
+        <button class="chip" :class="{ selected: pane === 'private' }" role="tab" tabindex="0" :aria-selected="pane === 'private'"
+          @tap="selectPane('private')" @keydown.enter.prevent="selectPane('private')" @keydown.space.prevent="selectPane('private')">我的事项</button>
       </view>
-      <view v-if="dailyMansion" class="stack">
+      <view v-if="pane === 'sky'" class="stack">
+        <button v-for="event in observed" :key="event.id" class="row-link event-line" aria-haspopup="dialog" role="button" tabindex="0"
+          @tap="openEvent(event)" @keydown.enter.prevent="openEvent(event)" @keydown.space.prevent="openEvent(event)">
+          <view class="event-caption"><AppIcon :name="groups[event.kind].icon" /><view class="stack event-text"><text>{{ event.name }}</text>
+            <text class="muted small">{{ groups[event.kind].label }} · {{ event.kind === 'term' ? 'Lunar 节气' : 'pyephemera 星历' }}</text></view></view>
+          <text class="gold event-time">{{ event.local.slice(11, 19) }}</text>
+        </button>
+        <text v-if="!observed.length && detail" class="muted small">当地日界内暂无天象节点。</text>
+      </view>
+      <view v-else class="stack">
+        <text v-if="live && !member" class="muted small">访客事项保存在当前设备。</text>
+        <text v-if="privateLoading" class="muted small" role="status">正在同步私人事项…</text>
+        <view v-if="privateError" class="notice stack"><text>{{ privateError }}</text><button class="link" @tap="loadPrivate">重试同步</button></view>
+        <NavLink v-for="item in privateEvents" :key="item.id" class="row-link event-line" :to="editEvent(item)">
+          <view class="event-caption"><AppIcon :name="item.birthday ? 'today' : 'note'" /><view class="stack event-text">
+            <text>{{ item.title }}</text><text class="muted small">{{ item.birthday ? '生日' : '私人事项' }} · {{ item.repeat }} · {{ eventDistance(item) }}</text>
+            <text v-if="item.note" class="small private-note">{{ item.note }}</text>
+            <text v-if="item.reminder && preferences.state.value.reminders" class="muted small">{{ reminderDelivery === 'granted' ? '已授权浏览器提醒' : '应用内提醒' }}</text>
+          </view></view><text class="gold small">编辑</text>
+        </NavLink>
+        <text v-if="!privateLoading && !privateEvents.length && !privateError" class="muted small">这一天还没有私人事项。</text>
+        <NavLink class="btn primary" :to="editEvent()">添加事件</NavLink>
+      </view>
+      <view v-if="pane === 'sky' && dailyMansion" class="stack">
         <text class="field-label">传统值日</text>
         <button class="row-link event-line calendar-mansion" aria-haspopup="dialog" role="button" tabindex="0"
           @tap="mansionOpen = true" @keydown.enter.prevent="mansionOpen = true" @keydown.space.prevent="mansionOpen = true">
           <text>{{ dailyMansion.id }}宿</text><text class="gold">查看星宿图鉴</text>
         </button>
-        <NavLink class="link" :to="destination('charts', 'mansion', { date, timezone })">打开值日星宿</NavLink>
-      </view>
-      <AlmanacPanel v-if="mode === 'almanac'" :date="date" />
-      <view v-if="privateEvents.length" class="stack">
-        <text class="field-label">我的事件</text>
-        <NavLink v-for="item in privateEvents" :key="item.id" class="row-link" :to="destination('account', 'event-edit', { id: item.id })">{{ item.title }}</NavLink>
+        <NavLink class="link" :to="destination('charts', 'mansion', { mode: 'day', date, timezone })">打开值日星宿</NavLink>
       </view>
       <view class="actions">
         <NavLink v-if="mode !== 'star'" class="btn" :to="dateLink('star')">当日星象</NavLink>
         <NavLink v-if="mode !== 'perpetual'" class="btn" :to="dateLink('perpetual')">万年历</NavLink>
-        <NavLink v-if="mode !== 'almanac'" class="btn" :to="dateLink('almanac')">老黄历</NavLink>
+        <NavLink v-if="mode !== 'almanac' && mode !== 'perpetual'" class="btn" :to="dateLink('almanac')">老黄历</NavLink>
         <button class="btn" @tap="saveDate">{{ isFavorited(favorite) ? '取消收藏' : '收藏日期' }}</button>
-        <NavLink class="btn" :to="destination('account', 'event-edit', { date, timezone })">添加事件</NavLink>
-      </view>
-      <view v-if="holidays" class="source-link">
-        <!-- #ifdef H5 -->
-        <a class="link" :href="holidays.url" target="_blank" rel="noopener noreferrer">{{ holidays.name }}</a>
-        <!-- #endif -->
-        <!-- #ifdef MP-WEIXIN -->
-        <button class="link" @tap="copySource(holidays.url)">复制班休来源</button>
-        <!-- #endif -->
       </view>
     </view>
-    <MansionDetail v-if="mansionOpen && dailyMansion" :mansion="dailyMansion" @close="mansionOpen = false" />
-    <DetailDialog v-if="opened" :title="opened.name" :category="opened.kind === 'term' ? '节气节点' : '月相发生时刻'"
+    <DetailDialog v-if="holidaySourcesOpen" title="班休覆盖与来源" category="中国大陆班休" return-label="返回当天" @close="holidaySourcesOpen = false">
+      <view class="stack">
+        <text>资料来自国务院办公厅各年度节假日安排通知。</text>
+        <view v-for="item in holidaySources" :key="item.year" class="row">
+          <text>{{ item.year }} 年</text>
+          <!-- #ifdef H5 -->
+          <a class="link" :href="item.url" target="_blank" rel="noopener noreferrer">{{ item.name }}</a>
+          <!-- #endif -->
+          <!-- #ifdef MP-WEIXIN -->
+          <button class="link" @tap="copySource(item.url)">复制 {{ item.name }} 链接</button>
+          <!-- #endif -->
+        </view>
+      </view>
+    </DetailDialog>
+    <MansionDetail v-if="mansionOpen && dailyMansion" :mansion="dailyMansion" :context="'值日星宿 · ' + date + ' · ' + timezone" @close="mansionOpen = false" />
+    <DetailDialog v-if="opened" :title="opened.name" :category="groups[opened.kind].label"
       return-label="返回当天" @close="opened = undefined">
       <view class="stack">
-        <text>当地时刻 {{ opened.local.slice(0, 19).replace('T', ' ') }} · {{ timezone }}</text>
+        <text>当地时刻 {{ opened.local.slice(0, 19).replace('T', ' ') }} · {{ timezone }}（UTC{{ opened.local.slice(-6) }}）</text>
         <text>UTC {{ opened.utc.slice(0, 19).replace('T', ' ') }}</text>
         <text class="muted small">{{ opened.source.name }} · {{ opened.source.version }} · 显示计算时刻</text>
         <!-- #ifdef H5 -->
@@ -264,6 +363,11 @@ function copySource(url: string) { uni.setClipboardData({ data: url }) }
 .calendar-date-head { gap: 4px; }
 .moon-row { display: flex; gap: 13px; align-items: center; }
 .event-line { width: 100%; text-align: left; min-height: 44px; }
+.event-caption { flex:1; min-width:0; display:flex; gap:8px; align-items:flex-start; }
+.event-caption .app-icon { width:27px; height:27px; flex:0 0 27px; }
+.event-text { gap:3px; min-width:0; overflow-wrap:anywhere; }
+.event-time { flex:none; }
+.private-note { white-space:pre-wrap; }
 @media (max-width: 767px) {
   .calendar-two-columns { grid-template-columns: minmax(0, 1fr); }
   .calendar-controls, .calendar-details { padding: 11px; }

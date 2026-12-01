@@ -8,6 +8,7 @@ import ephemera as eph
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from app.core.errors import ApiError
+from app.readings.astro_places import PlaceSource, validate_place
 from app.readings.bazi import (
     BirthInput,
     birth_day_bounds,
@@ -55,10 +56,15 @@ class AstroInput(BaseModel):
     node_type: Literal["true", "mean"] = "true"
     place: Annotated[str, StringConstraints(strip_whitespace=True, max_length=80)] = ""
     profile_id: UUID | None = None
+    place_source: PlaceSource | None = None
+    planets_only: bool = False
 
     @model_validator(mode="after")
     def validate_configuration(self) -> "AstroInput":
-        if self.birth.birth_time is not None and (self.latitude is None or self.longitude is None):
+        validate_place(self.place_source, self.latitude, self.longitude, self.birth.timezone)
+        if self.birth.birth_time is not None and not self.planets_only and (
+            self.latitude is None or self.longitude is None
+        ):
             raise ValueError("计算上升与宫位需要出生地经纬度。")
         if self.time_precision == "minute" and self.birth.birth_time and (
             self.birth.birth_time.second or self.birth.birth_time.microsecond
@@ -261,6 +267,7 @@ def chart_settings(payload: AstroInput, day: date, timezone: str) -> dict:
         "node_type": payload.node_type if payload.extras else None, "latitude": payload.latitude,
         "longitude": payload.longitude, "place": payload.place, "ephemeris_version": NATAL_VERSION,
         "frame": "geocentric_ecliptic_of_date",
+        **({"place_source": payload.place_source.model_dump()} if payload.place_source else {}),
     }
 
 
@@ -270,7 +277,22 @@ def build_astro(payload: AstroInput) -> dict:
     if birth.birth_time is None:
         return {**chart_settings(payload, day, birth.timezone), **date_chart(payload, day)}
     clock = local_birth(birth, day, birth.birth_time, validate_zone(birth.timezone))
+    if payload.planets_only:
+        return {
+            **chart_settings(payload, day, birth.timezone), "mode": "timed",
+            "house_system": None, "time_precision": payload.time_precision or "unspecified",
+            "local_time": clock.isoformat(), "utc": clock.astimezone(UTC).isoformat(),
+            **chart_geometry(compute_positions(julian_day(clock), payload.zodiac, payload.extras,
+                                               payload.node_type), [], None, None, payload.orb),
+        }
     return timed_astro(payload, clock)
+
+
+def natal_example_input() -> AstroInput:
+    return AstroInput(
+        birth=BirthInput(year=2000, month=1, day=1, birth_time=time(12), timezone="Europe/London"),
+        latitude=51.5074, longitude=-0.1278, place="伦敦", time_precision="minute",
+    )
 
 
 def timed_astro(
@@ -310,7 +332,8 @@ def timed_astro(
 
 
 def chart_geometry(
-    positions: list[dict], cusps: list[float], ascendant: float, midheaven: float, orb: float
+    positions: list[dict], cusps: list[float], ascendant: float | None, midheaven: float | None,
+    orb: float,
 ) -> dict:
     aspects = []
     for first, second in combinations(positions, 2):
@@ -321,7 +344,8 @@ def chart_geometry(
                  "angle": exact, "separation": round(separation, 6), "orb": round(margin, 6)}
             )
     return {
-        "ascendant": display_degree(ascendant), "midheaven": display_degree(midheaven),
+        "ascendant": display_degree(ascendant) if ascendant is not None else None,
+        "midheaven": display_degree(midheaven) if midheaven is not None else None,
         "cusps": [display_degree(item) for item in cusps],
         "planets": [
             {**item, "longitude": display_degree(item["longitude"]),

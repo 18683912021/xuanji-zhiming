@@ -1,5 +1,6 @@
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
+from math import ceil
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -9,6 +10,7 @@ from app.core.errors import ApiError
 from app.readings.astro import (
     ASPECTS,
     NATAL_VERSION,
+    AstroInput,
     aspect_between,
     body_definitions,
     compute_positions,
@@ -26,6 +28,9 @@ EXACT_DEGREES = 0.00003
 
 class TransitInput(BaseModel):
     natal_id: UUID | None = None
+    natal_input: AstroInput | None = None
+    sample_natal: bool = False
+    zodiac: Literal["tropical", "sidereal"] = "tropical"
     instant: AwareDatetime | None = None
     local: NaiveDatetime | None = None
     timezone: Annotated[str, Field(max_length=64)] = "Asia/Shanghai"
@@ -47,6 +52,8 @@ class TransitInput(BaseModel):
 
     @model_validator(mode="after")
     def validate_time(self):
+        if sum((self.natal_id is not None, self.natal_input is not None, self.sample_natal)) > 1:
+            raise ValueError("请只选一份行运所对应的本命盘。")
         if (self.instant is None) == (self.local is None):
             raise ValueError("请指定一个 UTC 瞬间或当地日期与时间。")
         local = self.moment()
@@ -112,19 +119,18 @@ def crossing_times(read, target: float, points: list[float]):
             previous = exact
 
 
-def upcoming_aspects(start: datetime, days: int, zodiac: str, definitions, natal) -> list[dict]:
-    first = julian_day(start)
-    checkpoints = [first + step / 12 for step in range(days * 12 + 1)]
+def transit_tracks(start: float, end: float, zodiac: str, definitions):
+    intervals = max(1, ceil((end - start) * 12))
+    checkpoints = [start + (end - start) * step / intervals for step in range(intervals + 1)]
 
     @lru_cache(maxsize=256)
     def frame(moment: float):
         return zodiac_frame(moment, zodiac == "sidereal")
 
-    result = []
     for key, name in definitions.items():
         @lru_cache(maxsize=8000)
-        def read(moment: float):
-            return planetary_position(key, moment, *frame(moment))
+        def read(moment: float, body: str = key):
+            return planetary_position(body, moment, *frame(moment))
 
         split = []
         for a, b in zip(checkpoints, checkpoints[1:]):
@@ -132,6 +138,13 @@ def upcoming_aspects(start: datetime, days: int, zodiac: str, definitions, natal
             if read(a)[1] * read(b)[1] < 0:
                 split.append(bisect_zero(lambda value: read(value)[1], a, b))
         split.append(checkpoints[-1])
+        yield key, name, read, split
+
+
+def upcoming_aspects(start: datetime, days: int, zodiac: str, definitions, natal) -> list[dict]:
+    first = julian_day(start)
+    result = []
+    for key, name, read, split in transit_tracks(first, first + days, zodiac, definitions):
         for body in natal:
             for angle, label in ASPECTS:
                 for offset in aspect_offsets(angle):
@@ -153,9 +166,11 @@ def build_transit(payload: TransitInput, natal: dict | None, natal_version: str 
     local = payload.moment()
     instant = local.astimezone(UTC)
     jd = julian_day(instant)
-    if natal is not None and (natal.get("mode") == "date" or natal.get("ascendant") is None):
-        raise ApiError(422, "timed_natal_required", "请先用明确的出生时刻和地点排本命盘，再查看行运对照。")
-    zodiac = natal["zodiac"] if natal else "tropical"
+    if natal is not None and (natal.get("mode") == "date" or any(
+        body.get("longitude") is None for body in natal["planets"]
+    )):
+        raise ApiError(422, "timed_natal_required", "请先用明确的出生时刻排本命盘，再查看精确行运。")
+    zodiac = natal["zodiac"] if natal else payload.zodiac
     extras = natal is not None and len(natal["planets"]) > 10
     node_type = (natal.get("node_type") or "true") if natal else "true"
     moving = compute_positions(jd, zodiac, extras, node_type)

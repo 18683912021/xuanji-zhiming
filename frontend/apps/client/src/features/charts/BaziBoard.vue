@@ -89,13 +89,13 @@ const tones = ['#a6c1a3', '#e0a29c', '#d9af90', '#ebca86', '#aab8e4']
       <view class="elements-heading"><text class="detail-title">五行明字分布</text><text class="board-note">已计 {{ knownCount }} 字</text></view>
       <view class="element-grid">
         <view v-for="(element, index) in baziElements" :key="element" class="element" :style="{ color: tones[index] }">
-          <text>{{ element }} {{ reading.elements[element] }}</text>
+          <text>{{ element }} {{ reading.elements[element] }}<text v-if="knownCount" class="board-note"> · {{ Math.round(reading.elements[element] / knownCount * 100) }}%</text></text>
           <view class="element-track">
             <view v-if="reading.elements[element]" class="element-fill" :style="{ width: (reading.elements[element] / Math.max(knownCount, 1) * 100) + '%' }" />
           </view>
         </view>
       </view>
-      <text class="board-note">每个已确定的天干、地支各计一字。藏干另列，旺衰需结合月令等条件判断。</text>
+      <text class="board-note">每个已确定的天干、地支各计一字，待定柱和藏干不计入。占比按已计字数计算，逐项取整后合计可能不为 100%。旺衰结合月令等条件判断。</text>
     </view>
 
     <view class="chart-basis">

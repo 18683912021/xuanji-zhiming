@@ -8,11 +8,11 @@ PERSON_WORDS = (
 PERSON = re.compile("|".join(PERSON_WORDS))
 
 
-def organize_dream(text: str, mood: str, topic: str | None) -> dict:
+def organize_dream(text: str, mood: str | None, topic: str | None) -> dict:
     # Retain literal fragments. Word matches help recall and need confirmation.
     fragments = [part.strip() for part in re.split(r"(?<=[。！？!?；;])|\n+", text) if part.strip()]
     result = {
-        "mood": mood,
+        "mood": mood or "",
         "fragments": [part[:200] for part in fragments[:3]],
         "people": list(dict.fromkeys(PERSON.findall(text)))[:8],
     }

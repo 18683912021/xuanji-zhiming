@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import NavLink from '../../components/NavLink.vue'
 import { apiMessage, identity, live, requireVisitor, restoreIdentity } from '../../shared/api'
 import { confirmAction, destination, go } from '../../shared/navigation'
@@ -8,7 +8,7 @@ import { findConcern } from '../../features/catalog/concerns'
 import { sample, verses } from '../../features/divination/content'
 import { holdLoginDraft } from '../../features/account/authFlow'
 import { divinationDrafts as drafts } from '../../features/divination/draft'
-import OracleSlip from '../../features/divination/OracleSlip.vue'
+import CastReading from '../../features/divination/CastReading.vue'
 import { oracleTopic, oracleTopics, type OracleTopic } from '../../features/divination/oracle'
 import { createReading, updateReading, type Reading } from '../../features/divination/records'
 import { prepareAttempt, readingAttempts, setAttempt, submitAttempt } from '../../features/divination/readingAttempts'
@@ -81,6 +81,7 @@ onMounted(async () => {
   if (props.restart && setAttempt('oracle', undefined)) drafts.write({ ...drafts.state.value, oracle: undefined })
   restoreDraft()
   ready.value = true
+  if (attempt.value?.readingId) void draw()
 })
 onBeforeUnmount(() => { generation++; settleMotion() })
 
@@ -118,7 +119,10 @@ async function draw() {
     await animation
     if (round !== generation || !result) return
     record.value = result
-    uni.pageScrollTo({ scrollTop: 0, duration: 0 })
+    if (uni.getWindowInfo().windowWidth < 768) {
+      await nextTick()
+      if (round === generation) uni.pageScrollTo({ selector: '#oracle-result', duration: 0 })
+    }
   } catch (cause) {
     if (round === generation) error.value = apiMessage(cause)
   } finally {
@@ -165,18 +169,19 @@ async function save() {
   <view class="content-width stack oracle-page">
     <template v-if="record?.oracle">
       <view class="oracle-result-layout">
-        <OracleSlip :result="record.oracle" :sample="!record.online" />
         <view class="panel stack oracle-actions">
-          <text class="panel-head">这次问签</text>
-          <text v-if="record.topic" class="muted oracle-question">{{ record.topic }}</text>
+          <text class="panel-head">问签处境</text>
+          <text class="gold">{{ record.oracle.topic_label || topicLabel }}</text>
+          <text v-if="record.topic" class="cast-desktop-question">原问题 · {{ record.topic }}</text>
           <button class="btn primary" :disabled="saving || record.saved" @tap="save">{{ record.saved ? '已保存' : saving ? '正在保存…' : '保存结果' }}</button>
           <text v-if="error" role="alert" class="error">{{ error }}</text>
-          <NavLink class="btn" :to="destination('account', 'result', { id: record.id })">查看体验记录</NavLink>
           <NavLink class="btn" :to="destination('account', 'journal-edit', { source: record.id })">写日记</NavLink>
           <NavLink class="btn" :to="destination('account', 'share-preview', { id: record.id })">分享签文</NavLink>
-          <NavLink class="btn" :to="destination('ai', 'new', { role: 'diviner', source: record.id })">向占卜师追问</NavLink>
           <button class="link" @tap="restart">重新问签</button>
         </view>
+        <view id="oracle-result"><CastReading :key="record.id" :reading="record" question-at-side>
+          <NavLink class="btn primary" :to="destination('account', 'result', { id: record.id })">查看体验记录</NavLink>
+        </CastReading></view>
       </view>
     </template>
     <view v-else class="oracle-workspace">
@@ -219,7 +224,7 @@ async function save() {
 
 <style scoped>
 .oracle-workspace, .oracle-result-layout { display: grid; grid-template-columns: minmax(0, .87fr) minmax(0, 1.13fr); gap: clamp(15px, 3vw, 32px); align-items: start; }
-.oracle-result-layout { grid-template-columns: minmax(0, 1.4fr) minmax(0, .6fr); }
+.oracle-result-layout { grid-template-columns: minmax(0, .62fr) minmax(0, 1.38fr); }
 .oracle-setup, .oracle-actions { background: radial-gradient(ellipse at 12% 0%, #62445b51, transparent 67%), #23182ccc; border-color: #c9a37061; box-shadow: inset 0 1px #e5bc8126, 0 20px 42px #0b07149c; }
 .oracle-topics { gap: 9px; }
 .oracle-topics .chip { min-height: 39px; }
@@ -240,4 +245,6 @@ async function save() {
   .oracle-object { height: 218px; width: 126px; }
   .stage-halo { top: 5%; width: min(64%, 210px); }
 }
+.cast-desktop-question { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 767px) { .cast-desktop-question { display: none; } }
 </style>

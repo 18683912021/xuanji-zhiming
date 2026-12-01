@@ -165,7 +165,7 @@ async function loadBlocks() {
   catch (cause) { error.value = apiMessage(cause) }
 }
 function updateBlock(peer: ChatPeer, value: boolean) {
-  confirmAction(value ? '拉黑用户' : '解除拉黑', value ? '拉黑后，双方的私聊和新合盘邀请都会暂停。' : '解除后，是否可以联系仍取决于双方的权限。', async () => {
+  confirmAction(value ? '拉黑用户' : '解除拉黑', value ? '拉黑后，双方暂停发送私聊，也无法查看彼此的合盘邀请和已授权结果。' : '解除后，是否可以联系仍取决于双方的权限。', async () => {
     try {
       await changeBlock(peer.id, value)
       if (props.view === 'blocks') await loadBlocks()

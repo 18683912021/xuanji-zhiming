@@ -1,15 +1,19 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import AppIcon from '../../components/AppIcon.vue'
 import NavLink from '../../components/NavLink.vue'
 import SelectField from '../../components/SelectField.vue'
-import { apiMessage, identity, live, requestId, restoreIdentity } from '../../shared/api'
+import { accountStore, apiMessage, identity, live, requestId, restoreIdentity } from '../../shared/api'
 import { silkTexture } from '../../shared/artwork'
 import { confirmAction, destination, go, type Query } from '../../shared/navigation'
 import { displayDate } from '../../shared/storage'
 import { fetchReading, readings, refreshReadings, type Reading } from '../divination/records'
-import { beijingTime, benefits, refreshBenefits } from '../commerce/benefits'
+import { refreshBenefits } from '../commerce/benefits'
+import { benefitDestination } from '../commerce/benefitFlow'
+import AllowanceNotice from '../commerce/AllowanceNotice.vue'
 import ReportChapters from './ReportChapters.vue'
+import { concerns } from '../catalog/concerns'
+import { reportSourceTarget, reportThemes } from './reportThemes'
 import {
   allowsReport, deleteRemoteReport, generateRemoteReport, hydrateReport, loadReportExample, loadReportTemplates,
   polishRemoteReport, refreshReports, type ReportTemplate,
@@ -20,25 +24,35 @@ const props = defineProps<{ view: string; query: Query }>()
 const member = computed(() => identity.value && !identity.value.is_guest)
 const templates = ref<ReportTemplate[]>([])
 const category = ref('全部')
+const requestedTopic = props.query.topic || ''
+const topic = ref(Object.prototype.hasOwnProperty.call(reportThemes, requestedTopic) ? requestedTopic : '')
+const generatedId = ref('')
+const expandedExample = ref(false)
+const activeView = computed(() => generatedId.value ? 'report' : props.view)
 const search = ref('')
 const loading = ref(true)
 const pending = ref(false)
 const error = ref('')
 const example = ref<Awaited<ReturnType<typeof loadReportExample>>>()
 const sourceId = ref(props.query.source || '')
-const report = computed(() => reports.state.value.find(item => item.id === props.query.id))
+const report = computed(() => reports.state.value.find(item => item.id === (generatedId.value || props.query.id)))
 const template = computed(() => templates.value.find(item => item.id === (report.value?.template || props.query.id)))
+const canPolish = computed(() => report.value?.online && report.value.source && !report.value.polish?.length && template.value?.ai_available && report.value.sourceMeta?.template_version)
 const validReadings = computed(() => readings.state.value.filter(item => template.value && allowsReport(template.value.id, item)))
 const selected = computed(() => validReadings.value.find(item => item.id === sourceId.value))
 const sourceOptions = computed(() => [{ value: '', label: '请选择体验记录' }, ...validReadings.value.map(item => ({
   value: item.id, label: item.title + ' · ' + recordDate(item),
 }))])
 const categories = computed(() => ['全部', ...new Set([...templates.value, ...reports.state.value].map(item => item.category))])
-const visibleTemplates = computed(() => templates.value.filter(item => category.value === '全部' || item.category === category.value))
+const visibleTemplates = computed(() => templates.value.filter(item => item.base_available && (topic.value
+  ? reportThemes[topic.value]?.includes(item.id)
+  : category.value === '全部' || item.category === category.value)))
 const visibleReports = computed(() => reports.state.value.filter(item => (category.value === '全部' || item.category === category.value)
   && (item.title + (item.sourceMeta?.title || item.source?.title || '') + item.createdAt).includes(search.value.trim())))
 const coverIcons: Record<string, string> = { tarot: 'tarot', liuyao: 'liuyao', bazi: 'bazi', 'match-bazi': 'match', astro: 'chart', review: 'note' }
-let request: { data: string; key: string } | undefined
+const reportRequests = accountStore<{ data: string; key: string }[]>('report-requests', [])
+const reportCover = '/static/topic-covers/report-folio.webp'
+const exampleIndex = computed(() => example.value?.sections.map(part => part.title).join(' · '))
 
 function recordDate(item: Reading) {
   const created = new Date(item.createdAt)
@@ -55,7 +69,8 @@ async function load() {
     await restoreIdentity()
     if (member.value && (props.view === 'preview' || props.view === 'report')) refreshBenefits()
     if (props.view === 'my-reports') await refreshReports()
-    if (props.view === 'report' && props.query.id) await hydrateReport(props.query.id)
+    const activeId = generatedId.value || (props.view === 'report' ? props.query.id : '')
+    if (activeId) await hydrateReport(activeId)
     if (live && props.view !== 'my-reports') {
       try {
         templates.value = await loadReportTemplates()
@@ -99,16 +114,29 @@ watch(sourceId, (id, previous) => {
   void verifySource(id)
 })
 
+watch(() => identity.value?.id, (id, before) => { if (before && id !== before) generatedId.value = '' })
+
 async function generate(item?: Reading) {
   const spec = template.value
   if (!item || !spec?.base_available || pending.value) return
   const data = [spec.id, spec.version, item.id, item.version].join(':')
-  if (request?.data !== data) request = { data, key: requestId() }
+  const previous = reportRequests.state.value
+  const request = previous.find(entry => entry.data === data) || { data, key: requestId() }
+  if (!previous.includes(request) && !reportRequests.write([request, ...previous].slice(0, 24))) {
+    error.value = '无法保存本次请求，请检查设备剩余空间后重试。'
+    return
+  }
+  const owner = identity.value?.id
   pending.value = true
   error.value = ''
   try {
     const outcome = await generateRemoteReport(spec, item.id, request.key)
-    if (outcome) go(destination('ai', 'report', { id: outcome.id }), 'replace')
+    if (outcome && identity.value?.id === owner) {
+      reportRequests.write(reportRequests.state.value.filter(entry => entry.key !== request.key))
+      generatedId.value = outcome.id
+      await nextTick()
+      uni.pageScrollTo({ selector: '#generated-report-summary', duration: 0 })
+    }
   } catch (cause) {
     error.value = apiMessage(cause)
   } finally {
@@ -129,15 +157,12 @@ function remove(item: Report) {
   })
 }
 
-function polish(item: Report) {
+async function polish(item: Report) {
   if (pending.value) return
-  confirmAction('生成 AI 阅读提示？', '部分报告依据会发送给模型。生成成功扣 1 次 AI 额度，每条提示均可查看引用。', async () => {
-    if (pending.value) return
-    pending.value = true
-    error.value = ''
-    try { await polishRemoteReport(item) } catch (cause) { error.value = apiMessage(cause) }
-    finally { pending.value = false; refreshBenefits() }
-  })
+  pending.value = true
+  error.value = ''
+  try { await polishRemoteReport(item) } catch (cause) { error.value = apiMessage(cause) }
+  finally { pending.value = false; refreshBenefits() }
 }
 
 function jump(index: number) {
@@ -154,12 +179,17 @@ function jumpToActions() {
       <text>{{ error }}</text><button class="link" :disabled="loading || pending" @tap="load">刷新资料</button>
     </view>
     <text v-if="loading" class="muted" role="status">正在读取报告资料…</text>
-    <template v-if="view === 'reports' || view === 'my-reports'">
+    <template v-if="activeView === 'reports' || activeView === 'my-reports'">
       <view class="section-heading">
         <text class="section-title">{{ view === 'reports' ? '报告目录' : '已保存报告' }}</text>
         <NavLink class="btn" :to="destination('ai', view === 'reports' ? 'my-reports' : 'reports')">{{ view === 'reports' ? '我的报告' : '报告目录' }}</NavLink>
       </view>
-      <view v-if="categories.length > 1" class="chips">
+      <view v-if="view === 'reports'" class="chips" aria-label="报告主题">
+        <button class="chip" :class="{ selected: !topic }" :aria-pressed="!topic" @tap="topic = ''">全部主题</button>
+        <button v-for="item in concerns" :key="item.id" class="chip" :class="{ selected: topic === item.id }"
+          :aria-pressed="topic === item.id" @tap="topic = item.id">{{ item.title }}</button>
+      </view>
+      <view v-if="!topic && categories.length > 1" class="chips">
         <button v-for="item in categories" :key="item" class="chip" :class="{ selected: category === item }"
           :aria-pressed="category === item" @tap="category = item">{{ item }}</button>
       </view>
@@ -167,13 +197,15 @@ function jumpToActions() {
         <NavLink v-for="item in visibleTemplates" :key="item.id" class="panel stack report-cover"
           :to="destination('ai', 'preview', { id: item.id, source: query.source })">
           <image class="report-paper" :src="silkTexture" mode="aspectFill" />
-          <view class="report-motif"><AppIcon :name="coverIcons[item.id]" /></view>
+          <view class="report-tile-media" aria-hidden="true">
+            <AppIcon :name="coverIcons[item.id]" /><image src="/static/topic-covers/report-folio-thumb.webp" mode="aspectFill" lazy-load webp />
+          </view>
           <text class="panel-head">{{ item.name }}</text><text>{{ item.description }}</text>
           <text class="small muted">所需资料 · {{ item.requires }}</text>
           <text class="gold small">{{ item.base_available ? '可生成 · 查看样例' : '模板暂未开放' }}</text>
         </NavLink>
       </view>
-      <text v-if="view === 'reports' && !loading && !templates.length && !error" class="notice">报告模板暂不可用。</text>
+      <text v-if="view === 'reports' && !loading && !visibleTemplates.length && !error" class="notice">报告模板暂不可用。</text>
       <template v-if="view === 'my-reports'">
         <view v-if="member || visibleReports.length" class="panel stack">
           <input v-model="search" class="field" placeholder="按名称、资料或日期筛选" />
@@ -187,44 +219,44 @@ function jumpToActions() {
       </template>
     </template>
 
-    <template v-else-if="view === 'preview'">
-      <view v-if="template" class="report-grid">
-        <view class="stack report-sidebar">
-          <view class="panel stack report-cover">
-            <image class="report-paper" :src="silkTexture" mode="aspectFill" />
-            <view class="report-motif"><AppIcon :name="coverIcons[template.id]" /></view>
-            <text class="panel-head">{{ template.name }}</text>
-            <text>{{ template.description }}</text>
-            <text class="muted small">所需资料 · {{ template.requires }}</text>
-            <text class="gold small">模板 V{{ template.version }} · {{ template.quota }}</text>
-            <template v-if="member">
-              <view v-if="benefits" class="stack report-quota">
-                <text class="gold small">今日报告可用 {{ benefits.quotas.report.remaining }} 次</text>
-                <text class="muted small">北京时间 {{ beijingTime(benefits.reset_at) }} 恢复</text>
-                <NavLink class="link" :to="destination('commerce','member')">查看额度明细</NavLink>
-              </view>
-              <SelectField v-model="sourceId" label="选择本次使用的体验记录" :options="sourceOptions" />
-              <view v-if="selected" class="source-pin stack">
-                <text>{{ selected.title }} · {{ recordDate(selected) }}</text>
-                <text v-if="selected.summary" class="small">{{ selected.summary }}</text>
-                <text class="small muted">来源规则 {{ selected.version }}</text>
-                <NavLink class="link" :to="destination('account', 'result', { id: selected.id })">核对原始体验结果</NavLink>
-              </view>
-              <NavLink v-else-if="!validReadings.length && !loading" class="link"
-                :to="destination(template.section, template.view)">先完成一次{{ template.id === 'review' ? '体验' : template.requires.replace('记录', '') }}</NavLink>
-              <button class="btn primary" :disabled="!selected || loading || pending || !template.base_available" @tap="generate(selected)">
-                {{ pending ? '正在生成…' : '生成基础报告' }}
-              </button>
-              <text v-if="template.ai_available" class="small muted">生成后可按需补充 AI 阅读提示。</text>
-            </template>
-            <NavLink v-else-if="!loading" class="btn primary"
-              :to="destination('login', undefined, { next: 'ai', nextView: 'preview', id: template.id, source: sourceId || undefined })">登录并选择我的记录</NavLink>
-          </view>
+    <template v-else-if="activeView === 'preview'">
+      <view v-if="template" class="report-grid report-preview">
+        <view class="panel stack report-cover preview-cover">
+          <image class="report-hero" :src="reportCover" mode="aspectFill" lazy-load webp aria-hidden="true" />
+          <text class="panel-head">{{ template.name }}</text>
+          <text>{{ template.description }}</text>
+          <text class="muted small">所需资料 · {{ template.requires }}</text>
         </view>
-        <view v-if="example" class="stack">
-          <view class="panel stack"><text class="section-title">样例报告</text>
-            <text class="muted">使用公开示例资料按相同规则生成。{{ example.source.summary }}</text></view>
-          <ReportChapters :sections="example.sections" :version="example.source.version" />
+        <view v-if="example" class="stack preview-example">
+          <view class="panel stack">
+            <text class="section-title">公开样例</text>
+            <text class="report-excerpt">{{ example.sections[0]?.content || example.source.summary }}</text>
+            <text v-if="exampleIndex" class="muted small">章节 · {{ exampleIndex }}</text>
+            <button class="link" :aria-expanded="expandedExample" @tap="expandedExample = !expandedExample">{{ expandedExample ? '收起样例章节' : '展开样例章节' }}</button>
+          </view>
+          <ReportChapters v-if="expandedExample" :sections="example.sections" :version="example.source.version" />
+        </view>
+        <view class="panel stack preview-source">
+          <text class="panel-head">本次资料与消耗</text>
+          <text class="gold small">模板 V{{ template.version }} · {{ template.quota }}</text>
+          <template v-if="member">
+            <AllowanceNotice kind="report" :to="benefitDestination('preview', template.id, sourceId || undefined)" description="基础报告保存成功后计 1 次报告额度。" />
+            <SelectField v-if="validReadings.length" v-model="sourceId" label="选择本次使用的体验记录" :options="sourceOptions" />
+            <view v-if="selected" class="source-pin stack">
+              <text>{{ selected.title }} · {{ recordDate(selected) }}</text>
+              <text v-if="selected.summary" class="small">{{ selected.summary }}</text>
+              <text class="small muted">来源规则 {{ selected.version }}</text>
+              <NavLink class="link" :to="destination('account', 'result', { id: selected.id })">核对原始体验结果</NavLink>
+            </view>
+            <button v-if="validReadings.length" class="btn primary" :disabled="!selected || loading || pending || !template.base_available" @tap="generate(selected)">
+              {{ pending ? '正在生成…' : '生成基础报告' }}
+            </button>
+            <text v-if="template.ai_available" class="small muted">生成后可按需补充 AI 阅读提示。</text>
+          </template>
+          <NavLink v-else-if="!loading" class="btn primary"
+            :to="destination('login', undefined, { next: 'ai', nextView: 'preview', id: template.id, source: sourceId || undefined })">登录并选择我的记录</NavLink>
+          <NavLink v-if="!loading && !validReadings.length" class="link"
+            :to="reportSourceTarget(template.section, template.view, template.id)">前往取得所需资料</NavLink>
         </view>
       </view>
       <view v-else-if="!loading && !error" class="panel stack">
@@ -233,7 +265,7 @@ function jumpToActions() {
       </view>
     </template>
 
-    <template v-else-if="view === 'report'">
+    <template v-else-if="activeView === 'report'">
       <view v-if="report" class="report-grid">
         <view class="stack report-sidebar">
           <view class="panel stack report-cover">
@@ -254,19 +286,23 @@ function jumpToActions() {
           </view>
         </view>
         <view class="stack">
-          <view class="panel stack report-summary">
+          <view id="generated-report-summary" class="panel stack report-summary">
             <text class="section-title">报告摘要</text><text class="report-excerpt" selectable>{{ report.sections[0]?.content }}</text>
-            <text v-if="benefits && report.online && report.source && !report.polish?.length && template?.ai_available && report.sourceMeta?.template_version"
-              class="muted small">今日 AI 可用 {{ benefits.quotas.ai.remaining }} 次 · 阅读提示成功生成计 1 次</text>
+            <NavLink class="link" :to="destination('ai', 'my-reports')">我的报告</NavLink>
             <view class="actions">
-              <button v-if="report.online && report.source && !report.polish?.length && template?.ai_available && report.sourceMeta?.template_version"
-                class="btn" :disabled="pending" @tap="polish(report)">{{ pending ? '正在整理依据…' : '补充 AI 阅读提示' }}</button>
               <NavLink v-if="report.online && report.source && template?.id !== 'review'" class="btn"
-                :to="destination('ai', 'new', { role: roleForReading(report.sourceMeta?.kind), source: report.source.id })">根据原始资料追问</NavLink>
+                :to="destination('ai', 'new', { role: roleForReading(report.sourceMeta?.kind), report: report.id })">根据原始资料追问</NavLink>
             </view>
           </view>
           <ReportChapters :sections="report.sections" :source="report.source" :version="report.sourceMeta?.version" :polish="report.polish" />
+          <view v-if="canPolish" class="panel stack">
+            <text class="panel-head">AI 阅读提示</text>
+            <AllowanceNotice kind="ai" :to="benefitDestination('report', report.id)"
+              description="点击生成会将部分报告依据发送给模型，提示生成并保存后计 1 次。" />
+            <view class="actions"><button class="btn" :disabled="pending" @tap="polish(report)">{{ pending ? '正在整理依据…' : '生成 AI 阅读提示' }}</button></view>
+          </view>
           <view id="report-actions" class="panel actions report-actions">
+            <NavLink v-if="report.online && !canPolish" class="link" :to="benefitDestination('report', report.id)">查看体验权益</NavLink>
             <NavLink v-if="template && report.source" class="btn" :to="destination('ai', 'preview', { id: report.template, source: report.source.id })">用原资料重新生成</NavLink>
             <NavLink v-if="template" class="btn" :to="destination('ai', 'preview', { id: report.template })">换资料生成</NavLink>
             <NavLink v-if="report.online && report.source" class="btn" :to="destination('account', 'share-preview', { report: report.id })">分享摘要</NavLink>
@@ -280,7 +316,6 @@ function jumpToActions() {
 </template>
 
 <style scoped>
-.report-quota { gap:4px; }
 .report-grid { display:grid; gap:18px; align-items:start; }
 .report-center .panel { border-color:#856b574f; }
 .report-cover { position:relative; isolation:isolate; overflow:hidden; align-content:start; background:radial-gradient(ellipse at 20% 8%,#5b3e69b0,transparent 72%),linear-gradient(145deg,#261932eb,#17101fea); box-shadow:0 12px 28px #0c07116e,inset 0 1px #f1dca740; }
@@ -295,6 +330,7 @@ function jumpToActions() {
 /* #ifdef H5 */
 @media (min-width: 768px) {
   .report-grid { grid-template-columns:minmax(245px, .78fr) minmax(0, 2fr); }
+  .report-preview { grid-template-areas:"cover example" "source example"; }
   .report-sidebar { position:sticky; top:calc(var(--shell-header-height) + 16px); }
   .chapter-index { display:grid; }
   .chapter-index-list { max-height:32vh; }

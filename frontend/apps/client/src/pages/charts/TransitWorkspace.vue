@@ -1,28 +1,34 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import DateField from '../../components/DateField.vue'
 import DetailDialog from '../../components/DetailDialog.vue'
 import NavLink from '../../components/NavLink.vue'
 import SelectField from '../../components/SelectField.vue'
 import { holdLoginDraft } from '../../features/account/authFlow'
 import { clockOccurrences, deviceTimezone } from '../../features/account/birth'
-import { defaultProfile } from '../../features/account/state'
-import { aspectGlyphs, astroGlyphs, degreeText, type TransitAspect, type TransitEvent, type TransitResult } from '../../features/charts/astro'
+import { aspectGlyphs, astroGlyphs, degreeText, type NatalBasis, type TransitAspect, type TransitEvent, type TransitResult } from '../../features/charts/astro'
 import { aspectReading } from './astroKnowledge'
 import { fetchReading, loadReadingSummaries, performReading, updateReading, type Reading } from '../../features/divination/records'
 import { api, apiMessage, identity, live, requestId, requireVisitor, restoreIdentity } from '../../shared/api'
 import { destination, go, type Query } from '../../shared/navigation'
+import { supportedCalendarDate } from '../../features/calendar/calendar'
 import { dateKey, offsetDate } from '../../shared/storage'
 import AstroWheel from './AstroWheel.vue'
 
-const props = defineProps<{ query: Query }>()
-type Input = { natal_id?: string; instant?: string; local?: string; timezone: string; fold?: number; days: number; orb?: number }
+const props = defineProps<{ query: Query; mode: 'sky' | 'transit'; basis?: NatalBasis; profileName?: string }>()
+const emit = defineEmits<{ natal: [] }>()
+type Input = { natal_id?: string; natal_input?: object; sample_natal?: boolean; zodiac?: string;
+  instant?: string; local?: string; timezone: string; fold?: number; days: number; orb?: number }
 type View = 'active' | 'upcoming' | 'positions'
-const natalId = ref(props.query.natal || '')
-const isPersonal = props.query.personal === '1'
-const date = ref(dateKey())
-const time = ref('12:00')
-const timezone = ref(deviceTimezone())
+const isPersonal = props.mode === 'transit'
+const natalId = ref(isPersonal ? props.query.natal || '' : '')
+const presetDate = supportedCalendarDate(props.query.date) ? props.query.date : undefined
+const date = ref(presetDate || dateKey())
+const time = ref(/^([01]\d|2[0-3]):[0-5]\d$/.test(props.query.time || '') ? props.query.time! : '12:00')
+const timezone = ref(props.query.timezone || deviceTimezone())
+const zodiac = ref('tropical')
+const zoom = ref(false)
+const natalSource = ref(false)
 const fold = ref('')
 const orb = ref('3')
 const futureDays = ref('3')
@@ -40,6 +46,7 @@ const activeSelection = ref<TransitAspect | TransitEvent>()
 const movingSelection = ref<{ id: string; moving: boolean }>()
 const mark = shallowRef<{ first: string; second: string; transit: boolean }>()
 let generation = 0
+onScopeDispose(() => { generation++ })
 let last: { signature: string; key: string } | undefined
 
 const phaseLabels = { applying: '入相', exact: '精确', separating: '出相', stationary: '接近停滞' }
@@ -53,13 +60,25 @@ const selectedPlanet = computed(() => {
   if (!choice) return
   return (choice.moving || !chart.value?.natal ? chart.value?.moving : chart.value.natal.planets)?.find(item => item.id === choice.id)
 })
-const natalChoices = computed(() => isPersonal ? options.value : [{ value: '', label: '仅查看天象' }, ...options.value])
+const usableBasis = computed(() => props.basis?.chart.mode !== 'date' && !!props.basis?.chart.utc)
+const canCalculate = computed(() => !isPersonal || !!natalId.value || usableBasis.value)
+const natalChoices = computed(() => [{
+  value: '', label: props.basis?.label ? '当前本命 · ' + props.basis.label : '使用当前工作区本命盘',
+}, ...options.value])
+const sourceKey = computed(() => isPersonal ? natalId.value || JSON.stringify([
+  props.basis?.input, props.basis?.sample, props.basis?.input ? undefined : props.basis?.id,
+]) : '')
+const lastSource = ref('')
+const chartSourceLabel = ref('')
+const appliedFold = ref('')
+const zodiacOptions = [{ value: 'tropical', label: '回归黄道' }, { value: 'sidereal', label: '恒星黄道 · Lahiri' }]
 const nextOptions = [{ value: '1', label: '接下来 24 小时' }, { value: '3', label: '接下来 3 天' }, { value: '7', label: '接下来 7 天' }]
 const settingsChanged = computed(() => {
   const item = chart.value
   return !!item && (
     date.value !== item.local.slice(0, 10) || time.value !== item.local.slice(11, 16)
-    || timezone.value.trim() !== item.timezone || natalId.value !== (item.natal_id || '') || Number(orb.value) !== item.orb
+    || timezone.value.trim() !== item.timezone || sourceKey.value !== lastSource.value || Number(orb.value) !== item.orb
+    || fold.value !== appliedFold.value || (!isPersonal && item.zodiac !== zodiac.value)
   )
 })
 
@@ -68,7 +87,7 @@ function setMoment(result: TransitResult) {
   time.value = result.local.slice(11, 16)
   timezone.value = result.timezone
   orb.value = String(result.orb)
-  natalId.value = result.natal_id || ''
+  zodiac.value = result.zodiac
 }
 
 function displayedTime(value: string) {
@@ -88,13 +107,21 @@ function accept(result: TransitResult, input?: Input) {
 }
 
 async function calculate(instant?: string, days = 0, keepMark = false) {
-  if (!live || (isPersonal && !natalId.value)) return
+  if (!live || !canCalculate.value) return
   const revision = ++generation
   pending.value = true
   error.value = ''
   if (!keepMark) mark.value = undefined
+  const basis = isPersonal && !natalId.value ? props.basis : undefined
+  const id = natalId.value || basis?.id
+  const source = sourceKey.value
+  const selectedLabel = id && !basis ? options.value.find(item => item.value === id)?.label : basis?.label
+  const submittedFold = fold.value
   const value: Input = {
-    natal_id: natalId.value || undefined,
+    natal_id: id || undefined,
+    natal_input: id || basis?.sample ? undefined : basis?.input,
+    sample_natal: !id && basis?.sample ? true : undefined,
+    zodiac: !isPersonal && zodiac.value !== 'tropical' ? zodiac.value : undefined,
     instant: instant || undefined,
     local: instant ? undefined : date.value + 'T' + time.value + ':00',
     timezone: timezone.value.trim(),
@@ -105,8 +132,12 @@ async function calculate(instant?: string, days = 0, keepMark = false) {
     const owner = await requireVisitor()
     if (revision !== generation) return
     const result = await api<TransitResult>('/readings/astro-transit/preview', { method: 'POST', body: value })
-    if (revision !== generation || identity.value?.id !== owner.id) return
+    if (revision !== generation || identity.value?.id !== owner.id || sourceKey.value !== source) return
     accept(result, value)
+    lastSource.value = source
+    chartSourceLabel.value = selectedLabel || result.natal?.place || result.natal?.local_date || '本命盘快照'
+    appliedFold.value = instant ? '' : submittedFold
+    fold.value = appliedFold.value
   } catch (cause) { if (revision === generation) error.value = apiMessage(cause) }
   finally { if (revision === generation) pending.value = false }
 }
@@ -118,15 +149,11 @@ async function optionsLoad() {
   const items = await loadReadingSummaries({ kind: 'astro', limit: 12 })
   const details = await Promise.allSettled(items.items.map(item => fetchReading(item.id)))
   if (identity.value?.id !== owner) return
-  const valid = details.flatMap(item => item.status === 'fulfilled' && item.value?.natal?.ascendant != null ? [item.value] : [])
+  const valid = details.flatMap(item => item.status === 'fulfilled' && item.value?.natal?.utc ? [item.value] : [])
   options.value = valid.map(item => ({ value: item.id, label: [
     item.natal?.place || '本命盘', item.natal?.local_date || item.date,
   ].join(' · ') }))
-  if (isPersonal && !natalId.value) {
-    const profile = props.query.profile || defaultProfile.value?.id
-    const own = profile ? valid.find(item => item.snapshot?.configuration.profile_id === profile) : undefined
-    if (own) natalId.value = own.id
-  }
+
 }
 
 watch(() => identity.value?.id, (next, before) => {
@@ -141,27 +168,41 @@ watch(() => identity.value?.id, (next, before) => {
   mark.value = undefined
   activeSelection.value = undefined
   movingSelection.value = undefined
-  void optionsLoad().catch(cause => { error.value = apiMessage(cause) })
+  if (isPersonal) void optionsLoad().catch(cause => { error.value = apiMessage(cause) })
 })
+let initialized = false
+function initialCalculate() {
+  if (initialized || !canCalculate.value) return
+  initialized = true
+  void calculate(props.query.instant || (presetDate ? undefined : new Date().toISOString()))
+}
+
 onMounted(async () => {
   if (!live) return
-  await optionsLoad().catch(cause => { error.value = apiMessage(cause) })
-  if (props.query.snapshot) {
+  if (isPersonal) await optionsLoad().catch(cause => { error.value = apiMessage(cause) })
+  if (isPersonal && props.query.view === 'transit' && props.query.snapshot) {
+    initialized = true
     try {
       const item = await fetchReading(props.query.snapshot)
       if (!item?.transit) { error.value = '找不到这份行运快照。'; return }
+      natalId.value = item.transit.natal_id || ''
       accept(item.transit)
+      lastSource.value = sourceKey.value
+      chartSourceLabel.value = item.transit.natal?.place || item.transit.natal?.local_date || '本命盘快照'
       saved.value = item
     } catch (cause) { error.value = apiMessage(cause) }
     return
   }
-  if (!isPersonal || natalId.value) await calculate(new Date().toISOString())
+  initialCalculate()
+})
+watch(usableBasis, () => {
+  if (!(props.query.view === 'transit' && props.query.snapshot)) initialCalculate()
 })
 
 function selectNatal(value: string) {
   natalId.value = value
   view.value = value ? 'active' : 'positions'
-  const instant = chart.value?.utc || new Date().toISOString()
+  const instant = chart.value?.utc || (presetDate ? undefined : new Date().toISOString())
   void calculate(instant)
 }
 
@@ -173,7 +214,7 @@ function step(days: number) {
 
 function selectView(next: View) {
   view.value = next
-  if (next === 'upcoming' && chart.value?.days !== Number(futureDays.value))
+  if (next === 'upcoming' && !settingsChanged.value && chart.value?.days !== Number(futureDays.value))
     void calculate(chart.value?.utc, Number(futureDays.value))
 }
 
@@ -191,7 +232,7 @@ async function focusChart() {
 
 function atEvent() {
   const item = activeSelection.value
-  if (!item || !('exact_at' in item)) return
+  if (!item || !('exact_at' in item) || settingsChanged.value) return
   void focusChart()
   void calculate(item.exact_at, 0, true)
   view.value = 'active'
@@ -221,54 +262,59 @@ async function save() {
 </script>
 
 <template>
-  <view class="content-width stack">
+  <view class="stack">
     <view v-if="!live" class="panel transit-panel">连接星历服务后即可查看实时天象和行运。</view>
     <template v-else>
       <view class="panel transit-panel transit-clock">
         <view class="stack">
           <text class="panel-head">{{ chart?.natal || isPersonal ? '本命盘行运' : '实时天象' }}</text>
-          <text v-if="chart" class="gold">{{ chart.local.slice(0, 16).replace('T', ' ') }} · {{ chart.timezone }}</text>
+          <text v-if="chart?.natal" class="muted">对照本命 · {{ chartSourceLabel }} · {{ chart.natal.local_date }} {{ chart.natal.timezone }}</text>
+          <text v-if="chart" class="gold">{{ isPersonal ? '目标时刻' : '观测时间' }} {{ chart.local.slice(0, 16).replace('T', ' ') }} · {{ chart.timezone }}</text>
           <text v-if="chart" class="muted small">UTC {{ chart.utc.slice(0, 19).replace('T', ' ') }} · {{ chart.zodiac === 'sidereal' ? '恒星黄道 · Lahiri' : '回归黄道' }}</text>
         </view>
         <view class="actions">
           <button class="btn" :disabled="pending || !chart" @tap="step(-1)">上一日</button>
           <button class="btn" :disabled="pending || !chart" @tap="step(1)">下一日</button>
-          <button class="btn" :disabled="pending || (isPersonal && !natalId)" @tap="calculate(new Date().toISOString())">回到现在</button>
-          <button class="link" @tap="settings = !settings">{{ settings ? '收起时间与本命盘' : '选择时间与本命盘' }}</button>
+          <button class="btn" :disabled="pending || !canCalculate" @tap="calculate(new Date().toISOString())">回到现在</button>
+          <button class="link" @tap="settings = !settings">{{ settings ? '收起时间与参数' : '选择时间与参数' }}</button>
         </view>
       </view>
       <view v-if="settings || (!chart && !pending)" class="panel stack transit-panel">
-        <SelectField :model-value="natalId" label="本命盘快照" :options="natalChoices" @update:model-value="selectNatal" />
-        <text v-if="isPersonal && !natalId" class="muted">请选择自己的本命盘。出生日期盘需要补齐时刻和地点后再计算。</text>
-        <NavLink v-if="!natalId" class="link" :to="destination('charts', 'astro', { id: query.profile })">排一张本命盘</NavLink>
+        <SelectField v-if="isPersonal && natalChoices.length > 1" :model-value="natalId" label="对照本命盘" :options="natalChoices" @update:model-value="selectNatal" />
+        <text v-if="isPersonal && !canCalculate" class="muted">{{ basis?.chart.mode === 'date' ? '当前本命为日期盘。补齐出生时刻后可计算精确行运。' : profileName ? profileName + '的本命盘尚未就绪。' : '请选择档案或使用公开例盘，再查看本命行运。' }}</text>
+        <button v-if="isPersonal && !canCalculate" class="link" @tap="emit('natal')">打开本命</button>
+        <SelectField v-if="!isPersonal" v-model="zodiac" label="黄道制" :options="zodiacOptions" />
         <view class="cols-2">
           <DateField v-model="date" label="当地日期" start="1901-01-01" end="2099-12-31" />
           <DateField v-model="time" label="当地时间" mode="time" />
         </view>
         <view class="cols-2">
           <view><text class="field-label">显示时区（IANA）</text><input v-model="timezone" class="field transit-zone" maxlength="64" placeholder="Asia/Shanghai" /></view>
-          <view v-if="natalId"><text class="field-label">相位容许度（°）</text><input v-model="orb" class="field" type="digit" /></view>
+          <view v-if="isPersonal"><text class="field-label">相位容许度（°）</text><input v-model="orb" class="field" type="digit" /></view>
         </view>
         <SelectField v-model="fold" label="夏令时回拨（时刻重复时）" :options="clockOccurrences" />
         <view class="actions">
-          <button class="btn primary" :disabled="pending || (isPersonal && !natalId)" @tap="calculate()">查看所选时刻</button>
+          <button class="btn primary" :disabled="pending || !canCalculate" @tap="calculate()">查看所选时刻</button>
           <button v-if="chart && timezone.trim() !== chart.timezone" class="btn" :disabled="pending" @tap="calculate(chart.utc, chart.days)">按新时区显示同一瞬间</button>
         </view>
       </view>
       <text v-if="error" role="alert" class="notice error">{{ error }}</text>
       <text v-if="pending" role="status" class="notice">正在计算星体位置与相位…</text>
       <template v-if="chart">
-        <text v-if="settingsChanged" class="notice">已修改查询条件，当前展示上一次计算结果。</text>
+        <text v-if="settingsChanged" class="notice">待重算 · 当前展示上一次计算结果。</text>
         <view class="transit-layout" :class="{ 'wheel-first': chartShown }">
           <view id="transit-wheel" class="panel stack transit-panel transit-visual">
             <text class="panel-head">{{ chart.natal ? '本命与行运双盘' : '地心黄道天象图' }}</text>
             <text v-if="chart.natal" class="muted small">暖金 · 本命星体　浅紫 · 行运星体</text>
             <AstroWheel :planets="samplePlanets" :ascendant="chart.natal?.ascendant" :cusps="chart.natal?.cusps"
-              :transit="chart.natal ? chart.moving : undefined" :highlight="mark" @planet="(id, moving) => movingSelection = { id, moving }" />
+              :transit="chart.natal ? chart.moving : undefined" :midheaven="chart.natal?.midheaven" :highlight="mark" @planet="(id, moving) => movingSelection = { id, moving }" />
             <view class="actions">
               <button v-if="submitted || saved" class="btn" :disabled="saving || pending || saved?.saved" @tap="save">{{ saved?.saved ? '已保存' : '保存快照' }}</button>
               <NavLink v-if="saved" class="btn" :to="destination('ai', 'new', { role: 'astrologer', source: saved.id })">用这份行运追问</NavLink>
-              <NavLink v-if="chart.natal_id" class="link" :to="destination('charts', 'astro', { snapshot: chart.natal_id })">查看源本命盘</NavLink>
+              <button v-if="chart.natal && !chart.natal_id && basis && lastSource === sourceKey" class="link" @tap="emit('natal')">查看源本命盘</button>
+              <NavLink v-else-if="chart.natal_id" class="link" :to="destination('charts', 'astro', { snapshot: chart.natal_id })">查看源本命盘</NavLink>
+              <button v-else-if="chart.natal" class="link" @tap="natalSource = true">查看源本命盘</button>
+              <button class="link" @tap="zoom = true">放大盘面</button>
               <NavLink class="link" :to="destination('today', 'calendar', { date: chart.local.slice(0, 10), timezone: chart.timezone })">在星象日历查看这一天</NavLink>
             </view>
           </view>
@@ -305,6 +351,23 @@ async function save() {
     </template>
   </view>
 
+  <DetailDialog v-if="zoom && chart" title="放大盘面" :category="isPersonal ? '行运' : '实时天象'" return-label="返回盘面" @close="zoom = false">
+    <AstroWheel :planets="samplePlanets" :ascendant="chart.natal?.ascendant" :cusps="chart.natal?.cusps"
+      :transit="chart.natal ? chart.moving : undefined" :midheaven="chart.natal?.midheaven" :highlight="mark"
+      @planet="(id, moving) => { zoom = false; movingSelection = { id, moving } }" />
+  </DetailDialog>
+
+  <DetailDialog v-if="natalSource && chart?.natal" title="源本命盘" category="行运所用的本命快照" return-label="返回行运"
+    side @close="natalSource = false">
+    <view class="stack">
+      <text class="gold">{{ chartSourceLabel }} · {{ chart.natal.local_date }} · {{ chart.natal.timezone }}</text>
+      <text class="muted small">出生 UTC {{ chart.natal.utc }} · {{ chart.natal_version }}</text>
+      <view v-for="body in chart.natal.planets" :key="body.id" class="row">
+        <text>{{ body.name }}</text><text v-if="body.longitude != null">{{ degreeText(body.longitude, 6) }}<text v-if="body.house"> · 第 {{ body.house }} 宫</text></text>
+      </view>
+    </view>
+  </DetailDialog>
+
   <DetailDialog v-if="activeSelection && chart" :title="names[activeSelection.first] + '与本命' + baseNames[activeSelection.second] + ' · ' + activeSelection.name"
     category="行运相位证据" return-label="返回相位列表" @close="activeSelection = undefined">
     <view class="stack">
@@ -314,7 +377,7 @@ async function save() {
       <text v-else>精确时刻 {{ displayedTime(activeSelection.exact_at) }} · {{ chart.timezone }}<text v-if="activeSelection.retrograde"> · 行运体逆行</text></text>
       <text class="muted small">依据为两颗星体的黄经最短角距。相位状态比较该时刻前后的角度偏差。</text>
       <text>{{ aspectReading(activeSelection.angle) }}</text>
-      <button v-if="'exact_at' in activeSelection" class="btn primary" @tap="atEvent">查看这一刻的盘面</button>
+      <button v-if="'exact_at' in activeSelection" class="btn primary" :disabled="settingsChanged" @tap="atEvent">查看这一刻的盘面</button>
       <button v-else class="btn" @tap="focusChart">定位盘面</button>
       <NavLink class="link" :to="destination('today', 'calendar', { date: 'exact_at' in activeSelection ? displayedTime(activeSelection.exact_at).slice(0, 10) : chart.local.slice(0, 10), timezone: chart.timezone })">查看对应日期的历法</NavLink>
     </view>

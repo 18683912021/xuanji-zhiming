@@ -1,16 +1,50 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import ModalLayer from './ModalLayer.vue'
-import { silkTexture } from '../shared/artwork'
-// #ifdef H5
 import { useReducedMotion } from '../shared/reducedMotion'
-// #endif
 
 defineProps<{ title: string; category: string; returnLabel: string; side?: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 const visible = ref(true)
-// #ifdef H5
+const closing = ref(false)
 const reduceMotion = useReducedMotion()
+let nativePortal = false
+// #ifdef MP-WEIXIN
+nativePortal = true
+// #endif
+const viewportStyle = ref<{ top?: string; bottom?: string }>({})
+// #ifdef H5
+const viewport = window.visualViewport
+function fitViewport() {
+  if (!viewport || viewport.scale !== 1) {
+    viewportStyle.value = {}
+    return
+  }
+  viewportStyle.value = {
+    top: `${viewport.offsetTop}px`,
+    bottom: `${Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop)}px`,
+  }
+}
+onMounted(() => {
+  fitViewport()
+  viewport?.addEventListener('resize', fitViewport)
+  viewport?.addEventListener('scroll', fitViewport)
+})
+onBeforeUnmount(() => {
+  viewport?.removeEventListener('resize', fitViewport)
+  viewport?.removeEventListener('scroll', fitViewport)
+})
+// #endif
+// #ifdef MP-WEIXIN
+let closeTimer: ReturnType<typeof setTimeout> | undefined
+function fitKeyboard({ height }: { height: number }) {
+  viewportStyle.value = { bottom: `${height}px` }
+}
+onMounted(() => uni.onKeyboardHeightChange?.(fitKeyboard))
+onBeforeUnmount(() => {
+  clearTimeout(closeTimer)
+  uni.offKeyboardHeightChange?.(fitKeyboard)
+})
 // #endif
 
 function dismiss() {
@@ -18,6 +52,14 @@ function dismiss() {
   if (!visible.value) return
   if (!reduceMotion.value) {
     visible.value = false
+    return
+  }
+  // #endif
+  // #ifdef MP-WEIXIN
+  if (closing.value) return
+  if (!reduceMotion.value) {
+    closing.value = true
+    closeTimer = setTimeout(() => emit('close'), 160)
     return
   }
   // #endif
@@ -30,10 +72,11 @@ function dismiss() {
   <!-- #ifdef H5 -->
     <Transition name="detail" :appear="!reduceMotion" @after-leave="emit('close')">
   <!-- #endif -->
-      <view v-if="visible" class="detail-overlay" :class="{ 'detail-side': side }">
+      <view v-if="visible" class="detail-overlay" :class="{ 'detail-side': side }" :style="viewportStyle">
         <view class="detail-scrim" aria-hidden="true" @tap="dismiss" @touchmove.stop.prevent />
-        <view class="detail-surface" role="dialog" aria-modal="true" :aria-label="title">
-          <image class="detail-texture" :src="silkTexture" mode="aspectFill" aria-hidden="true" />
+        <view class="detail-surface" style="background-color: #26192f" :role="nativePortal ? 'dialog' : undefined"
+          :aria-modal="nativePortal ? true : undefined" :aria-label="nativePortal ? title : undefined"
+          :class="{ 'detail-opening': !reduceMotion && !closing, 'detail-closing': !reduceMotion && closing }">
           <view class="detail-head">
             <view class="detail-heading">
               <text class="detail-category">{{ category }}</text>
@@ -65,6 +108,7 @@ function dismiss() {
   inset: 0;
   z-index: 2000;
   display: grid;
+  grid-template-rows: minmax(0, 1fr);
   place-items: center;
   padding: 24px;
 }
@@ -79,16 +123,15 @@ function dismiss() {
   display: flex;
   flex-direction: column;
   width: min(712px, 100%);
-  max-height: 86vh;
-  max-height: 86dvh;
+  max-height: min(86vh, 100%);
   overflow: hidden;
   color: #f4eaf1;
   border: 1px solid transparent;
   border-radius: 16px;
   background:
-    radial-gradient(ellipse at 16% 0%, #483048, #26192f 62%, #1c1426) padding-box,
-    linear-gradient(135deg, #f2d59d, #8c673f 29%, #574158 52%, #bf8d57 88%, #e5c38c) border-box;
-  box-shadow: inset 0 1px #f9d9ab3b, 0 2px 0 #432e34, 0 26px 84px #07040dc9;
+    var(--silk-weave), radial-gradient(ellipse at 16% 0%, #483048, var(--matte-purple) 70%, #1c1426) padding-box,
+    linear-gradient(135deg, #e5c38c, var(--gilt-edge) 29%, #574158 52%, #bf8d57 88%, #e5c38c) border-box;
+  box-shadow: var(--gilt-inset), 0 2px 0 #432e34, 0 26px 84px #07040dc9;
   text-align: left;
 }
 .detail-surface::before {
@@ -99,15 +142,6 @@ function dismiss() {
   border-radius: 11px;
   pointer-events: none;
   content: '';
-}
-.detail-texture {
-  position: absolute;
-  z-index: -2;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: .16;
-  pointer-events: none;
 }
 .detail-head {
   display: flex;
@@ -140,6 +174,7 @@ function dismiss() {
   color: #fae2b3;
 }
 .detail-close::after, .detail-return::after { border: 0; }
+.detail-close:active, .detail-return:active { border-color: var(--gilt-edge-active); }
 .detail-close {
   display: grid;
   flex: none;
@@ -190,6 +225,21 @@ function dismiss() {
 .detail-leave-active .detail-surface { pointer-events: none; }
 /* #endif */
 
+/* #ifdef MP-WEIXIN */
+.detail-surface {
+  border-color: #ab8657;
+  background-color: #26192f;
+  background-image: var(--silk-weave), radial-gradient(ellipse at 16% 0%, #483048, #26192f 70%, #1c1426);
+  box-shadow: inset 0 1px #ffe0ab26, 0 2px 0 #432e34, 0 26px 84px #07040dc9;
+}
+.detail-opening { animation: detail-reveal 220ms ease-out both; }
+.detail-closing { animation: detail-reveal 160ms ease-in reverse both; pointer-events: none; }
+@keyframes detail-reveal {
+  from { opacity: 0; transform: translateY(5px) scale(.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+/* #endif */
+
 /* #ifdef H5 */
 @media (min-width: 768px) {
   .detail-side { justify-items: end; }
@@ -198,7 +248,7 @@ function dismiss() {
 /* #endif */
 @media (max-width: 767px) {
   .detail-overlay { padding: 0; align-items: end; }
-  .detail-surface { width: 100%; max-height: 86vh; border-radius: 18px 18px 0 0; }
+  .detail-surface { width: 100%; border-radius: 18px 18px 0 0; }
   .detail-head { margin: 0 18px; padding: 16px 0 10px; }
   .detail-title { font-size: 26px; }
   .detail-content { padding: 16px 18px; }
@@ -214,13 +264,12 @@ function dismiss() {
     min-height: 44px;
     border-radius: 7px;
     color: #2b1c27;
-    background: var(--gold-gradient);
+    background: var(--gold-gradient, #e5c589);
     box-shadow: inset 0 1px #fff2cb, 0 3px 8px #1109188a;
     font: 600 16px/1.35 var(--serif);
   }
   /* #ifdef H5 */
-  .detail-enter-from .detail-surface { transform: translateY(24px); }
-  .detail-leave-to .detail-surface { transform: translateY(18px); }
+  .detail-enter-from .detail-surface, .detail-leave-to .detail-surface { transform: translateY(5px) scale(.98); }
   /* #endif */
 }
 </style>

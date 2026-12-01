@@ -61,9 +61,15 @@ def ready(profile: CommunityProfile | None) -> bool:
     return bool(profile and profile.enabled and not profile.suspended)
 
 
+def shared_birthday(profile: CommunityProfile | None) -> str | None:
+    if profile and profile.settings.get("show_birthday") and profile.settings.get("birthday") == profile.birthday:
+        return profile.birthday
+    return None
+
+
 def preference_out(row, profile, available: bool) -> PreferenceOut:
     return PreferenceOut(available=available, public_ready=ready(profile),
-                         birthday_ready=bool(ready(profile) and profile.birthday),
+                         birthday_ready=bool(ready(profile) and shared_birthday(profile)),
                          enabled=bool(row and row.enabled), birthday_enabled=bool(row and row.birthday_enabled),
                          preferred_sign=row.preferred_sign if row else None)
 
@@ -88,7 +94,7 @@ async def save_preferences(payload: PreferenceInput, request: Request, db: DbSes
     profile = await db.get(CommunityProfile, account.id)
     if payload.enabled and not ready(profile):
         raise ApiError(409, "matching_profile_required", "先开放个人主页，再选择参与匹配。")
-    if payload.enabled and payload.birthday_enabled and not profile.birthday:
+    if payload.enabled and payload.birthday_enabled and not shared_birthday(profile):
         raise ApiError(422, "matching_birthday_required", "先选择公开生日月日，再参加同生日匹配。")
     row = await db.get(MatchingPreference, account.id, with_for_update=True)
     if row is None and payload.enabled:
@@ -107,7 +113,7 @@ async def discovery_context(db: DbSession, owner: UUID, mode: Mode):
     preference = await db.get(MatchingPreference, owner)
     if not preference or not preference.enabled:
         raise ApiError(409, "matching_opt_in_required", "开启参与后可以浏览候选。")
-    if mode == "birthday" and not (preference.birthday_enabled and profile.birthday):
+    if mode == "birthday" and not (preference.birthday_enabled and shared_birthday(profile)):
         raise ApiError(409, "matching_birthday_required", "公开生日月日并开启同生日匹配后可以查看候选。")
     return profile, preference
 
@@ -116,7 +122,11 @@ def candidate_query(owner: UUID, mode: Mode, profile, preference):
     query = select(CommunityProfile).join(MatchingPreference, MatchingPreference.account_id == CommunityProfile.account_id)
     query = query.where(CommunityProfile.account_id != owner, visible_profile(owner), MatchingPreference.enabled.is_(True))
     if mode == "birthday":
-        query = query.where(MatchingPreference.birthday_enabled.is_(True), CommunityProfile.birthday == profile.birthday)
+        query = query.where(
+            MatchingPreference.birthday_enabled.is_(True), CommunityProfile.birthday == profile.birthday,
+            CommunityProfile.settings["show_birthday"].as_boolean().is_(True),
+            CommunityProfile.settings["birthday"].as_string() == profile.birthday,
+        )
     elif preference.preferred_sign:
         query = query.where(CommunityProfile.sign == preference.preferred_sign)
     return query

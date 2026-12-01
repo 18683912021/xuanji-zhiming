@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import DetailDialog from '../../components/DetailDialog.vue'
+import StudyCard from './StudyCard.vue'
+import { displayDate } from '../../shared/storage'
 import AppIcon from '../../components/AppIcon.vue'
 import BirthProfilePicker from '../../features/account/BirthProfilePicker.vue'
 import { refreshBirthProfiles, savedProfiles } from '../../features/account/state'
@@ -18,11 +21,13 @@ import StudyEvidence from './StudyEvidence.vue'
 import {
   chapters,
   sampleProfiles,
+  maxRelationMembers,
   scenes,
   studyQuery,
   topics,
   type Chapter,
   type Insight,
+  type Pair,
   type Study,
 } from '../../features/charts/study'
 
@@ -51,6 +56,7 @@ const profiles = computed(() => (demo.value ? sampleProfiles : savedProfiles.val
 const members = ref<string[]>([])
 const selectedYear = ref<number>()
 const selectedCycle = ref('')
+const mobileRailOpen = ref(false)
 const detail = ref(false)
 const rulesOpen = ref(false)
 const boundary = ref(props.boundaryDefault)
@@ -62,6 +68,7 @@ const study = shallowRef<Study>()
 const reportId = ref('')
 const snapshot = ref('')
 const inspect = ref<Insight>()
+const pairPreview = shallowRef<Pair>()
 const filter = ref('')
 type Frame = {
   scroll: number
@@ -83,6 +90,7 @@ const readyCount = computed(() => members.value.length >= (relationMode.value ? 
 const savedRecord = computed(() => readings.state.value.find((r) => r.id === reportId.value))
 const saved = computed(() => savedRecord.value?.saved)
 const ruleLabel = computed(() => baziBoundaryChoices.find((o) => o.value === boundary.value)?.label || '')
+const relationStatus = computed(() => demo.value ? '公开示例' : history.value.length ? '从原盘查看' : snapshot.value ? '历史快照' : '当前解读')
 const pageTitle = computed(() => (study.value ? study.value.members.map((m) => m.name).join('、') : ''))
 const pendingLongitude = computed(
   () => !isLocked.value && solar.value && activeProfiles.value.some((p) => longitudeFor(p.id) === undefined),
@@ -99,6 +107,7 @@ function resetResult() {
   study.value = undefined
   reportId.value = ''
   inspect.value = undefined
+  pairPreview.value = undefined
   error.value = ''
 }
 function useStudy(value: Study, id = '') {
@@ -141,7 +150,7 @@ async function read() {
       restart = false
       const record = await submitAttempt('bazi-study', attempt, account.id)
       if (!record.study) throw new Error('study')
-      if (turn === generation) useStudy(record.study, record.id)
+      if (turn === generation && identity.value?.id === account.id) useStudy(record.study, record.id)
     }
   } catch (cause) {
     if (turn !== generation) return
@@ -158,7 +167,7 @@ async function read() {
     if (turn === generation) loading.value = false
   }
 }
-async function init(useSample = demo.value, fromLink = true) {
+async function init(useSample = demo.value, fromLink = true, retain?: string[]) {
   resetResult()
   const turn = generation
   loading.value = true
@@ -212,11 +221,16 @@ async function init(useSample = demo.value, fromLink = true) {
       ? q.members
         ? q.members.split(/[,~]/)
         : [q.id, q.second].filter((k): k is string => !!k)
-      : []
+      : retain || []
     const chosen = [...new Set(requested)].filter((k) => profiles.value.some((p) => p.id === k))
-    if (fromLink && requested.some((id) => !chosen.includes(id))) {
-      members.value = []
+    if ((fromLink || retain) && requested.some((id) => !chosen.includes(id))) {
+      members.value = retain ? chosen : []
       error.value = '所选档案已不可用，可从档案列表重新选择。'
+      return
+    }
+    if (relationMode.value && (requested.length > maxRelationMembers || requested.length !== new Set(requested).size)) {
+      members.value = chosen.slice(0, maxRelationMembers)
+      error.value = '请选择两至' + maxRelationMembers + '份不同档案。'
       return
     }
     members.value = chosen.length
@@ -229,7 +243,7 @@ async function init(useSample = demo.value, fromLink = true) {
         ? queryYear
         : undefined
     selectedCycle.value = fromLink ? q.cycle || '' : ''
-    if (readyCount.value && (!relationMode.value || requested.length >= 2)) await read()
+    if (readyCount.value && (!relationMode.value || chosen.length >= 2)) await read()
   } catch (cause) {
     if (turn === generation) error.value = apiMessage(cause)
   } finally {
@@ -237,6 +251,12 @@ async function init(useSample = demo.value, fromLink = true) {
   }
 }
 onMounted(() => init())
+watch(() => identity.value?.id, (current, previous) => {
+  if (previous && current !== previous && !demo.value) {
+    members.value = []
+    void init(false, false)
+  }
+})
 onUnmounted(() => {
   generation++
 })
@@ -273,6 +293,7 @@ function chooseProfile(id: string) {
   void read()
 }
 function toggleMember(id: string) {
+  if (!members.value.includes(id) && members.value.length >= maxRelationMembers) return
   resetResult()
   filter.value = ''
   members.value = members.value.includes(id) ? members.value.filter((k) => k !== id) : [...members.value, id]
@@ -282,6 +303,11 @@ function changeScene(s: string) {
   scene.value = s
   if (readyCount.value && (study.value || loading.value)) void read()
 }
+function openPair(pair: Pair) {
+  if (pair.overview?.length) pairPreview.value = pair
+  else void drill(pair.ids)
+}
+
 async function drill(ids: string[]) {
   if (!study.value) return
   history.value = [
@@ -330,7 +356,7 @@ function edit(id?: string) {
     members: members.value.join('~'),
   })
   void openChartProfileEditor(target, 'first', (savedId) => {
-    if (relationMode.value) members.value = [...new Set([...members.value, savedId])]
+    if (relationMode.value) members.value = [...new Set([...members.value, savedId])].slice(0, maxRelationMembers)
     else members.value = [savedId]
     if (readyCount.value) void read()
     else resetResult()
@@ -345,6 +371,9 @@ async function bookmark() {
     toast(apiMessage(cause))
   }
 }
+function goToSelection() {
+  uni.pageScrollTo({ selector: '#study-selection', duration: 0 })
+}
 function applyRules() {
   rulesOpen.value = false
   if (readyCount.value) void read()
@@ -358,14 +387,21 @@ function resetForMode() {
 <template>
   <view class="study-space content-width">
     <view class="study-mast"
-      ><view class="mast-mark"><AppIcon name="bazi" /></view
+      ><view class="mast-mark"><AppIcon :name="relationMode ? 'match' : 'bazi'" /></view
       ><view
         ><text class="mast-title">八字运势</text
         ><text class="mast-sub">读自己的命盘，也看彼此怎样相处。</text></view
       ></view
     >
-    <view class="study-layout">
-      <view class="study-rail">
+    <view v-if="study && study.chapter !== 'relations'" class="study-mobile-actions">
+      <button class="rail-btn" :aria-expanded="mobileRailOpen" @tap="mobileRailOpen = !mobileRailOpen">
+        {{ mobileRailOpen ? '收起档案与设置' : '档案与计算设置' }}
+      </button>
+      <button v-if="!isLocked" class="rail-btn" @tap="setMode('relations')">看关系</button>
+    </view>
+    <view class="study-layout" :class="{ 'relations-ready': relationMode && study && !loading }">
+      <view id="study-selection" class="study-rail"
+        :class="{ 'mobile-rail-collapsed': study && study.chapter !== 'relations' && !mobileRailOpen }">
         <view class="rail-head"
           ><text class="rail-caption">{{ demo ? '示例档案' : '出生档案' }}</text
           ><button v-if="demo || profiles.length" class="link-action" @tap="resetForMode">
@@ -383,25 +419,26 @@ function resetForMode() {
           <button v-if="history.length" class="rail-btn return-parent" @tap="returnToParent">
             {{ history[history.length - 1]!.study.members.length > 2 ? '返回整组' : '返回双人对照' }}
           </button>
-          <button v-else class="rail-btn" @tap="init(false, false)">用当前档案重新查看</button>
+          <button v-else class="rail-btn" @tap="init(false, false, [...members])">用当前档案重新查看</button>
         </template>
         <template v-else-if="profiles.length">
           <BirthProfilePicker
             v-if="!relationMode"
-            label="当前档案"
+            label="当前档案" compact
             :show-manage="!demo"
             :model-value="members[0] || ''"
             :items="profiles"
             @update:model-value="chooseProfile"
           />
           <view v-else class="member-selection">
-            <text class="rail-caption">选参与者 · 已选 {{ members.length }} 人</text>
+            <text class="rail-caption">选参与者 · {{ members.length }} / {{ maxRelationMembers }} 人</text>
             <button
               v-for="p in profiles"
               :key="p.id"
               class="member-choice"
               :class="{ chosen: members.includes(p.id) }"
               :aria-pressed="members.includes(p.id)"
+              :disabled="members.length >= maxRelationMembers && !members.includes(p.id)"
               @tap="toggleMember(p.id)"
             >
               <text>{{ p.name }}</text><text>{{ members.includes(p.id) ? '已选' : '选择' }}</text>
@@ -453,6 +490,10 @@ function resetForMode() {
         </template>
       </view>
       <view class="study-paper">
+        <button v-if="history.length" class="rail-btn mobile-rel-action" @tap="returnToParent">
+          {{ history[history.length - 1]!.study.members.length > 2 ? '返回整组' : '返回双人对照' }}
+        </button>
+        <button v-else-if="relationMode && study && !isLocked" class="rail-btn mobile-rel-action" @tap="goToSelection">调整参与者与场景</button>
         <view v-if="!relationMode && (profiles.length || isLocked)" class="chapter-tabs">
           <button
             v-for="tab in chapters"
@@ -486,13 +527,15 @@ function resetForMode() {
         >
         <template v-else>
           <view v-if="study.members.length <= 2" class="reading-tools"
-            ><button class="link-action toggle-details" @tap="detail = !detail">
+            ><button class="link-action toggle-details" :aria-expanded="detail" @tap="detail = !detail">
               {{ detail ? '收起详版' : '查看详版' }}
             </button></view
           >
           <StudyPersonal
             v-if="study.chapter !== 'relations'"
+            :key="[study.members[0]?.id, study.chapter, study.year].join(':')"
             :result="study"
+            :sample="demo"
             :detailed="detail"
             :topic="topic"
             @inspect="inspect = $event"
@@ -501,14 +544,15 @@ function resetForMode() {
             @cycle="openCycle"
             @edit="edit(members[0])"
           />
+          <text v-if="study.chapter === 'relations'" class="relation-version">{{ relationStatus }}<text v-if="savedRecord"> · {{ displayDate(savedRecord.date) }}</text> · {{ study.version }}</text>
           <StudyRelations
-            v-else
+            v-if="study.chapter === 'relations'"
             :key="members.join(',')"
             :result="study"
             :filter="filter"
             :detailed="detail"
             @inspect="inspect = $event"
-            @pair="drill($event.ids)"
+            @pair="openPair"
             @member="drill([$event])"
             @filter="filter = $event"
           />
@@ -527,6 +571,14 @@ function resetForMode() {
         </template>
       </view>
     </view>
+    <DetailDialog v-if="pairPreview && !inspect" :title="pairPreview.names.join(' × ')" category="组内双人对照" side
+      return-label="返回整组" @close="pairPreview = undefined">
+      <view class="stack">
+        <text v-if="pairPreview.partial" class="muted small">有柱位待定，依据采用可确认的柱位。</text>
+        <StudyCard v-for="item in pairPreview.overview" :key="item.id" :insight="item" @inspect="inspect = $event" />
+        <button class="btn" @tap="drill(pairPreview.ids)">打开完整双人对照</button>
+      </view>
+    </DetailDialog>
     <StudyEvidence
       v-if="inspect && study"
       :key="inspect.id"
@@ -537,6 +589,8 @@ function resetForMode() {
   </view>
 </template>
 <style scoped>
+.mobile-rel-action { display: none; }
+.relation-version { display: block; color: #d0bcae; font-size: 12px; margin-bottom: 10px; }
 .study-space {
   padding-top: 10px;
   padding-bottom: 56px;
@@ -738,7 +792,11 @@ function resetForMode() {
   padding-top: 15px;
   margin-top: 18px;
 }
+.study-mobile-actions { display: none; }
 @media (max-width: 767px) {
+  .study-mobile-actions { display: flex; gap: 8px; margin-bottom: 8px; }
+  .study-mobile-actions .rail-btn { min-height: 36px; }
+  .study-rail.mobile-rail-collapsed { display: none; }
   .study-mast {
     margin: 3px 0 14px;
     gap: 10px;
@@ -765,6 +823,9 @@ function resetForMode() {
     padding: 14px;
     gap: 9px;
   }
+  .relations-ready .study-paper { order: -1; }
+  .relations-ready .mobile-rel-action { display: inline-flex; align-self: flex-start; margin-bottom: 9px; }
+  .relations-ready .study-rail .return-parent { display: none; }
   .study-paper {
     padding: 15px;
   }

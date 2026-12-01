@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import TarotCardDialog from './TarotCardDialog.vue'
 import TarotCardArt from './TarotCardArt.vue'
-import { cards, positionNotes, tarotFamilies, tarotFamily, type DrawnCard } from './tarot'
+import { cards, positionNotes, tarotFamilies, tarotFamily, type DailyTarotText, type DrawnCard } from './tarot'
 
 const props = defineProps<{
   drawn: DrawnCard[]
@@ -10,8 +10,11 @@ const props = defineProps<{
   version: string
   meanings?: string[]
   spreadReading?: string
+  dailyText?: DailyTarotText
   compact?: boolean
+  localDeck?: boolean
 }>()
+const showTopics = ref(false)
 const expanded = ref<number>()
 const inspected = ref<DrawnCard>()
 const rows = computed(() => props.drawn.map((card, index) => {
@@ -50,10 +53,22 @@ const together = computed(() => {
   <view class="reading-list">
     <view v-if="together" class="tarot-thread"><text class="thread-title">把三张牌连起来读</text><text>{{ together }}</text></view>
     <view v-for="(card,i) in rows" :key="card.position" class="tarot-entry" :class="{ compact }">
-      <view v-if="!compact" class="reading-art"><TarotCardArt :index="card.index" :reversed="card.reversed" decorative /></view>
+      <view v-if="!compact" class="reading-art"><TarotCardArt :index="card.index" :reversed="card.reversed" :local-deck="localDeck" decorative /></view>
       <view class="reading-copy">
         <text class="role-name">{{ card.position }}</text><text class="card-title">{{ card.name }} · {{ card.orientation }}</text>
-        <text>{{ card.meaning }}</text>
+        <text>{{ dailyText?.insight || card.meaning }}</text>
+        <view v-if="dailyText" class="card-basis">
+          <text class="basis-label">今日小行动</text><text>{{ dailyText.action }}</text>
+        </view>
+        <button v-if="dailyText?.topics.length" class="basis-button" :aria-expanded="showTopics" @tap="showTopics = !showTopics">
+          {{ showTopics ? '收起分项' : '展开关系、工作与自我观察' }}
+        </button>
+        <view v-if="showTopics && dailyText" class="card-basis">
+          <view v-for="item in dailyText.topics" :key="item.title" class="reading-copy">
+            <text class="basis-label">{{ item.title }}</text><text>{{ item.content }}</text>
+          </view>
+          <text class="muted small">{{ dailyText.version }}</text>
+        </view>
         <button class="basis-button" :aria-expanded="expanded===i" @tap="expanded=expanded===i ? undefined : i">{{ expanded===i ? '收起依据' : '查看解读依据' }}</button>
       </view>
       <view v-if="expanded===i" class="card-basis">
@@ -64,7 +79,7 @@ const together = computed(() => {
         <button class="link" aria-haspopup="dialog" role="button" tabindex="0" @keydown.enter.prevent="inspected = card" @keydown.space.prevent="inspected = card" @tap="inspected = card">对照这张牌的正逆位</button>
       </view>
     </view>
-    <TarotCardDialog v-if="inspected" :index="inspected.index" :orientation="inspected.reversed ? 'reversed' : 'upright'" return-label="返回解读" @close="inspected = undefined" />
+    <TarotCardDialog v-if="inspected" :index="inspected.index" :orientation="inspected.reversed ? 'reversed' : 'upright'" :local-deck="localDeck" return-label="返回解读" @close="inspected = undefined" />
   </view>
 </template>
 <style scoped>

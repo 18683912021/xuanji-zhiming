@@ -19,6 +19,7 @@ from app.readings.astro import (
     normalized,
     signed_delta,
 )
+from app.readings.astro_places import PlaceSource, birth_precision, validate_place
 from app.readings.bazi import BirthInput, local_birth, solar_date, validate_zone
 
 VERSION = "western-synastry-1"
@@ -43,6 +44,10 @@ class SynastryMember(BaseModel):
     latitude: Annotated[float, Field(gt=-90, lt=90, allow_inf_nan=False)] | None = None
     longitude: Annotated[float, Field(ge=-180, le=180, allow_inf_nan=False)] | None = None
     place: Annotated[str, StringConstraints(strip_whitespace=True, max_length=80)] = ""
+
+    birth: BirthInput | None = None
+    time_precision: Literal["minute", "second"] | None = None
+    place_source: PlaceSource | None = None
 
     @model_validator(mode="after")
     def validate_location(self):
@@ -69,14 +74,15 @@ class SynastryInput(BaseModel):
 
 
 def build_member(slot: str, member: SynastryMember, profile: BirthProfile, options: SynastryInput) -> dict:
-    birth = BirthInput.model_validate(profile.birth)
-    precision = profile.details.get("time_precision")
-    if birth.birth_time and (birth.birth_time.second or birth.birth_time.microsecond):
-        precision = "second"
-    elif precision not in ("minute", "second"):
-        precision = "minute"
+    birth = member.birth or BirthInput.model_validate(profile.birth)
+    precision = birth_precision(birth, member.time_precision if member.birth else profile.details.get("time_precision"))
+    try:
+        validate_place(member.place_source, member.latitude, member.longitude, birth.timezone)
+    except ValueError as error:
+        raise ApiError(422, "invalid_chart_place", str(error)) from error
     location = (
-        {"latitude": member.latitude, "longitude": member.longitude, "place": member.place or profile.details.get("city", "")}
+        {"latitude": member.latitude, "longitude": member.longitude, "place": member.place or profile.details.get("city", ""),
+         **({"place_source": member.place_source} if member.place_source else {})}
         if member.latitude is not None else None
     )
     common = {key: getattr(options, key) for key in ("zodiac", "house_system", "orb", "extras", "node_type")}
@@ -109,7 +115,10 @@ def build_member(slot: str, member: SynastryMember, profile: BirthProfile, optio
         missing_houses = "出生时间不详，已按所选时区的出生日期计算星体范围。"
     return {
         "slot": slot, "id": str(profile.id), "name": profile.name, "birth": birth.model_dump(mode="json"),
-        "location": location, "chart": chart, "missing_houses": missing_houses,
+        "location": ({
+            **location,
+            **({"place_source": member.place_source.model_dump()} if member.place_source else {}),
+        } if location else None), "chart": chart, "missing_houses": missing_houses,
     }
 
 

@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import type { Zodiac } from './zodiac'
 
-defineProps<{ sign: Zodiac; small?: boolean }>()
+defineProps<{ sign: Zodiac; small?: boolean; contrast?: boolean }>()
 const elements: Record<string, string> = { 火: 'fire', 土: 'earth', 风: 'air', 水: 'water' }
 </script>
 <template>
-  <view class="zodiac-badge" :class="[elements[sign.element], { small }]" aria-hidden="true">
+  <view class="zodiac-badge" :class="[elements[sign.element], { small, contrast }]" aria-hidden="true">
     <text>{{ sign.glyph.replace(/[\uFE0E\uFE0F]/g, '') + '\uFE0E' }}</text>
   </view>
 </template>
@@ -19,6 +19,8 @@ const elements: Record<string, string> = { 火: 'fire', 土: 'earth', 风: 'air'
 }
 .zodiac-badge::after { position: absolute; inset: 5px; border: 1px solid #e2bd7642; border-radius: 50%; content: ''; }
 .zodiac-badge.small { width: 46px; height: 46px; font-size: 25px; }
+.zodiac-badge.contrast { width: 35px; height: 35px; color: #fff1c9; font-size: 24px; border-color: #dcb97c; background: #291a36; }
+.zodiac-badge.contrast::after { inset: 3px; }
 .zodiac-badge.fire { --badge-light: #744450; }
 .zodiac-badge.earth { --badge-light: #72604c; }
 .zodiac-badge.air { --badge-light: #565778; }

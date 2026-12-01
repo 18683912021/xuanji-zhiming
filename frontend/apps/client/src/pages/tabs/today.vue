@@ -1,13 +1,22 @@
 <script setup lang="ts">
 import { onShow } from '@dcloudio/uni-app'
-import TodayPage from '../today/TodayPage.vue'
+import AppShell from '../../components/AppShell.vue'
+import TodayOverview from '../../features/calendar/TodayOverview.vue'
+import { refreshBirthProfiles } from '../../features/account/state'
+import { restoreIdentity } from '../../shared/api'
 import { usePageMotion } from '../../shared/pageMotion'
 import { activateToday } from '../../features/calendar/todayClock'
 
 const entering = usePageMotion()
-onShow(activateToday)
+onShow(async () => {
+  activateToday()
+  await restoreIdentity()
+  await refreshBirthProfiles().catch(() => undefined)
+})
 </script>
 
 <template>
-  <TodayPage :entering="entering" />
+  <AppShell section="today" title="今日" :entering="entering">
+    <view class="content-width stack"><TodayOverview /></view>
+  </AppShell>
 </template>

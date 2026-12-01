@@ -1,20 +1,23 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import NavLink from '../../components/NavLink.vue'
+import CastReading from '../../features/divination/CastReading.vue'
 import LiuyaoBoard from '../../features/divination/LiuyaoBoard.vue'
 import SelectField from '../../components/SelectField.vue'
 import { deviceTimezone } from '../../features/account/birth'
 import { freshLiuyaoDraft, liuyaoCast, readLiuyaoDraft, type LiuyaoDraft } from '../../features/divination/draft'
 import { basicLiuyao, castCoins, liuyaoTopics, yaoLabels, yaoNames, type CastMethod, type CoinRound, type Yao } from '../../features/divination/liuyao'
 import { prepareAttempt, readingAttempts, setAttempt, submitAttempt } from '../../features/divination/readingAttempts'
-import { createReading } from '../../features/divination/records'
+import { createReading, fetchReading, type Reading } from '../../features/divination/records'
 import { apiMessage, identity, live, requireVisitor, restoreIdentity } from '../../shared/api'
-import { confirmAction, destination, go } from '../../shared/navigation'
+import { confirmAction, destination } from '../../shared/navigation'
 import { useReducedMotion } from '../../shared/reducedMotion'
 
 const props = defineProps<{ placeholder?: string; restart?: boolean }>()
 const draft = ref(readLiuyaoDraft())
 const ready = ref(!live)
 const pending = ref(false)
+const result = ref<Reading>()
 const error = ref('')
 const editing = ref<number>()
 const tossing = ref(false)
@@ -48,6 +51,7 @@ function persist(value: LiuyaoDraft) {
 
 function hydrate() {
   stopAnimation()
+  result.value = undefined
   draft.value = readLiuyaoDraft()
   editing.value = undefined
   error.value = ''
@@ -60,6 +64,7 @@ onMounted(async () => {
   if (props.restart && (!live || setAttempt('liuyao', undefined))) persist(freshLiuyaoDraft())
   hydrate()
   ready.value = true
+  if (resultId.value) void finish()
 })
 watch(() => identity.value?.id, (_, previousOwner) => {
   if (ready.value && (previousOwner || !pending.value)) hydrate()
@@ -106,16 +111,16 @@ function revise(index: number) {
   editing.value = index
 }
 
-function openResult(id: string) {
-  return go(destination('account', 'result', { id }), 'replace')
+async function showResult(record: Reading) {
+  result.value = record
+  if (uni.getWindowInfo().windowWidth < 768) {
+    await nextTick()
+    if (mounted && result.value?.id === record.id) uni.pageScrollTo({ selector: '#cast-result', duration: 0 })
+  }
 }
 
 async function finish() {
   if (pending.value || (!attempt.value && !resultId.value && (!draft.value.reviewing || lines.value.length !== 6))) return
-  if (resultId.value && !attempt.value) {
-    await openResult(resultId.value)
-    return
-  }
   pending.value = true
   error.value = ''
   const owner = identity.value?.id
@@ -123,6 +128,12 @@ async function finish() {
   const values = lines.value
   const coinRounds: CoinRound[] | undefined = coins.value
   try {
+    if (resultId.value && !attempt.value) {
+      const record = await fetchReading(resultId.value)
+      if (record && mounted && owner === identity.value?.id) await showResult(record)
+      else if (mounted) error.value = '本次记录暂时无法读取。'
+      return
+    }
     if (live) {
       const member = await requireVisitor()
       if (!owner && member.is_guest && identity.value?.id === member.id && !liuyaoCast.write(cast)) return
@@ -134,7 +145,7 @@ async function finish() {
         day_boundary: cast.dayBoundary || 'midnight', topic: cast.focus || 'general',
       })
       const record = await submitAttempt('liuyao', submission, member.id)
-      if (mounted && identity.value?.id === member.id) await openResult(record.id)
+      if (mounted && identity.value?.id === member.id) await showResult(record)
     } else {
       const result = basicLiuyao(values, cast.method, coinRounds)
       const record = createReading({ kind: 'liuyao', title: '六爻 · ' + result.hexagram, topic: cast.question.trim(),
@@ -142,7 +153,7 @@ async function finish() {
         lines: values, liuyao: result, sections: [], source: destination('divination', 'liuyao') }, false, 'liuyao-local-1')
       if (record) {
         persist({ ...cast, resultId: record.id })
-        await openResult(record.id)
+        await showResult(record)
       }
     }
   } catch (cause) {
@@ -163,6 +174,17 @@ function restart() {
   <view class="content-width stack liuyao-workspace">
     <text v-if="error" class="notice error" role="alert">{{ error }}</text>
     <view v-if="!ready" class="panel" role="status">正在读取起卦进度…</view>
+    <view v-else-if="result" class="cast-layout">
+      <view class="panel stack cast-controls">
+        <text class="panel-head">起卦资料</text>
+        <text class="muted">{{ result.liuyao?.method === 'manual' ? '手动录入' : result.liuyao?.coins?.length ? '三钱模拟' : '按原记录回看' }} · 初爻至上爻</text>
+        <text v-if="result.topic" class="cast-desktop-question">原问题 · {{ result.topic }}</text>
+        <button class="btn" @tap="restart">重起一卦</button>
+      </view>
+      <view id="cast-result"><CastReading :key="result.id" :reading="result" question-at-side>
+        <NavLink class="btn primary" :to="destination('account', 'result', { id: result.id })">查看体验记录</NavLink>
+      </CastReading></view>
+    </view>
     <view v-else-if="attempt || resultId" class="panel stack" aria-live="polite">
       <text class="panel-head">{{ pending ? '正在读取卦象…' : resultId ? '本次起卦已完成' : '本次结算待确认' }}</text>
       <text v-if="!resultId" class="muted">重试会沿用已确认的六爻和三钱明细。</text>
@@ -272,4 +294,6 @@ function restart() {
   .cast-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .cast-controls, .cast-board { padding: 13px; gap: 10px; }
 }
+.cast-desktop-question { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 767px) { .cast-desktop-question { display: none; } }
 </style>

@@ -27,6 +27,7 @@ const art = computed(() => {
 })
 const other = computed(() => props.kind === 'palm' ? 'face' : 'palm')
 const photo = shallowRef<LocalPhoto>()
+const checkOpen = ref(false)
 const busy = ref(false)
 const status = ref('')
 const sample = ref(false)
@@ -37,6 +38,7 @@ const videoHost = ref<HTMLElement | { $el: HTMLElement }>()
 const instance = getCurrentInstance()?.proxy
 let generation = 0
 let alive = true
+let nativePicker = false
 
 const dimensions = computed(() => {
   const item = photo.value
@@ -58,8 +60,9 @@ function discard() {
 }
 
 function removePhoto() {
+  cancelPhotoWork()
   discard()
-  status.value = '临时照片已删除。'
+  status.value = '本机预览已清除。'
 }
 
 async function inspectPhoto(token: number, load: () => Promise<LocalPhoto>) {
@@ -72,7 +75,7 @@ async function inspectPhoto(token: number, load: () => Promise<LocalPhoto>) {
     discard()
     photo.value = item
     sample.value = false
-    status.value = ''
+    status.value = '检查完成。照片仅用于本机画面检查。'
   } catch (cause) {
     if (alive && token === generation) status.value = cause instanceof Error ? cause.message : '无法检查这张照片，请重新选择。'
   } finally {
@@ -155,22 +158,48 @@ async function capture() {
 }
 // #endif
 
-function stopCamera() {
-  // #ifdef H5
-  if (!cameraOpen.value) return
+function cancelPhotoWork() {
   generation++
+  // #ifdef H5
+  dismissPicker?.()
+  dismissPicker = undefined
   closeCamera()
+  // #endif
+  busy.value = false
   cameraOpen.value = false
   cameraReady.value = false
-  busy.value = false
-  status.value = '相机已关闭。'
-  // #endif
 }
-defineExpose({ stopCamera })
+
+function leavePhotoPage() {
+  const hasPreview = Boolean(photo.value)
+  const wasChecking = busy.value || cameraOpen.value
+  discard()
+  // The native camera/album briefly hides this page while it owns the picker.
+  if (nativePicker) return
+  cancelPhotoWork()
+  if (hasPreview) status.value = '离开页面时已清除本机预览。'
+  else if (wasChecking) status.value = '离开页面时已取消本次检查。'
+}
+
+function toggleCheck() {
+  checkOpen.value = !checkOpen.value
+  if (checkOpen.value) return
+  cancelPhotoWork()
+  discard()
+  sample.value = false
+  status.value = ''
+}
+
+function cancelCheck() {
+  cancelPhotoWork()
+  status.value = '已取消本次检查。'
+}
+
+defineExpose({ leavePhotoPage })
 
 // #ifdef H5
 function stopIfHidden() {
-  if (document.hidden) stopCamera()
+  if (document.hidden && cameraOpen.value) cancelCheck()
 }
 onMounted(() => document.addEventListener('visibilitychange', stopIfHidden))
 // #endif
@@ -191,9 +220,16 @@ function chooseWebPhoto(source: 'camera' | 'album') {
   if (source === 'camera') { void startCamera(); return }
   dismissPicker?.()
   const token = ++generation
+  busy.value = true
+  status.value = '请在设备中选择一张照片。'
   dismissPicker = selectBrowserPhoto((file) => {
     if (!alive || token !== generation) return
-    if (!file) { status.value = '已取消选图。'; return }
+    dismissPicker = undefined
+    if (!file) {
+      busy.value = false
+      status.value = '已取消选图。'
+      return
+    }
     void inspectPhoto(token, () => browserPhoto(file))
   })
 }
@@ -203,14 +239,17 @@ function chooseWebPhoto(source: 'camera' | 'album') {
 function chooseMiniPhoto(source: 'camera' | 'album') {
   const token = ++generation
   busy.value = true
+  nativePicker = true
+  status.value = '请在设备中选择或拍摄一张照片。'
   uni.chooseMedia({
     count: 1, mediaType: ['image'], sourceType: [source], sizeType: ['original'],
     camera: props.kind === 'face' ? 'front' : 'back',
     success: ({ tempFiles }) => {
       const file = tempFiles[0]
       const path = file?.tempFilePath
+      nativePicker = false
+      if (!alive || token !== generation) { if (path) releaseMiniPhoto(path); return }
       if (!path) { busy.value = false; status.value = '没有选中照片。'; return }
-      if (!alive || token !== generation) { releaseMiniPhoto(path); return }
       void inspectPhoto(token, async () => {
         try {
           const canvas = await new Promise<Parameters<typeof miniPhoto>[2]>((resolve, reject) => {
@@ -228,6 +267,7 @@ function chooseMiniPhoto(source: 'camera' | 'album') {
       })
     },
     fail: ({ errMsg }) => {
+      nativePicker = false
       if (!alive || generation !== token) return
       busy.value = false
       status.value = errMsg.includes('cancel') ? '已取消。'
@@ -240,12 +280,10 @@ function chooseMiniPhoto(source: 'camera' | 'album') {
 
 onUnmounted(() => {
   alive = false
-  generation++
+  cancelPhotoWork()
   discard()
   // #ifdef H5
   document.removeEventListener('visibilitychange', stopIfHidden)
-  dismissPicker?.()
-  closeCamera()
   // #endif
 })
 </script>
@@ -294,13 +332,22 @@ onUnmounted(() => {
     <view class="panel stack photo-panel">
       <view class="photo-header">
         <view class="stack photo-intro">
-          <text class="panel-head">拍摄与画面检查</text>
+          <text class="panel-head">本机画面检查</text>
+          <text class="muted small">可选。检查光照、清晰度和构图，照片留在本机。</text>
+        </view>
+        <button class="btn" role="button" tabindex="0" :aria-expanded="checkOpen" @tap="toggleCheck"
+          @keydown.enter.prevent="toggleCheck">{{ checkOpen ? '关闭画面检查' : '打开画面检查' }}</button>
+      </view>
+      <template v-if="checkOpen">
+      <view class="photo-header">
+        <view class="stack photo-intro">
           <text class="muted">{{ atlas.framing }}</text>
           <text class="small">临时照片仅用于本机检查。可随时删除，关闭页面时也会清除。</text>
         </view>
         <view class="actions photo-actions">
           <button class="btn primary" :disabled="busy || cameraOpen" @tap="choosePhoto('camera')">拍摄{{ atlas.subject }}</button>
           <button class="btn" :disabled="busy || cameraOpen" @tap="choosePhoto('album')">从相册选图</button>
+          <button v-if="busy && !cameraOpen" class="link" @tap="cancelCheck">取消本次检查</button>
           <button class="btn" :aria-expanded="sample" @tap="sample = !sample">{{ sample ? '收起构图示例' : '查看构图示例' }}</button>
         </view>
       </view>
@@ -323,7 +370,7 @@ onUnmounted(() => {
         </view>
         <view class="actions">
           <button class="btn primary" :disabled="!cameraReady || busy" @tap="capture">拍下画面</button>
-          <button class="btn" @tap="stopCamera">关闭相机</button>
+          <button class="btn" @tap="cancelCheck">关闭相机</button>
         </view>
       </view>
       <!-- #endif -->
@@ -340,6 +387,7 @@ onUnmounted(() => {
         </view>
         <view class="stack photo-quality">
           <text class="panel-head">本次照片 · 画面检查</text>
+          <text class="muted small">依据画面的明暗、边缘细节和留白给出提示。</text>
           <view class="quality-row"><text class="gold">光照</text><text>{{ photo.quality.light }}</text></view>
           <view class="quality-row"><text class="gold">清晰度</text><text>{{ photo.quality.clarity }}</text></view>
           <view class="quality-row"><text class="gold">构图</text><text>{{ photo.quality.framing }}</text></view>
@@ -350,6 +398,7 @@ onUnmounted(() => {
       <!-- #ifdef MP-WEIXIN -->
       <canvas id="culture-pixel-canvas" class="pixel-canvas" type="2d" aria-hidden="true" />
       <!-- #endif -->
+      </template>
     </view>
   </view>
 </template>
@@ -376,6 +425,9 @@ onUnmounted(() => {
 .photo-frame image,.camera-host { width:100%; height:100%; display:block; }
 .camera-host :deep(video) { display:block; width:100%; height:100%; object-fit:contain; }
 .photo-guide { position:absolute; inset:11%; border:1px dashed #ffe0a4bb; border-radius:14px; pointer-events:none; }
+.photo-example .photo-guide::before, .photo-example .photo-guide::after { content:''; position:absolute; opacity:.6; }
+.photo-example .photo-guide::before { inset:12% 50%; border-left:1px dashed #ffe0a4; }
+.photo-example .photo-guide::after { inset:50% 12%; border-top:1px dashed #ffe0a4; }
 .quality-row { display:grid; grid-template-columns:64px 1fr; gap:8px; padding:8px 0; border-bottom:1px solid #99754d46; }
 .pixel-canvas { position:fixed; left:-400px; top:0; width:256px; height:256px; pointer-events:none; }
 @media (max-width:679px) {

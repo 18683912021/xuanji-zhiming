@@ -64,6 +64,7 @@ function fromApi(value: ApiConversation, messages: Message[] = []): Session {
     title: value.title, context: readingContext(value.reading_id || undefined),
     messages, updated: value.updated_at, online: true, archived: value.archived,
     readingId: value.reading_id || undefined,
+    dreamSourceRemoved: value.role === 'dream' && !!value.dream_context && !value.reading_id,
   }
 }
 
@@ -123,7 +124,9 @@ export async function hydrateConversation(id: string) {
     for (const message of previous) {
       if (!byId.has(message.id) && !message.remote) byId.set(message.id, message)
     }
-    setSession({ ...fromApi(meta, [...byId.values()]), hasOlder: turns.length === 100 })
+    const session = { ...fromApi(meta, [...byId.values()]), hasOlder: turns.length === 100 }
+    setSession(session)
+    return session
   }
 }
 

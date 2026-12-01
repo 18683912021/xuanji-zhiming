@@ -1,6 +1,9 @@
 import { Lunar, LunarMonth, Solar } from 'lunar-typescript'
 import { accountStore, api, identity, live, requestId } from '../../shared/api'
 import { dateKey, offsetDate } from '../../shared/storage'
+import { decodeRouteValue, destination, type Query } from '../../shared/navigation'
+import { supportedCalendarDate } from './calendar'
+import { validZone } from './astronomy'
 
 export type Repeat = '单次' | '每周' | '每月' | '每年'
 export type Overflow = 'skip' | 'last_day'
@@ -8,6 +11,7 @@ export interface LunarEventDay { year: number; month: number; day: number; leap_
 export interface CalendarEvent {
   id: string
   title: string
+  note?: string
   date: string
   repeat: Repeat
   reminder: boolean
@@ -27,6 +31,13 @@ let refreshing: { owner: string; work: Promise<void> } | undefined
 const parts = (value: string) => value.split('-').map(Number) as [number, number, number]
 const signedMonth = (lunar: LunarEventDay) => lunar.leap_month ? -lunar.month : lunar.month
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(a) - Date.parse(b)) / 86400000)
+
+export function calendarEventReturn(query: Query) {
+  if (!['calendar', 'star', 'almanac', 'perpetual'].includes(query.calendarView || '') || !supportedCalendarDate(query.calendarDay)) return
+  const zone = decodeRouteValue(query.calendarZone)
+  return destination('today', query.calendarView, { date: query.calendarDay,
+    timezone: validZone(zone) ? zone : undefined, pane: 'private' })
+}
 
 export function eventDay(timezone = 'Asia/Shanghai') {
   try {
@@ -96,7 +107,7 @@ export function countdown(date: string, timezone?: string) {
 
 function toWire(item: CalendarEvent) {
   return {
-    title: item.title, date: item.date, repeat: item.repeat, overflow: item.overflow || 'skip',
+    title: item.title, note: item.note, date: item.date, repeat: item.repeat, overflow: item.overflow || 'skip',
     birthday: item.birthday, reminder: item.reminder, timezone: item.timezone || 'Asia/Shanghai',
     lunar: item.lunar || null, source_profile_id: item.source_profile_id || null,
   }

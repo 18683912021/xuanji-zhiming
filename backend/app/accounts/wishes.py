@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.mysql import insert
 
 from app.accounts.auth import Member
-from app.accounts.models import PrivateWish
+from app.accounts.models import PrivateWish, WishPrayer
 from app.core.db import DbSession, utc_now
 from app.core.errors import ApiError
 from app.readings.almanac import validate_date
@@ -18,6 +18,7 @@ from app.readings.bazi import local_candidates, validate_zone
 from app.readings.calendar import astronomical_month, end_of_month
 
 router = APIRouter(prefix="/me/wishes", tags=["私人许愿"])
+PRAYER_ZONE = ZoneInfo("Asia/Shanghai")
 type Star = Literal["月亮", "金星", "木星", "织女星"]
 type Theme = Literal["爱情", "事业", "人际", "选择", "自我探索", "今日指引"]
 
@@ -66,6 +67,30 @@ class WishOut(WishInput):
     slot: WishSlot | None
     created_at: datetime
     updated_at: datetime
+
+
+class PrayerOut(BaseModel):
+    day: date
+    joined_at: datetime | None
+
+
+@router.get("/prayer")
+async def prayer_status(db: DbSession, account: Member) -> PrayerOut:
+    day = utc_now().astimezone(PRAYER_ZONE).date()
+    row = await db.get(WishPrayer, (account.id, day))
+    return PrayerOut(day=day, joined_at=row.joined_at if row else None)
+
+
+@router.put("/prayer")
+async def join_prayer(db: DbSession, account: Member) -> PrayerOut:
+    now = utc_now()
+    day = now.astimezone(PRAYER_ZONE).date()
+    action = insert(WishPrayer).values(account_id=account.id, day=day, joined_at=now)
+    await db.execute(action.on_duplicate_key_update(day=WishPrayer.day))
+    row = await db.get(WishPrayer, (account.id, day), with_for_update=True)
+    result = PrayerOut(day=day, joined_at=row.joined_at)
+    await db.commit()
+    return result
 
 
 def reference_slots(star: Star, day: date, zone: ZoneInfo, clock: time) -> list[dict]:
@@ -134,10 +159,13 @@ async def owned_wish(db: DbSession, account: Member, wish_id: UUID, *, lock=Fals
 @router.get("")
 async def list_wishes(
     db: DbSession, account: Member, limit: Annotated[int, Query(ge=1, le=100)] = 30,
-    offset: Annotated[int, Query(ge=0, le=10000)] = 0,
+    offset: Annotated[int, Query(ge=0, le=10000)] = 0, day: date | None = None,
 ) -> list[WishOut]:
-    rows = await db.scalars(select(PrivateWish).where(PrivateWish.account_id == account.id)
-                            .order_by(PrivateWish.updated_at.desc(), PrivateWish.id).limit(limit).offset(offset))
+    query = select(PrivateWish).where(PrivateWish.account_id == account.id)
+    if day is not None:
+        validate_date(day)
+        query = query.where(PrivateWish.details["timing"]["day"].as_string() == day.isoformat())
+    rows = await db.scalars(query.order_by(PrivateWish.updated_at.desc(), PrivateWish.id).limit(limit).offset(offset))
     return [project(row) for row in rows]
 
 

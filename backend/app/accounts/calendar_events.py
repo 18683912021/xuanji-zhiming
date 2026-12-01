@@ -27,6 +27,7 @@ class LunarDay(BaseModel):
 
 class EventFields(BaseModel):
     title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=48)]
+    note: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] = ""
     date: date
     repeat: Literal["单次", "每周", "每月", "每年"] = "单次"
     overflow: Literal["skip", "last_day"] = "skip"
@@ -65,8 +66,10 @@ async def events(db: DbSession, account: Member) -> list[EventOut]:
 async def put_event(event_id: UUID, payload: EventInput, db: DbSession, account: Member) -> EventOut:
     name = None
     address = (AccountCalendarEvent.account_id == account.id, AccountCalendarEvent.id == event_id)
-    if payload.source_profile_id is not None:
+    previous = None
+    if payload.source_profile_id is not None or "note" not in payload.model_fields_set:
         previous = await db.scalar(select(AccountCalendarEvent).where(*address).with_for_update())
+    if payload.source_profile_id is not None:
         if previous is not None and previous.details.get("source_profile_id") == str(payload.source_profile_id):
             name = previous.details.get("source_profile_name")
         else:
@@ -76,6 +79,8 @@ async def put_event(event_id: UUID, payload: EventInput, db: DbSession, account:
             if name is None:
                 raise ApiError(404, "profile_not_found", "出生档案已删除或不可访问。")
     details = {**payload.model_dump(mode="json"), "source_profile_name": name}
+    if previous is not None and "note" not in payload.model_fields_set:
+        details["note"] = previous.details.get("note", "")
     statement = insert(AccountCalendarEvent).values(
         account_id=account.id, id=event_id, details=details, updated_at=utc_now(),
     )

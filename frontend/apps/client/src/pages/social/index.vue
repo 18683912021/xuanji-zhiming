@@ -30,7 +30,7 @@ import { dateKey, makeId } from '../../shared/storage'
 const titles: Record<string, string> = {
   index: '关系与社区',
   matching: '心动匹配',
-  birthday: '同生日匹配',
+  birthday: '找同生日的人',
   feed: '关注动态',
   person: '个人主页',
   publish: '发布动态',
@@ -61,6 +61,12 @@ const community = ref<{ refresh: () => void }>()
 const communityView = computed(() => ['feed', 'person', 'publish', 'post', 'profile-edit', 'following', 'blocks', 'reports', 'moderation'].includes(view.value))
 const pairing = ref<{ refresh: () => void; shareTarget: () => Destination | undefined }>()
 const pairView = computed(() => pairViews.some(item => item === view.value))
+const matchingReturn = computed(() => {
+  const from = query.value.from
+  if (from !== 'birthday' && from !== 'matching') return undefined
+  if (!['chat', 'person', 'profile-edit', 'invite'].includes(view.value)) return undefined
+  return destination('social', from, { matchTab: query.value.matchTab === 'saved' ? 'saved' : undefined })
+})
 const reviewer = ref<string>()
 const canReview = computed(() => Boolean(reviewer.value && reviewer.value === identity.value?.id))
 
@@ -169,9 +175,9 @@ function shareCard() {
   <AppShell
     section="social"
     :title="titles[view]"
-    :back-to="destination('social', pairView && view !== 'pair-share' && view !== 'pair-invites'
+    :back-to="matchingReturn || destination('social', pairView && view !== 'pair-share' && view !== 'pair-invites'
       ? 'pair-invites' : view === 'chat' ? 'messages' : view === 'post' || view === 'publish' ? 'feed' : undefined)"
-    :back-label="pairView && view !== 'pair-share' && view !== 'pair-invites' ? '返回邀请列表' : undefined"
+    :back-label="matchingReturn ? '返回匹配' : pairView && view !== 'pair-share' && view !== 'pair-invites' ? '返回邀请列表' : undefined"
     :detail="view !== 'index'"
   >
     <template v-if="communityView || matchingView" #backdrop><view class="community-mist">
@@ -187,7 +193,7 @@ function shareCard() {
         <view class="cols-3">
           <template v-if="matchingAvailable">
             <NavLink class="panel" :to="destination('social', 'matching')">心动匹配</NavLink>
-            <NavLink class="panel" :to="destination('social', 'birthday')">同生日匹配</NavLink>
+            <NavLink class="panel" :to="destination('social', 'birthday')">找同生日的人</NavLink>
           </template>
           <NavLink class="panel" :to="destination('social', 'feed')">关注动态</NavLink
           ><NavLink class="panel" :to="destination('social', 'messages')">
@@ -201,7 +207,7 @@ function shareCard() {
           <NavLink v-if="canReview" class="panel" :to="destination('social', 'moderation')">社区审核</NavLink>
         </view>
       </template>
-      <MatchingWorkspace v-else-if="matchingView" :key="matchingView" ref="matching" :view="matchingView" />
+      <MatchingWorkspace v-else-if="matchingView" :key="matchingView" ref="matching" :view="matchingView" :initial-tab="query.matchTab" />
       <template v-else-if="view === 'messages'">
         <view class="chips"
           ><button

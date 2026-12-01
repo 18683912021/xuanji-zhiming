@@ -8,9 +8,12 @@ import type { Insight, Pair, Study } from '../../features/charts/study'
 const props = defineProps<{ result: Study; filter: string; detailed: boolean }>()
 defineEmits<{ inspect: [Insight]; pair: [Pair]; member: [string]; filter: [string] }>()
 const side = ref(0)
+const morePatterns = ref(false)
 const group = computed(() => props.result.members.length > 2)
 const shown = computed(() => props.result.pairs.filter((p) => !props.filter || p.ids.includes(props.filter)))
 const perspectives = computed(() => props.result.cards.filter((c) => c.id.startsWith('from-')))
+const overview = computed(() => props.result.pairs[0]?.overview || [])
+const groupPatterns = computed(() => props.result.groups.filter(item => item.insight))
 const common = computed(() => props.result.cards.filter((c) => !c.id.startsWith('from-')))
 const gaps = computed(() =>
   props.result.members.flatMap((m) => {
@@ -33,15 +36,22 @@ const boards = computed(() =>
     <text v-for="gap in gaps" :key="gap" class="meta">{{ gap }}</text>
     <view v-if="group" class="group-content">
       <text class="meta">共 {{ result.pairs.length }} 组双人对照</text>
+      <text class="subhead">组内共性</text>
+      <view v-if="groupPatterns.length" class="relation-insights">
+        <StudyCard v-for="item in morePatterns ? groupPatterns : groupPatterns.slice(0, 1)" :key="item.label" :insight="item.insight" @inspect="$emit('inspect', $event)" />
+      </view>
+      <text v-else class="meta">已知柱位中，各配对还没有重复出现的同类合冲害，可逐对查看。</text>
+      <button v-if="groupPatterns.length > 1" class="link" :aria-expanded="morePatterns" @tap="morePatterns = !morePatterns">{{ morePatterns ? '收起其他共性' : '展开其他共性' }}</button>
+      <text class="subhead">查看具体搭配</text>
       <view class="pills">
-        <button class="person-filter" :class="{ active: !filter }" @tap="$emit('filter', '')">
+        <button class="person-filter" :class="{ active: !filter }" :aria-pressed="!filter" @tap="$emit('filter', '')">
           全部配对
         </button>
         <button
           v-for="m in result.members"
           :key="m.id"
           class="person-filter"
-          :class="{ active: filter === m.id }"
+          :class="{ active: filter === m.id }" :aria-pressed="filter === m.id"
           @tap="$emit('filter', m.id)"
         >
           {{ m.name }}
@@ -51,21 +61,17 @@ const boards = computed(() =>
         <button v-for="p in shown" :key="p.ids.join(',')" class="open-pair" @tap="$emit('pair', p)">
           <view
             ><text class="pair-name">{{ p.names.join(' × ') }}</text
-            ><text class="pair-facts">{{ p.headline }}{{ p.partial ? ' · 有资料待补' : '' }}</text></view
-          ><text class="pair-action">查看对照</text>
+            ><text class="pair-facts">{{ p.priority ? p.overview?.[1]?.evidence[0]?.value : p.headline }}</text>
+            <text v-if="p.partial" class="pair-facts">有柱位待定</text></view
+          ><text class="pair-action">{{ p.priority ? '关注' + p.priority.slice(2) + ' · ' : '' }}查看对照</text>
         </button>
       </view>
-      <text v-if="result.groups.length" class="subhead">整组重复出现的关系</text>
-      <StudyCard
-        v-for="g in result.groups.filter((item) => item.insight)"
-        :key="g.label"
-        :insight="g.insight"
-        @inspect="$emit('inspect', $event)"
-      />
-      <text v-if="!result.groups.length" class="meta">各配对中尚未出现重复的同类组合，可逐对查看依据。</text>
     </view>
     <template v-else>
-      <StudyCard v-for="item in common" :key="item.id" :insight="item" @inspect="$emit('inspect', $event)" />
+      <view class="relation-insights">
+        <StudyCard v-for="item in overview.length ? overview : common" :key="item.id" :insight="item" @inspect="$emit('inspect', $event)" />
+      </view>
+      <StudyCard v-if="overview.length && detailed && common[0]" :insight="common[0]" @inspect="$emit('inspect', $event)" />
       <template v-if="perspectives.length">
         <view class="pills"
           ><button
@@ -174,7 +180,7 @@ const boards = computed(() =>
 .member-links {
   margin-top: 12px;
 }
-.boards {
+.relation-insights, .boards {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
@@ -183,7 +189,7 @@ const boards = computed(() =>
   min-width: 0;
 }
 @media (max-width: 960px) {
-  .boards {
+  .relation-insights, .boards {
     grid-template-columns: 1fr;
   }
 }

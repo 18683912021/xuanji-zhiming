@@ -4,7 +4,7 @@ let previousHomeScroll = 0
 
 <script setup lang="ts">
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
-import { onPageScroll, onShow, onUnload } from '@dcloudio/uni-app'
+import { onPageScroll, onShow } from '@dcloudio/uni-app'
 import AppShell from '../../components/AppShell.vue'
 import SceneImage from '../../components/SceneImage.vue'
 import { scenes } from '../../shared/artwork'
@@ -16,16 +16,21 @@ import ToolCard from '../../components/ToolCard.vue'
 import SectionHeading from '../../components/SectionHeading.vue'
 import SelectField from '../../components/SelectField.vue'
 import { defaultProfile, refreshBirthProfiles } from '../../features/account/state'
+import { concerns } from '../../features/catalog/concerns'
+import { reportThemeTarget } from '../../features/ai/reportThemes'
 import ConcernGrid from '../../features/catalog/ConcernGrid.vue'
 import TopicsList from '../../features/catalog/TopicsList.vue'
 import ZodiacBadge from '../../features/catalog/ZodiacBadge.vue'
-import { useCalendar, useFortune } from '../../features/catalog/remote'
+import { useCalendar, useFortunePeriod, type FortunePeriod } from '../../features/catalog/remote'
 import { todaySignOptions, useTodaySubject } from '../../features/calendar/todaySubject'
-import { activateToday } from '../../features/calendar/todayClock'
+import { activateToday, todayClock } from '../../features/calendar/todayClock'
+import { aspectTitle, clockText, leadMark, markLabels, usePersonalDaily } from '../../features/charts/personalDaily'
 import { useDailyTarot } from '../../features/divination/dailyTarot'
-import { fetchReading, loadReadingSummaries, readings, type Reading } from '../../features/divination/records'
+import ResultLinks from '../../features/divination/ResultLinks.vue'
+import { loadReadingSummaries, readings, type Reading } from '../../features/divination/records'
 import { continuableDrafts, experienceNames } from '../../features/divination/draft'
 import { hydrateConversation, refreshConversations } from '../../features/ai/remote'
+import { loadReportTemplates } from '../../features/ai/reports'
 import { officialRoles, roleForReading, sessions, type Session } from '../../features/ai/state'
 import { currentTerm } from '../../features/calendar/terms'
 import { events, happensOn, refreshCalendarEvents } from '../../features/calendar/events'
@@ -37,28 +42,40 @@ const { day: date, daily } = useDailyTarot()
 const term = computed(() => currentTerm(parseDate(date.value)))
 const { sign, personal, chooseSign, togglePersonal } = useTodaySubject()
 const signOptions = todaySignOptions
-const fortune = useFortune(sign, date)
+const { result: fortune, loading: fortuneLoading, failed: fortuneFailed } = useFortunePeriod(sign, date, ref<FortunePeriod>('today'))
 const calendar = useCalendar(date)
-const eventCount = computed(() => live && (!identity.value || identity.value.is_guest) ? 0 : events.state.value.filter(event => happensOn(event, date.value)).length)
-const annualTarget = computed(() => destination('charts', 'bazi', {
-  chapter: 'annual', id: defaultProfile.value?.id, sample: defaultProfile.value ? undefined : '1',
+const analysisZone = computed(() => todayClock.value.timezone)
+const { result: personalResult, issue: personalIssue } = usePersonalDaily(date, analysisZone, defaultProfile, personal)
+const personalEvent = computed(() => personalResult.value?.facts.events[0])
+const personalMark = computed(() => personalEvent.value && leadMark(personalEvent.value))
+const personalTarget = computed(() => destination('today', 'personal', {
+  date: date.value, timezone: analysisZone.value, id: defaultProfile.value?.id, sample: defaultProfile.value ? undefined : '1', from: 'home',
 }))
-const fortuneTarget = computed(() => destination('today', 'fortune', { sign: sign.value.id, date: date.value }))
+const member = computed(() => !live || (!!identity.value && !identity.value.is_guest))
+const eventCount = computed(() => member.value ? events.state.value.filter(event => happensOn(event, date.value)).length : 0)
+const annualTarget = computed(() => destination('charts', 'bazi', {
+  chapter: 'annual', year: date.value.slice(0, 4), id: defaultProfile.value?.id, sample: defaultProfile.value ? undefined : '1',
+}))
+const fortuneTarget = computed(() => destination('today', 'fortune', {
+  sign: sign.value.id, date: date.value, timezone: analysisZone.value, from: 'home',
+}))
+const calendarTarget = computed(() => destination('today', 'calendar', { date: date.value, timezone: analysisZone.value, from: 'home' }))
 const dailyTarget = computed(() => daily.value
-  ? destination('account', 'result', { id: daily.value.id })
+  ? destination('account', 'result', { id: daily.value.id, from: 'home' })
   : destination('divination', 'daily'))
 
 const draftItems = computed(() => continuableDrafts().slice(0, 3))
 const latest = shallowRef<Reading[]>()
 const recentResults = computed(() => {
   const local = readings.state.value
-  return (latest.value ? [...latest.value.filter(item => local.some(saved => saved.id === item.id)), ...local.filter(item => !item.online)] : local)
-    .filter((item, index, items) => items.findIndex(other => other.id === item.id) === index)
+  const items = (latest.value ? [...latest.value.filter(item => local.some(saved => saved.id === item.id)), ...local.filter(item => !item.online)] : local)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-    .slice(0, 2)
+  const byKind = items.filter((item, index) => items.findIndex(other => other.kind === item.kind) === index)
+  const first = byKind.slice(0, 2)
+  const dailyResult = byKind.find(item => item.kind === 'daily')
+  return dailyResult && !first.includes(dailyResult) ? [...first, dailyResult] : first
 })
 const recentChats = computed(() => sessions.state.value.filter(item => !item.archived).sort((a, b) => b.updated.localeCompare(a.updated)).slice(0, 2))
-const hasActivity = computed(() => draftItems.value.length || recentResults.value.length || recentChats.value.length)
 type AvailableRole = { id: string; model_available: boolean; reading_kinds: string[] }
 const availableRoles = shallowRef<AvailableRole[]>([])
 const homeRoles = computed(() => officialRoles.filter(role => availableRoles.value.some(item => item.id === role.id)).slice(0, 3))
@@ -75,11 +92,12 @@ const quickTools = computed(() => [
   { title: '八字流年', description: defaultProfile.value ? '使用默认档案看流年' : '查看一份流年例盘', glyph: '☯', to: annualTarget.value },
   { title: '老黄历', description: '查询日期、传统宜忌与时辰', glyph: '☼', to: destination('today', 'almanac', { date: date.value }) },
 ])
-const discoveries = [
+const reportAvailable = ref(false)
+const discoveries = computed(() => [
   { title: '星座配对', description: '按元素、属性和角距比较两种表达方式', glyph: '♈', to: destination('explore', 'compatibility') },
   { title: '六爻对照例盘', description: '查看家人之贲的世应、旬空和取用依据', glyph: '䷀', to: destination('divination', 'liuyao', { example: '1' }) },
-  { title: '报告目录', description: '从一份已完成的体验查看报告', glyph: '▧', to: destination('ai', 'reports') },
-]
+  ...(reportAvailable.value ? [{ title: '报告目录', description: '查看开放的报告样例及所需记录', glyph: '▧', to: destination('ai', 'reports') }] : []),
+])
 const reducedMotion = useReducedMotion()
 const backdropStyle = { '--home-art': `url(${scenes.home.desktop})` }
 const entering = usePageMotion()
@@ -103,9 +121,14 @@ async function refreshHome() {
     void api<AvailableRole[]>('/ai/roles')
       .then(roles => { availableRoles.value = roles.filter(role => role.model_available) })
       .catch(() => { availableRoles.value = [] })
-    if (owner) void loadReadingSummaries({ limit: 8 }).then(result => {
-      if (identity.value?.id === owner) latest.value = result.items
-    }).catch(() => undefined)
+    void loadReportTemplates()
+      .then(templates => { reportAvailable.value = templates.some(template => template.base_available) })
+      .catch(() => { reportAvailable.value = false })
+    if (owner) void Promise.allSettled([loadReadingSummaries({ limit: 8 }), loadReadingSummaries({ kind: 'daily', limit: 1 })])
+      .then(([results, dailyResult]) => {
+        if (identity.value?.id !== owner || results.status !== 'fulfilled') return
+        latest.value = [...results.value.items, ...(dailyResult.status === 'fulfilled' ? dailyResult.value.items : [])]
+      })
     void Promise.allSettled([refreshBirthProfiles(), refreshConversations(), refreshCalendarEvents()])
   }
 }
@@ -119,7 +142,6 @@ onShow(() => {
   void refreshHome()
 })
 onPageScroll(({ scrollTop }) => { previousHomeScroll = scrollTop })
-onUnload(() => { previousHomeScroll = 0 })
 
 async function openActivity(item: Reading | Session, kind: 'result' | 'chat') {
   if (opening.value) return
@@ -127,12 +149,9 @@ async function openActivity(item: Reading | Session, kind: 'result' | 'chat') {
   activityMessage.value = ''
   const owner = identity.value?.id
   try {
-    if (item.online) {
-      if (kind === 'result' && !await fetchReading(item.id)) return
-      if (kind === 'chat') await hydrateConversation(item.id)
-    }
+    if (item.online && kind === 'chat') await hydrateConversation(item.id)
     if (identity.value?.id !== owner) return
-    await go(kind === 'result' ? destination('account', 'result', { id: item.id }) : destination('ai', 'chat', { id: item.id }))
+    await go(kind === 'result' ? destination('account', 'result', { id: item.id, from: 'home' }) : destination('ai', 'chat', { id: item.id }))
   } catch (cause) {
     if (identity.value?.id !== owner) return
     if (cause instanceof ApiError && cause.status === 404) {
@@ -164,128 +183,115 @@ function seeTools() {
       </view>
     </template>
 
-    <view>
-      <view class="content-width hero-layout">
+    <view class="content-width hero-layout">
         <view class="hero-copy">
           <text class="hero-title">
             <text class="title-line">窥天地玄机，</text>
             <text class="title-line">知人生万象</text>
           </text>
-          <text class="hero-subtitle">
-            <text>以东方智慧为引，</text><text class="subtitle-continuation">探索命理、梦境与人生可能。</text>
-          </text>
           <view class="actions hero-actions">
-            <button class="btn primary realm-button" @tap="seeTools">
-              开启玄境
-            </button>
-            <NavLink class="btn secondary-button" :to="destination('divination', 'tarot')"
-              >抽一张塔罗</NavLink
-            >
+            <NavLink class="btn primary" :to="dailyTarget">{{ daily ? '回看今日日签' : '翻开今日塔罗' }}</NavLink>
+            <button class="btn secondary-button" @tap="seeTools">常用工具</button>
           </view>
         </view>
-      </view>
 
-      <view class="content-width">
         <view class="home-panel today-card">
           <view class="today-heading">
             <text class="section-title">今日一览</text>
             <text class="gold small today-date">{{ displayDate(date) }} · {{ calendar?.solar_term || term.title }}</text>
           </view>
           <view class="today-main">
-            <AppIcon v-if="personal" name="bazi" class="today-glyph" />
+            <AppIcon v-if="personal" name="chart" class="today-glyph" />
             <ZodiacBadge v-else :sign="sign" small />
             <view>
               <text class="block today-label">
-                {{ personal ? defaultProfile?.name + ' · 八字流年' : sign.name + ' · 今日运势' }}
+                {{ personal ? defaultProfile?.name + ' · 个人每日' : sign.name + ' · 星座今日' }}
               </text>
               <text v-if="!personal" class="gold small">{{ fortune?.availability === 'published' ? '今日编辑稿' : '星座图鉴 · 常驻内容' }}</text>
-              <text class="block muted">{{ personal ? '带入默认档案，查看当前流年与大运依据。' : fortune?.summary || sign.prompt }}</text>
+              <text v-else class="gold small">西洋个人行运 · {{ analysisZone }}</text>
+              <text class="block muted">{{ personal ? personalResult?.editorial.theme || personalIssue || '正在读取当天主题…' : fortune?.summary || sign.prompt }}</text>
+              <text v-if="live && !personal && !fortuneLoading && fortune?.availability !== 'published'" class="block muted small">
+                {{ fortuneFailed ? '今日稿件暂时无法读取。' : '今日暂无发布稿。' }}
+              </text>
+              <text v-if="personal && personalEvent && personalMark" class="block muted small">{{ aspectTitle(personalEvent) }} · {{ markLabels[personalMark.kind] }} {{ clockText(personalMark.local) }}</text>
             </view>
           </view>
           <view class="today-controls">
             <SelectField
+              v-if="!personal"
               label="星座"
               :model-value="sign.id"
               :options="signOptions"
               @update:model-value="chooseSign"
             />
             <view class="today-actions">
-              <button class="link" @tap="togglePersonal">
-                {{ personal ? '切回星座运势' : '切换个人运势' }}
-              </button>
-              <NavLink
-                class="link"
-                :to="personal ? annualTarget : fortuneTarget"
-              >
-                {{ personal ? '查看八字流年' : '查看今日详情' }}
-              </NavLink>
+              <NavLink class="link" :to="personal ? personalTarget : fortuneTarget">{{ personal ? '查看当天相位' : '查看星座运势' }}</NavLink>
+              <button v-if="defaultProfile" class="link" @tap="togglePersonal">{{ personal ? '切回星座今日' : '切到个人每日' }}</button>
+              <NavLink v-else class="link" :to="personalTarget">查看个人每日示例</NavLink>
             </view>
           </view>
           <view class="today-shortcuts">
-            <NavLink class="row-link" :to="dailyTarget">
-              <text>每日塔罗</text><text class="gold small">{{ daily ? '回看日签' : '翻开日签' }}</text>
+            <NavLink class="today-shortcut" :to="calendarTarget">
+              <AppIcon name="today" class="shortcut-icon" />
+              <view><text class="block">星象日历</text><text class="muted small">{{ calendar?.moon_phase?.name || term.title }}</text></view>
             </NavLink>
-            <NavLink class="row-link" :to="destination('today', 'calendar', { date })">
-              <text>星象日历</text><text class="gold small">{{ calendar?.moon_phase?.name || calendar?.solar_term || term.title }}</text>
+            <NavLink class="today-shortcut" :to="destination('account', 'events')">
+              <AppIcon name="note" class="shortcut-icon" />
+              <view><text class="block">私人事件</text><text class="muted small">{{ member ? '今日 ' + eventCount + ' 条' : '登录后查看' }}</text></view>
             </NavLink>
-            <NavLink class="row-link" :to="destination('account', 'events')">
-              <text>我的事件</text><text class="gold small">{{ eventCount ? '今日 ' + eventCount + ' 条' : '管理私人事件' }}</text>
+            <NavLink class="today-shortcut" :to="annualTarget">
+              <AppIcon name="bazi" class="shortcut-icon" />
+              <view><text class="block">八字流年</text><text class="muted small">{{ defaultProfile ? '年度主题' : '查看例盘' }}</text></view>
             </NavLink>
           </view>
         </view>
-      </view>
     </view>
 
     <view class="content-width home-content">
-      <view class="section-block tool-section">
+      <view class="section-block tool-section home-concerns">
         <SectionHeading title="你想了解什么？" :to="destination('explore')" action="探索全部" />
         <ConcernGrid />
+        <view v-if="reportAvailable" class="stack home-report-themes">
+          <SectionHeading title="主题报告" :to="destination('ai', 'reports')" action="报告目录" />
+          <view class="chips"><NavLink v-for="item in concerns" :key="item.id" class="chip" :to="reportThemeTarget(item.id)">{{ item.title }}</NavLink></view>
+        </view>
       </view>
-      <view class="section-block tool-section">
+
+      <view class="section-block tool-section home-quick">
         <view id="home-tools" class="page-scroll-anchor" aria-hidden="true"></view>
         <SectionHeading title="常用工具" :to="destination('explore')" />
         <view class="quick-grid">
           <ToolCard v-for="tool in quickTools" :key="tool.title" v-bind="tool" feature plain />
         </view>
       </view>
-
-      <view class="section-block">
+      <view v-if="draftItems.length || recentChats.length || recentResults.length || opening || activityMessage" class="section-block home-activity">
         <view class="home-panel stack continue-panel">
-          <SectionHeading title="继续上次" :to="destination('account', 'records')" action="全部记录" />
+          <SectionHeading title="继续上次" />
           <text v-if="activityMessage" class="notice" role="status">{{ activityMessage }}</text>
-          <view v-if="hasActivity" class="continue-groups">
-            <view v-if="draftItems.length" class="stack">
-              <text class="gold small">未完成</text>
-              <NavLink v-for="item in draftItems" :key="item.kind" class="row-link continue-row" :to="item.to">
-                <view><text>{{ item.title }}</text><text class="muted block small">{{ clockLabel(item.time) ? clockLabel(item.time) + ' · ' : '' }}{{ item.status }}</text></view>
-              </NavLink>
-            </view>
-            <view v-if="recentResults.length" class="stack">
-              <text class="gold small">最近结果</text>
-              <button v-for="item in recentResults" :key="item.id" class="row-link continue-row continue-button"
-                role="button" tabindex="0" :disabled="!!opening" @tap="openActivity(item, 'result')"
-                @keydown.enter.prevent="openActivity(item, 'result')" @keydown.space.prevent="openActivity(item, 'result')">
-                <view><text>{{ experienceNames[item.kind] || '体验结果' }}</text><text class="muted block small">{{ clockLabel(item.createdAt) }} · {{ item.saved ? '已保存' : '已完成' }}</text></view>
-              </button>
-            </view>
-            <view v-if="recentChats.length" class="stack">
-              <text class="gold small">最近会话</text>
-              <button v-for="item in recentChats" :key="item.id" class="row-link continue-row continue-button"
-                role="button" tabindex="0" :disabled="!!opening" @tap="openActivity(item, 'chat')"
-                @keydown.enter.prevent="openActivity(item, 'chat')" @keydown.space.prevent="openActivity(item, 'chat')">
-                <view><text>{{ item.roleName }}</text><text class="muted block small">{{ clockLabel(item.updated) }} · 继续对话</text></view>
-              </button>
-            </view>
-          </view>
-          <view v-else class="actions">
-            <NavLink class="btn" :to="destination('divination', 'tarot', { spread: 'single' })">开始一张塔罗</NavLink>
-            <NavLink class="btn" :to="annualTarget">{{ defaultProfile ? '查看个人流年' : '查看八字流年例盘' }}</NavLink>
-          </view>
+          <NavLink v-for="item in draftItems" :key="item.kind" class="row-link continue-row" :to="item.to">
+            <view><text>{{ item.title }}</text><text class="muted block small">{{ clockLabel(item.time) ? clockLabel(item.time) + ' · ' : '' }}{{ item.status }}</text></view>
+          </NavLink>
+          <button v-for="item in recentChats" :key="item.id" class="row-link continue-row continue-button"
+            role="button" tabindex="0" :disabled="!!opening" @tap="openActivity(item, 'chat')"
+            @keydown.enter.prevent="openActivity(item, 'chat')" @keydown.space.prevent="openActivity(item, 'chat')">
+            <view><text>AI 对话</text><text class="muted block small">{{ clockLabel(item.updated) }} · {{ availableRoles.some(role => role.id === item.roleId) ? '继续对话' : '回看会话' }}</text></view>
+          </button>
+          <text v-if="!draftItems.length && !recentChats.length" class="muted small">暂无草稿或可继续的会话。</text>
+        </view>
+        <view class="home-panel stack">
+          <SectionHeading title="近期结果" :to="destination('account', 'records')" action="全部记录" />
+          <button v-for="item in recentResults" :key="item.id" class="row-link continue-row continue-button"
+            role="button" tabindex="0" :disabled="!!opening" @tap="openActivity(item, 'result')"
+            @keydown.enter.prevent="openActivity(item, 'result')" @keydown.space.prevent="openActivity(item, 'result')">
+            <view><text>{{ experienceNames[item.kind] || '体验结果' }}</text><text class="muted block small">{{ clockLabel(item.kind === 'daily' ? item.date : item.createdAt) }} · {{ item.saved ? '已保存' : '已完成' }}</text></view>
+          </button>
+          <text v-if="!recentResults.length" class="muted small">暂无已完成的体验。</text>
         </view>
       </view>
 
       <view class="section-block">
         <SectionHeading title="发现" :to="destination('explore')" action="更多工具" />
+        <ResultLinks from="home" />
         <view class="cols-3">
           <ToolCard v-for="tool in discoveries" :key="tool.title" v-bind="tool" plain />
         </view>
@@ -359,10 +365,10 @@ function seeTools() {
 }
 .hero-art {
   position: absolute;
-  top: 0;
-  left: 72%;
-  width: clamp(900px, 100vw, 1536px);
-  height: clamp(600px, 66.6667vw, 1024px);
+  top: -58px;
+  left: 43%;
+  width: clamp(840px, 78vw, 1200px);
+  height: clamp(560px, 52vw, 800px);
   transform: translateX(-50%);
   filter: brightness(1.12) contrast(1.045);
   -webkit-mask-image: linear-gradient(90deg, transparent, #000 24%, #000 81%, transparent);
@@ -371,10 +377,11 @@ function seeTools() {
 .hero-layout {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(370px, .84fr);
   align-items: center;
-  min-height: clamp(365px, 36vw, 520px);
-  padding: 36px 0;
+  min-height: clamp(390px, 34vw, 500px);
+  gap: clamp(24px, 5vw, 78px);
+  padding: 28px 0;
 }
 .hero-copy::before {
   display: block;
@@ -387,7 +394,7 @@ function seeTools() {
 }
 .hero-title {
   display: block;
-  font: 600 clamp(41px, 4.8vw, 74px) / 1.13 var(--serif);
+  font: 600 clamp(36px, 4.15vw, 62px) / 1.13 var(--serif);
   letter-spacing: 0.04em;
   color: #fff3e4;
   text-shadow:
@@ -403,30 +410,11 @@ function seeTools() {
   display: block;
 }
 .title-line + .title-line { color: #f4dfbd; }
-.hero-subtitle {
-  display: block;
-  max-width: 33em;
-  margin: 20px 0 25px;
-  font: 450 clamp(14px, 1.3vw, 19px) / 1.68 var(--serif);
-  color: #ead9ee;
-  letter-spacing: 0.035em;
-  text-shadow:
-    0 0 2px #000,
-    0 0 5px #000,
-    0 0 11px #000,
-    0 0 21px #000,
-    0 0 30px #000d;
-}
+.hero-actions { margin-top: 23px; }
 .hero-actions .btn {
   min-height: 51px;
   padding: 0 21px;
   font: 650 17px/1.2 var(--serif);
-}
-.hero-actions .realm-button {
-  min-width: 179px;
-  gap: 15px;
-  font-size: 20px;
-  letter-spacing: .04em;
 }
 .hero-actions .secondary-button {
   color: #f8e8d1;
@@ -455,23 +443,24 @@ function seeTools() {
 }
 .today-card {
   display: grid;
-  grid-template-columns: minmax(126px, 0.7fr) minmax(0, 1.85fr) minmax(0, 1.7fr);
+  grid-template-columns: minmax(0, 1fr);
   align-items: center;
-  column-gap: clamp(12px, 2.6vw, 37px);
+  gap: 12px;
   padding: 17px 19px;
   border: 1px solid #a67d607e;
   border-radius: 12px;
+  background: var(--silk-weave), radial-gradient(ellipse at 7% 0%, #483040ee, #24192aef 64%, #1b1325f5);
   box-shadow: inset 0 1px #ffda9c28, inset 0 -1px #10081b8f, 0 7px 21px #0a040e57;
 }
 .today-card :deep(.select-field) {
   background-color: #181124ad;
 }
 .today-heading {
-  display: grid;
-  gap: 6px;
-}
-.today-date {
-  white-space: nowrap;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: baseline;
+  justify-content: space-between;
 }
 .today-main {
   display: flex;
@@ -489,30 +478,35 @@ function seeTools() {
   margin-bottom: 3px;
 }
 .today-controls {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: end;
-  gap: 14px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
 }
+.today-controls :deep(.select-field) { flex: 1; min-width: 132px; }
 .today-actions {
-  display: grid;
-  gap: 3px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 12px;
 }
+.today-actions .link { min-height: 36px; display: inline-flex; align-items: center; }
 .today-shortcuts {
-  grid-column: 1 / -1;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
-  margin-top: 14px;
+  gap: 8px;
+  padding-top: 8px;
   border-top: 1px solid #b58b6259;
 }
-.today-shortcuts .row-link { min-height: 43px; margin: 2px 0 0; padding-inline: 0; border-bottom: 0; }
-.continue-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(235px, 100%), 1fr)); gap: 16px; }
+.today-shortcut { display: flex; align-items: center; gap: 6px; min-height: 45px; line-height: 1.38; color: #f7e8d5; }
+.shortcut-icon.app-icon { width: 24px; height: 24px; }
+.home-activity { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
 .continue-row { min-height: 48px; text-align: left; }
 .continue-button { width: 100%; margin: 0; color: inherit; font: inherit; background: transparent; border-radius: 0; }
 .home-content {
   position: relative;
 }
+.home-report-themes { margin-top: 18px; }
 .home-topics { position: relative; }
 .tool-section {
   position: relative;
@@ -549,21 +543,28 @@ function seeTools() {
   }
 }
 @media (max-width: 767px) {
+  .home-content { display: flex; flex-direction: column; }
+  .home-activity { order: -3; }
+  .home-quick { order: -2; }
+  .home-concerns { order: -1; }
   .nebula-band {
     display: none;
   }
   .hero-art {
-    top: -5vw;
+    top: -12vw;
     left: 50%;
     width: max(100%, min(112vw, 650px));
-    height: max(calc(100% + 5vw), min(168vw, 975px));
+    height: min(160vw, 950px);
     -webkit-mask-image: none;
     mask-image: none;
   }
   .hero-layout {
-    display: block;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
     min-height: 0;
-    padding: min(55vw, 300px) 0 21px;
+    padding: min(33vw, 182px) 0 8px;
+  }
+  .hero-copy {
     text-align: center;
   }
   .hero-copy::before {
@@ -572,48 +573,30 @@ function seeTools() {
     background: var(--gold-rule);
   }
   .hero-title {
-    font-size: clamp(33px, 8.6vw, 51px);
-  }
-  .hero-subtitle {
-    margin: 11px auto 16px;
-    max-width: 24em;
-  }
-  .subtitle-continuation {
-    display: block;
+    font-size: clamp(27px, 7.2vw, 46px);
   }
   .hero-actions {
     justify-content: center;
+    margin-top: 13px;
   }
   .hero-actions .btn {
     min-height: 44px;
     padding: 0 12px;
     font-size: 15px;
   }
-  .hero-actions .realm-button {
-    min-width: 142px;
-    gap: 8px;
-    font-size: 17px;
-  }
   .today-card {
     grid-template-columns: minmax(0, 1fr);
     gap: 10px;
     padding: 14px;
-  }
-  .today-heading {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
   }
   .today-glyph {
     flex-basis: 38px;
     width: 38px;
     height: 38px;
   }
-  .today-controls {
-    gap: 11px;
-  }
-  .today-shortcuts { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 0; }
-  .today-shortcuts .row-link { display: grid; gap: 2px; align-content: center; min-height: 48px; font-size: 13px; }
+  .today-shortcuts { gap: 5px; }
+  .today-shortcut { display: grid; justify-items: center; gap: 3px; text-align: center; font-size: 13px; }
+  .home-activity { grid-template-columns: minmax(0, 1fr); }
   .quick-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 9px;
@@ -623,4 +606,22 @@ function seeTools() {
     gap: 8px;
   }
 }
+/* #ifdef H5 */
+@media (min-width: 768px) {
+  .hero-art { top: 0; left: 72%; width: clamp(900px, 100vw, 1536px); height: clamp(600px, 66.6667vw, 1024px); }
+  .hero-layout { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0; min-height: 0; padding: 0; }
+  .hero-copy { display: grid; align-content: center; justify-items: start; min-height: clamp(365px, 36vw, 520px); padding: 36px 0; }
+  .hero-title { font-size: clamp(41px, 4.8vw, 74px); }
+  .today-card { grid-column: 1 / -1; grid-template-columns: minmax(126px, .7fr) minmax(0, 1.85fr) minmax(0, 1.7fr); column-gap: clamp(12px, 2.6vw, 37px); }
+  .today-heading { display: grid; justify-content: start; gap: 6px; }
+  .today-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 14px; }
+  .today-controls .today-actions:only-child { grid-column: 1 / -1; }
+  .today-actions { display: grid; gap: 3px; }
+  .today-actions .link { min-height: 28px; }
+  .today-shortcuts { grid-column: 1 / -1; gap: 14px; }
+}
+@media (min-width: 768px) and (max-width: 970px) {
+  .today-controls { grid-template-columns: minmax(0, 1fr); }
+}
+/* #endif */
 </style>

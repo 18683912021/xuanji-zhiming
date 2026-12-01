@@ -1,3 +1,4 @@
+import type { PlaceSource } from './chartBirth'
 export type PairSlot = 'A' | 'B'
 export interface PairPlanet {
   id: string; name: string; longitude: number | null; house: number | null
@@ -8,7 +9,7 @@ export interface PairMember {
   id: string
   name: string
   birth: { year: number; month: number; day: number; calendar: 'solar' | 'lunar'; timezone: string; birth_time?: string | null }
-  location: { longitude: number; latitude: number; place: string } | null
+  location: { longitude: number; latitude: number; place: string; place_source?: PlaceSource } | null
   chart: {
     mode: 'timed' | 'date'
     time_precision: string
