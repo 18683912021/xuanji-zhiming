@@ -29,12 +29,16 @@ from app.readings.bazi import (
 from app.readings.liuyao import VERSION as LIUYAO_VERSION
 from app.readings.liuyao import build_liuyao
 from app.readings.models import Reading, ReadingReport
+from app.readings.report_topics import TOPIC_REPORTS, report_sections
 from app.readings.router import RequestKey
 from app.readings.shares import TITLES, summary
 
 router = APIRouter(prefix="/reports", tags=["基础报告"])
 logger = logging.getLogger(__name__)
-type Template = Literal["bazi", "match-bazi", "astro", "tarot", "liuyao", "review"]
+type Template = Literal[
+    "bazi", "match-bazi", "astro", "tarot", "liuyao", "review",
+    "love-style", "career-direction", "social-boundary", "choice-clarity", "self-pattern", "today-focus",
+]
 VERSION = "2"
 LABELS = {
     "bazi": ("四柱与五行报告", "八字"),
@@ -253,7 +257,12 @@ def base_sections(template: Template, reading: Reading) -> list[dict]:
 
 
 def render_report(template: Template, reading: Reading) -> list[dict]:
-    sections = base_sections(template, reading)
+    topic = TOPIC_REPORTS.get(template)
+    if topic:
+        original = base_sections(topic.source_kind, reading) if topic.source_kind in ("bazi", "match-bazi") else []
+        sections = report_sections(template, reading, original)
+    else:
+        sections = base_sections(template, reading)
     sources = (reading.snapshot or {}).get("sources") or []
     source_label = "、".join(item["name"] for item in sources[:3]) or TITLES[reading.kind] + "快照"
     for index, part in enumerate(sections):
@@ -266,11 +275,19 @@ def render_report(template: Template, reading: Reading) -> list[dict]:
 
 
 def describe(template: Template) -> dict:
-    name, category = LABELS[template]
-    requires, description, section, view = REQUIREMENTS[template]
+    topic = TOPIC_REPORTS.get(template)
+    source_kind = topic.source_kind if topic else template
+    base = "tarot" if source_kind == "daily" else source_kind
+    name, category = LABELS[base]
+    requires, description, section, view = REQUIREMENTS[base]
+    if topic:
+        name, description = topic.title, topic.description
+    if source_kind == "daily":
+        requires, view = "每日塔罗记录", "daily"
     return {
         "id": template, "name": name, "category": category, "version": VERSION,
         "requires": requires, "description": description, "section": section, "view": view,
+        "source_kind": source_kind, "topic": topic.topic if topic else None,
         "base_available": True, "quota": "成功生成计 1 次报告额度",
     }
 
@@ -284,8 +301,17 @@ def source_meta(reading: Reading) -> dict:
     }
 
 
-@lru_cache(maxsize=len(LABELS))
+@lru_cache(maxsize=len(LABELS) + len(TOPIC_REPORTS))
 def example_reading(template: Template) -> Reading:
+    if template == "choice-clarity":
+        result = rules.draw_tarot("choices", [5, 26, 57], seed=b"report-example-choices")
+        return Reading(kind="tarot", result=result, rules_version=rules.tarot_catalog["version"])
+    if template == "today-focus":
+        result = rules.draw_tarot("single", [5], seed=b"report-example-daily", daily=True)
+        result["daily_text"] = rules.daily_tarot_text(result["cards"][0])
+        return Reading(kind="daily", result=result, rules_version=rules.tarot_catalog["version"])
+    if topic := TOPIC_REPORTS.get(template):
+        return example_reading(topic.source_kind)
     birth = BirthInput(year=1995, month=9, day=24, birth_time="14:20")
     if template in ("tarot", "review"):
         result = rules.draw_tarot("timeline", [5, 26, 57], seed=b"public-report-example-v2")
@@ -312,7 +338,18 @@ def example_reading(template: Template) -> Reading:
 
 @router.get("/templates")
 def templates(request: Request) -> list[dict]:
-    return [{**describe(template), "ai_available": request.app.state.agent is not None} for template in LABELS]
+    available = request.app.state.agent is not None
+    return [
+        {**describe(template), "ai_available": available, "sample_summary": topic_sample_summary(template)}
+        for template in (*TOPIC_REPORTS, *LABELS)
+    ]
+
+
+@lru_cache(maxsize=len(LABELS) + len(TOPIC_REPORTS))
+def topic_sample_summary(template: Template) -> str | None:
+    if template not in TOPIC_REPORTS:
+        return None
+    return render_report(template, example_reading(template))[0]["content"]
 
 
 @router.get("/templates/{template}/example")
@@ -351,12 +388,15 @@ async def generate(
         source_template = "tarot"
     if reading.kind == "bazi-study":
         source_template = "match-bazi" if reading.result["chapter"] == "relations" else "bazi"
-    if payload.template != "review" and payload.template != source_template:
+    topic = TOPIC_REPORTS.get(payload.template)
+    compatible = (reading.kind == "daily" if topic and topic.source_kind == "daily"
+                  else (topic.source_kind if topic else payload.template) == source_template)
+    if payload.template != "review" and not compatible:
         raise ApiError(422, "incompatible_report", "所选资料与报告模板不匹配。")
     now, attempt = utc_now(), uuid4()
     operation = "report:" + key
     await reserve(db, account.id, "report", operation, "report_base", attempt, now + timedelta(seconds=30), now=now)
-    title, category = LABELS[payload.template]
+    spec = describe(payload.template)
     sections = render_report(payload.template, reading)
     if not sections:
         raise ApiError(422, "report_source_incomplete", "此资料缺少生成报告所需的内容。")
@@ -367,8 +407,8 @@ async def generate(
             reading_id=reading.id,
             request_key=key,
             template=payload.template,
-            title=title,
-            category=category,
+            title=spec["name"],
+            category=spec["category"],
             sections=sections,
             source=source_meta(reading),
         )

@@ -21,6 +21,9 @@ export interface ReportTemplate {
   section: Page
   view: string
   version: string
+  source_kind?: string
+  topic?: string | null
+  sample_summary?: string | null
   quota: string
   base_available: boolean
   ai_available: boolean
@@ -44,8 +47,11 @@ export function templateForReading(item: Reading) {
   return ['astro', 'bazi', 'match-bazi', 'tarot', 'liuyao'].includes(kind) ? kind : 'review'
 }
 
-export function allowsReport(template: string, item: Reading) {
-  return Boolean(item.online && (template === 'review' || templateForReading(item) === template))
+export function allowsReport(template: ReportTemplate, item: Reading) {
+  const source = template.source_kind || template.id
+  if (!item.online) return false
+  if (source === 'daily') return item.kind === 'daily'
+  return source === 'review' || templateForReading(item) === source
 }
 
 export const loadReportTemplates = () => api<ReportTemplate[]>('/reports/templates')

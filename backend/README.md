@@ -63,6 +63,10 @@ docker compose --profile legacy-postgres stop db
 
 开发管理员首次启用档案初始化时会获得两份可编辑的示例档案。已有默认档案会保留，空账号默认使用林晚。删除示例档案后重启服务也会保留删除结果。
 
+西洋排盘的城市目录取自 GeoNames `cities15000`，本项目保留 80 个城市的名称、标识、经纬度及 IANA 时区，目录版本为 `geonames-cities15000-2026-11-30`。原始数据采用 CC BY 4.0 许可。 [GeoNames 数据说明](https://www.geonames.org/export/)
+
+星座运势从 [`fortune_editorial.json`](app/readings/fortune_editorial.json) 读取已发布稿件。日运按公历日期维护，周运从周一开始，月运、年运从相应公历周期的首日开始。更正已发布稿件时添加新版次并保留旧稿，收藏仍可按原版次回看。周期暂无稿件时会返回带来源的常驻图鉴。
+
 ## 3. 接入 AI 模型与知识库
 
 在 `.env` 设置 `AI_PROVIDER`、`AI_API_KEY`、`AI_MODEL`，重新创建 API 容器。使用官方 DeepSeek 时设 `AI_PROVIDER=deepseek`、`AI_MODEL=deepseek-flash`，省略 `AI_BASE_URL` 即使用官方端点。DeepSeek 对话以非思考模式执行工具调用。`AI_BASE_URL` 可配置自定义服务端点。

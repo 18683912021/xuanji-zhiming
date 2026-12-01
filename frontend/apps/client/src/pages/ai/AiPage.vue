@@ -637,7 +637,8 @@ async function saveTitle(id: string) {
     :entering="entering"
     section="ai"
     :back-label="view === 'chat' ? '返回历史对话' : view === 'report' ? '返回我的报告' : view === 'preview' ? '返回报告目录' : '返回 AI 对话'"
-    :back-to="destination('ai', view === 'chat' ? 'history' : view === 'report' ? 'my-reports' : view === 'preview' ? 'reports' : undefined)"
+    :back-to="destination('ai', view === 'chat' ? 'history' : view === 'report' ? 'my-reports' : view === 'preview' ? 'reports' : undefined,
+      view === 'preview' && query.topic ? { topic: query.topic } : undefined)"
     :title="['chat', 'preview', 'report'].includes(view) ? undefined : titles[view]"
     :detail="view !== 'index'"
   >

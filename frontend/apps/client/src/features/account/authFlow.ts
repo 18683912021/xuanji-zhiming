@@ -81,7 +81,10 @@ export function finishAuth(query: Query, moved?: string | null, lostReading = fa
   }
   if (next === 'ai') {
     const view = nextView && aiViews.has(nextView) ? nextView : 'new'
-    return go(destination('ai', view, { id: handoffId, role, source: handoffSource, profile, report, resume: view === 'new' ? resume : undefined }), 'replace')
+    return go(destination('ai', view, {
+      id: handoffId, role, source: handoffSource, profile, report,
+      topic: view === 'preview' ? query.topic : undefined, resume: view === 'new' ? resume : undefined,
+    }), 'replace')
   }
   const view = nextView && accountViews.has(nextView) ? nextView : undefined
   const fallback = lostReading && (view === 'result' || view === 'share-preview') ? 'records' : view

@@ -20,6 +20,7 @@ export interface Fortune {
   primary_topic?: string | null
   previous_published_start?: string | null
   source: string
+  basis?: string
   published_at?: string
   summary: string
   relationship: string

@@ -760,6 +760,21 @@ def test_fortune_period_boundaries_and_published_editions(client, monkeypatch):
     }).json()["start_date"] == restored["date"]
 
 
+def test_fortune_rollout_covers_each_sign_and_period(client, monkeypatch):
+    from app.readings import router
+
+    time = datetime.fromisoformat("2026-12-01T12:00:00+08:00")
+    monkeypatch.setattr(router, "utc_now", lambda: time)
+    signs = [item["id"] for item in client.get(f"{API}/zodiac").json()]
+    summaries = set()
+    for sign in signs:
+        for period in ("today", "tomorrow", "week", "month", "year"):
+            result = client.get(f"{API}/fortune/{sign}", params={"period": period}).json()
+            assert result["availability"] == "published" and result["basis"]
+            assert {part["id"] for part in result["sections"]} == {"general", "love", "social", "work", "wealth"}
+            summaries.add(result["summary"])
+    assert len(signs) == 12 and len(summaries) == 60
+
 def test_daily_tarot_reads_the_requested_day_and_account_across_midnight(client, monkeypatch):
     from app.readings import router
 
@@ -2179,6 +2194,44 @@ def test_conversation_archive_search_and_owned_turn_recovery(client):
     assert not client.put(conversation, headers=owner, json={"archived": False}).json()["archived"]
     assert client.delete(conversation, headers=owner).status_code == 204
     assert client.get(endpoint, headers=owner).status_code == 404
+
+
+def test_topic_reports_read_the_same_source_through_different_questions(client):
+    from app.readings.report_topics import TOPIC_REPORTS
+
+    root = f"{API}/reports"
+    catalog = {item["id"]: item for item in client.get(f"{root}/templates").json()}
+    for template, spec in TOPIC_REPORTS.items():
+        preview = client.get(f"{root}/templates/{template}/example").json()
+        assert catalog[template]["topic"] == spec.topic
+        assert catalog[template]["sample_summary"] == preview["sections"][0]["content"]
+        assert preview["source"]["reading_id"] is None
+        assert all(part["evidence"] for part in preview["sections"])
+        if template == "choice-clarity":
+            assert "决策依据" in preview["sections"][0]["evidence"][0]["label"]
+        if template == "today-focus":
+            assert preview["sections"][0]["content"] == preview["sections"][0]["evidence"][1]["excerpt"]
+
+    owner, stranger = (session_headers(register_user(client)) for _ in range(2))
+    assert client.post(f"{API}/me/benefits/trial", headers=owner).status_code == 200
+    source = {"birth": BIRTH, "latitude": 39.9, "longitude": 116.4}
+    reading = create_reading(client, "astro", source, owner).json()
+    data = {"reading_id": reading["id"], "template": "love-style", "template_version": catalog["love-style"]["version"]}
+    headers = {**owner, "Idempotency-Key": uuid4().hex}
+    assert client.post(root, headers={**stranger, "Idempotency-Key": uuid4().hex}, json=data).status_code == 404
+    assert client.post(root, headers={**owner, "Idempotency-Key": uuid4().hex}, json={
+        **data, "template": "today-focus",
+    }).status_code == 422
+    first = client.post(root, headers=headers, json=data)
+    assert first.status_code == 200, first.text
+    assert client.post(root, headers=headers, json=data).json()["id"] == first.json()["id"]
+    second = client.post(root, headers={**owner, "Idempotency-Key": uuid4().hex}, json={
+        **data, "template": "self-pattern",
+    })
+    assert second.status_code == 200, second.text
+    assert first.json()["sections"][0]["content"] != second.json()["sections"][0]["content"]
+    assert [item["label"] for item in first.json()["sections"][0]["evidence"]] == ["月亮", "金星"]
+    assert [item["label"] for item in second.json()["sections"][0]["evidence"]] == ["太阳", "月亮"]
 
 
 def test_report_catalog_examples_generation_replay_and_revocation(client, monkeypatch):

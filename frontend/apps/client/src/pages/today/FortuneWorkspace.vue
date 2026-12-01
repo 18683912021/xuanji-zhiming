@@ -167,12 +167,12 @@ async function favorite() {
             <button v-if="revision" class="link" @tap="browse">查看该期当前版次</button>
             <button v-else-if="result?.previous_published_start" class="link" @tap="previous">查看上一期已发布稿</button>
           </view>
+          <text class="fortune-summary">{{ summary }}</text>
           <view class="row fortune-source-line">
             <text class="gold small">{{ sourceType }} · {{ source }}</text>
             <button class="link" aria-haspopup="dialog" role="button" tabindex="0" @tap="showSource = true"
-              @keydown.enter.prevent="showSource = true" @keydown.space.prevent="showSource = true">查看来源</button>
+              @keydown.enter.prevent="showSource = true" @keydown.space.prevent="showSource = true">查看解读依据</button>
           </view>
-          <text class="fortune-summary">{{ summary }}</text>
           <view v-if="focus" class="fortune-section">
             <text class="fortune-section-title">{{ focus.title }}</text>
             <text>{{ focus.content }}</text>
@@ -218,14 +218,17 @@ async function favorite() {
   <DetailDialog v-if="showSigns" title="选择星座" category="太阳星座" return-label="返回运势" @close="showSigns = false">
     <FortuneSignPicker :selected="sign" @select="chooseSign" />
   </DetailDialog>
-  <DetailDialog v-if="showSource" title="内容来源" category="星座运势" return-label="返回运势" @close="showSource = false">
+  <DetailDialog v-if="showSource" title="解读依据" category="星座运势" return-label="返回运势" @close="showSource = false">
     <view class="stack">
       <text class="gold">{{ source }}</text>
       <text>{{ sourceType }}<text v-if="result?.content_version"> · {{ result.content_version }}</text></text>
       <text v-if="result?.published_at">发布于 {{ result.published_at.slice(0, 10) }} UTC</text>
       <text>{{ dateLabel }} · {{ timezone }}</text>
       <text v-if="sourceType === '基础资料'">星座图鉴内容全年可读，供了解相应星座的常驻条目。</text>
-      <text v-else-if="sourceType === '周期编辑稿'">编辑将建议编入指定星座和周期，文化栏字段随同一篇稿件发布。</text>
+      <template v-else-if="sourceType === '周期编辑稿'">
+        <text v-if="result?.basis">{{ result.basis }}</text>
+        <text>这是按太阳星座和周期整理的编辑内容。个人星盘行运另用出生档案计算。</text>
+      </template>
       <text v-else>按所示期间的天象整理主题。</text>
     </view>
   </DetailDialog>

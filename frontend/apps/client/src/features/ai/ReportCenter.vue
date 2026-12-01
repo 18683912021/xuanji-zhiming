@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import AppIcon from '../../components/AppIcon.vue'
+import DetailDialog from '../../components/DetailDialog.vue'
 import NavLink from '../../components/NavLink.vue'
 import SelectField from '../../components/SelectField.vue'
 import { accountStore, apiMessage, identity, live, requestId, restoreIdentity } from '../../shared/api'
@@ -18,7 +19,7 @@ import {
   allowsReport, deleteRemoteReport, generateRemoteReport, hydrateReport, loadReportExample, loadReportTemplates,
   polishRemoteReport, refreshReports, type ReportTemplate,
 } from './reports'
-import { reports, roleForReading, type Report } from './state'
+import { reports, roleForReading, type Report, type ReportSection } from './state'
 
 const props = defineProps<{ view: string; query: Query }>()
 const member = computed(() => identity.value && !identity.value.is_guest)
@@ -28,6 +29,7 @@ const requestedTopic = props.query.topic || ''
 const topic = ref(Object.prototype.hasOwnProperty.call(reportThemes, requestedTopic) ? requestedTopic : '')
 const generatedId = ref('')
 const expandedExample = ref(false)
+const summaryEvidence = ref<ReportSection>()
 const activeView = computed(() => generatedId.value ? 'report' : props.view)
 const search = ref('')
 const loading = ref(true)
@@ -38,18 +40,19 @@ const sourceId = ref(props.query.source || '')
 const report = computed(() => reports.state.value.find(item => item.id === (generatedId.value || props.query.id)))
 const template = computed(() => templates.value.find(item => item.id === (report.value?.template || props.query.id)))
 const canPolish = computed(() => report.value?.online && report.value.source && !report.value.polish?.length && template.value?.ai_available && report.value.sourceMeta?.template_version)
-const validReadings = computed(() => readings.state.value.filter(item => template.value && allowsReport(template.value.id, item)))
+const validReadings = computed(() => readings.state.value.filter(item => template.value && allowsReport(template.value, item)))
 const selected = computed(() => validReadings.value.find(item => item.id === sourceId.value))
 const sourceOptions = computed(() => [{ value: '', label: '请选择体验记录' }, ...validReadings.value.map(item => ({
   value: item.id, label: item.title + ' · ' + recordDate(item),
 }))])
 const categories = computed(() => ['全部', ...new Set([...templates.value, ...reports.state.value].map(item => item.category))])
 const visibleTemplates = computed(() => templates.value.filter(item => item.base_available && (topic.value
-  ? reportThemes[topic.value]?.includes(item.id)
+  ? item.topic === topic.value || reportThemes[topic.value]?.includes(item.id)
   : category.value === '全部' || item.category === category.value)))
 const visibleReports = computed(() => reports.state.value.filter(item => (category.value === '全部' || item.category === category.value)
   && (item.title + (item.sourceMeta?.title || item.source?.title || '') + item.createdAt).includes(search.value.trim())))
 const coverIcons: Record<string, string> = { tarot: 'tarot', liuyao: 'liuyao', bazi: 'bazi', 'match-bazi': 'match', astro: 'chart', review: 'note' }
+const topicIcons: Record<string, string> = { love: 'match', career: 'bazi', relationships: 'user', choices: 'liuyao', self: 'chart', daily: 'today' }
 const reportRequests = accountStore<{ data: string; key: string }[]>('report-requests', [])
 const reportCover = '/static/topic-covers/report-folio.webp'
 const exampleIndex = computed(() => example.value?.sections.map(part => part.title).join(' · '))
@@ -96,7 +99,7 @@ async function load() {
 async function verifySource(id: string) {
   try {
     const record = await fetchReading(id)
-    if (id === sourceId.value && template.value && (!record || !allowsReport(template.value.id, record))) {
+    if (id === sourceId.value && template.value && (!record || !allowsReport(template.value, record))) {
       sourceId.value = ''
       error.value = '原始记录不可用或不适合此模板，请另选一份。'
     }
@@ -194,13 +197,16 @@ function jumpToActions() {
           :aria-pressed="category === item" @tap="category = item">{{ item }}</button>
       </view>
       <view v-if="view === 'reports'" class="cols-3">
-        <NavLink v-for="item in visibleTemplates" :key="item.id" class="panel stack report-cover"
-          :to="destination('ai', 'preview', { id: item.id, source: query.source })">
+        <NavLink v-for="item in visibleTemplates" :key="item.id" class="panel stack report-cover report-tile"
+          :class="item.topic ? ['topic-tile', 'topic-' + item.topic] : undefined"
+          :to="destination('ai', 'preview', { id: item.id, source: query.source, topic: topic || undefined })">
           <image class="report-paper" :src="silkTexture" mode="aspectFill" />
           <view class="report-tile-media" aria-hidden="true">
-            <AppIcon :name="coverIcons[item.id]" /><image src="/static/topic-covers/report-folio-thumb.webp" mode="aspectFill" lazy-load webp />
+            <AppIcon :name="topicIcons[item.topic || ''] || coverIcons[item.id]" />
+            <image v-if="!item.topic" src="/static/topic-covers/report-folio-thumb.webp" mode="aspectFill" lazy-load webp />
           </view>
           <text class="panel-head">{{ item.name }}</text><text>{{ item.description }}</text>
+          <text v-if="item.sample_summary" class="report-tile-sample">样例 · {{ item.sample_summary }}</text>
           <text class="small muted">所需资料 · {{ item.requires }}</text>
           <text class="gold small">{{ item.base_available ? '可生成 · 查看样例' : '模板暂未开放' }}</text>
         </NavLink>
@@ -222,7 +228,8 @@ function jumpToActions() {
     <template v-else-if="activeView === 'preview'">
       <view v-if="template" class="report-grid report-preview">
         <view class="panel stack report-cover preview-cover">
-          <image class="report-hero" :src="reportCover" mode="aspectFill" lazy-load webp aria-hidden="true" />
+          <view v-if="template.topic" class="report-motif preview-motif" aria-hidden="true"><AppIcon :name="topicIcons[template.topic]" /></view>
+          <image v-else class="report-hero" :src="reportCover" mode="aspectFill" lazy-load webp aria-hidden="true" />
           <text class="panel-head">{{ template.name }}</text>
           <text>{{ template.description }}</text>
           <text class="muted small">所需资料 · {{ template.requires }}</text>
@@ -231,8 +238,12 @@ function jumpToActions() {
           <view class="panel stack">
             <text class="section-title">公开样例</text>
             <text class="report-excerpt">{{ example.sections[0]?.content || example.source.summary }}</text>
-            <text v-if="exampleIndex" class="muted small">章节 · {{ exampleIndex }}</text>
-            <button class="link" :aria-expanded="expandedExample" @tap="expandedExample = !expandedExample">{{ expandedExample ? '收起样例章节' : '展开样例章节' }}</button>
+            <view class="actions">
+              <button v-if="example.sections[0]?.evidence?.length" class="link" aria-haspopup="dialog"
+                @tap="summaryEvidence = example.sections[0]">查看样例依据</button>
+              <button class="link" :aria-expanded="expandedExample" @tap="expandedExample = !expandedExample">{{ expandedExample ? '收起样例章节' : '展开样例章节' }}</button>
+            </view>
+            <text v-if="expandedExample && exampleIndex" class="muted small">章节 · {{ exampleIndex }}</text>
           </view>
           <ReportChapters v-if="expandedExample" :sections="example.sections" :version="example.source.version" />
         </view>
@@ -254,7 +265,7 @@ function jumpToActions() {
             <text v-if="template.ai_available" class="small muted">生成后可按需补充 AI 阅读提示。</text>
           </template>
           <NavLink v-else-if="!loading" class="btn primary"
-            :to="destination('login', undefined, { next: 'ai', nextView: 'preview', id: template.id, source: sourceId || undefined })">登录并选择我的记录</NavLink>
+            :to="destination('login', undefined, { next: 'ai', nextView: 'preview', id: template.id, source: sourceId || undefined, topic: query.topic })">登录并选择我的记录</NavLink>
           <NavLink v-if="!loading && !validReadings.length" class="link"
             :to="reportSourceTarget(template.section, template.view, template.id)">前往取得所需资料</NavLink>
         </view>
@@ -266,12 +277,22 @@ function jumpToActions() {
     </template>
 
     <template v-else-if="activeView === 'report'">
-      <view v-if="report" class="report-grid">
+      <view v-if="report" class="report-grid generated-report-grid">
+        <view id="generated-report-summary" class="panel stack report-summary">
+          <text class="section-title">{{ report.title }}</text><text class="report-excerpt" selectable>{{ report.sections[0]?.content }}</text>
+          <view class="actions">
+            <button v-if="report.sections[0]?.evidence?.length" class="link" aria-haspopup="dialog"
+              @tap="summaryEvidence = report.sections[0]">查看结论依据</button>
+            <NavLink class="link" :to="destination('ai', 'my-reports')">我的报告</NavLink>
+            <NavLink v-if="report.online && report.source && template?.id !== 'review'" class="btn"
+              :to="destination('ai', 'new', { role: roleForReading(report.sourceMeta?.kind), report: report.id })">根据原始资料追问</NavLink>
+          </view>
+        </view>
         <view class="stack report-sidebar">
           <view class="panel stack report-cover">
             <image class="report-paper" :src="silkTexture" mode="aspectFill" />
             <view class="report-motif"><AppIcon :name="coverIcons[report.template] || 'note'" /></view>
-            <text class="section-title">{{ report.title }}</text>
+            <text class="panel-head">报告资料</text>
             <text class="small gold">{{ report.createdAt }} · {{ report.online ? '模板 V' + (report.sourceMeta?.template_version || '1') : '旧版本机报告' }}</text>
             <text class="muted small" v-if="report.sourceMeta">{{ report.sourceMeta.title }} · 规则 {{ report.sourceMeta.version }}</text>
             <NavLink v-if="report.source" class="btn" :to="report.source.to">返回原始体验结果</NavLink>
@@ -285,15 +306,7 @@ function jumpToActions() {
             </scroll-view>
           </view>
         </view>
-        <view class="stack">
-          <view id="generated-report-summary" class="panel stack report-summary">
-            <text class="section-title">报告摘要</text><text class="report-excerpt" selectable>{{ report.sections[0]?.content }}</text>
-            <NavLink class="link" :to="destination('ai', 'my-reports')">我的报告</NavLink>
-            <view class="actions">
-              <NavLink v-if="report.online && report.source && template?.id !== 'review'" class="btn"
-                :to="destination('ai', 'new', { role: roleForReading(report.sourceMeta?.kind), report: report.id })">根据原始资料追问</NavLink>
-            </view>
-          </view>
+        <view class="stack report-body">
           <ReportChapters :sections="report.sections" :source="report.source" :version="report.sourceMeta?.version" :polish="report.polish" />
           <view v-if="canPolish" class="panel stack">
             <text class="panel-head">AI 阅读提示</text>
@@ -312,6 +325,15 @@ function jumpToActions() {
       </view>
       <text v-else-if="!loading" class="panel muted">请从我的报告中打开这份报告。</text>
     </template>
+    <DetailDialog v-if="summaryEvidence" :title="summaryEvidence.title" category="报告依据" return-label="返回报告"
+      @close="summaryEvidence = undefined">
+      <view class="stack">
+        <text class="muted small">来源规则 {{ (activeView === 'preview' ? example?.source : report?.sourceMeta)?.version }}</text>
+        <view v-for="item in summaryEvidence.evidence" :key="item.id" class="stack source-pin">
+          <text class="gold">{{ item.label }}</text><text selectable>{{ item.excerpt }}</text>
+        </view>
+      </view>
+    </DetailDialog>
   </view>
 </template>
 
@@ -319,6 +341,17 @@ function jumpToActions() {
 .report-grid { display:grid; gap:18px; align-items:start; }
 .report-center .panel { border-color:#856b574f; }
 .report-cover { position:relative; isolation:isolate; overflow:hidden; align-content:start; background:radial-gradient(ellipse at 20% 8%,#5b3e69b0,transparent 72%),linear-gradient(145deg,#261932eb,#17101fea); box-shadow:0 12px 28px #0c07116e,inset 0 1px #f1dca740; }
+.report-tile-media { display:flex; align-items:center; gap:8px; }
+.report-tile-media > image { width:70px; height:46px; border-radius:5px; }
+.report-hero { width:100%; height:clamp(110px, 12vw, 190px); border-radius:9px; }
+.report-tile-sample { color:#f8dec7; font-size:14px; line-height:1.55; }
+.topic-tile { background:radial-gradient(ellipse at 12% 5%,var(--topic-glow,#5b3e69),transparent 76%),linear-gradient(145deg,#241831,#17101f); }
+.topic-love { --topic-glow:#64374f; }
+.topic-career { --topic-glow:#58432c; }
+.topic-relationships { --topic-glow:#344d50; }
+.topic-choices { --topic-glow:#3d4872; }
+.topic-self { --topic-glow:#554275; }
+.topic-daily { --topic-glow:#61493b; }
 .report-paper { position:absolute; inset:0; width:100%; height:100%; opacity:.27; z-index:-1; pointer-events:none; }
 .report-motif { display:grid; place-items:center; width:52px; height:52px; border-radius:50%; border:1px solid #cda57880; background:#190f2577; box-shadow:inset 0 1px #f4d69480,0 4px 13px #0d0718bf; }
 .report-motif :deep(image) { width:32px; height:32px; }
@@ -327,10 +360,27 @@ function jumpToActions() {
 .chapter-index { display:none; }
 .report-actions { flex-wrap:wrap; }
 .report-summary { box-shadow:inset 0 1px #d6b66c40; }
+@media (max-width: 767px) {
+  .report-grid { gap:12px; }
+  .preview-cover { padding:12px 15px; gap:5px; }
+  .preview-cover .report-hero, .preview-cover .preview-motif { display:none; }
+  .report-tile-media > image { display:none; }
+  .generated-report-grid { grid-template-areas:"summary" "body" "sidebar"; }
+  .report-summary { grid-area:summary; }
+  .report-sidebar { grid-area:sidebar; }
+  .report-body { grid-area:body; }
+}
 /* #ifdef H5 */
 @media (min-width: 768px) {
   .report-grid { grid-template-columns:minmax(245px, .78fr) minmax(0, 2fr); }
   .report-preview { grid-template-areas:"cover example" "source example"; }
+  .preview-cover { grid-area:cover; }
+  .preview-example { grid-area:example; }
+  .preview-source { grid-area:source; }
+  .generated-report-grid { grid-template-areas:"sidebar summary" "sidebar body"; }
+  .generated-report-grid .report-sidebar { grid-area:sidebar; }
+  .generated-report-grid .report-summary { grid-area:summary; }
+  .generated-report-grid .report-body { grid-area:body; }
   .report-sidebar { position:sticky; top:calc(var(--shell-header-height) + 16px); }
   .chapter-index { display:grid; }
   .chapter-index-list { max-height:32vh; }

@@ -23,7 +23,9 @@ export function reportThemeTarget(topic: string) {
 }
 
 export function reportSourceTarget(section: Parameters<typeof destination>[0], view: string, template: string) {
-  if (template === 'match-bazi') return destination('charts', 'bazi', { chapter: 'relations' })
+  if (template === 'match-bazi' || template === 'social-boundary') return destination('charts', 'bazi', { chapter: 'relations' })
+  if (template === 'career-direction') return destination('charts', 'bazi', { chapter: 'annual', topic: 'career' })
+  if (template === 'choice-clarity') return destination('divination', 'tarot', { spread: 'choices', topic: 'choices' })
   if (template === 'review') return destination('account', 'records')
   return destination(section, view)
 }

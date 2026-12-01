@@ -50,10 +50,16 @@ const privateLoading = ref(false)
 const privateError = ref('')
 let privateSequence = 0
 const groups = {
-  term: { label: '节气', mark: '节', icon: 'today' }, phase: { label: '月相时刻', mark: '月', icon: 'today' },
-  station: { label: '顺逆变化', mark: '转', icon: 'explore' }, ingress: { label: '换座', mark: '换', icon: 'zodiac' },
-  aspect: { label: '精确相位', mark: '相', icon: 'chart' },
+  term: { label: '节气', icon: 'today' }, phase: { label: '月相时刻', icon: 'today' },
+  station: { label: '顺逆变化', icon: 'explore' }, ingress: { label: '换座', icon: 'zodiac' },
+  aspect: { label: '精确相位', icon: 'chart' },
 } as const
+
+function eventLabel(event: AstronomicalEvent) {
+  if (event.kind === 'phase') return event.name.match(/（(.+)）/)?.[1] || event.name
+  if (event.kind === 'station') return event.name.endsWith('逆行') ? '逆行' : '顺行'
+  return event.kind === 'ingress' ? '换座' : '相位'
+}
 
 async function loadPrivate() {
   const request = ++privateSequence
@@ -99,6 +105,7 @@ const local = computed(() => calendarDay(date.value))
 const dailyMansion = computed(() => mansions.find(item => item.id === (detail.value?.mansion?.name || local.value.mansion)))
 const mansionOpen = ref(false)
 const observed = computed(() => detail.value?.events || loadedMonth.value?.events.filter(item => item.date === date.value) || [])
+const dayHighlight = computed(() => observed.value.find(item => item.kind === 'term' || item.kind === 'phase') || observed.value[0])
 const privateEvents = computed(() => events.state.value.filter(item => happensOn(item, date.value)))
 const monthEvents = computed(() => {
   const indexed = new Map<string, AstronomicalEvent[]>()
@@ -112,12 +119,16 @@ const grid = computed(() => {
     const personal = events.state.value.filter(item => happensOn(item, day.day))
     const holiday = days.get(day.day)?.holiday
     const term = astronomy.find(item => item.kind === 'term')
-    const marker = (['term', 'phase', 'station', 'ingress', 'aspect'] as const).find(kind => astronomy.some(item => item.kind === kind))
-    const marks = [...(marker ? [groups[marker].mark] : []), ...(personal.length ? [personal.some(item => item.birthday) ? '生' : '事'] : []),
-      ...(holiday ? [holiday.kind === 'work' ? '班' : '休'] : [])]
-    return { ...day, available: supportedCalendarDate(day.day), mark: marks,
+    const marker = (['phase', 'station', 'ingress', 'aspect'] as const)
+      .map(kind => astronomy.find(item => item.kind === kind)).find(item => item !== undefined)
+    const marks = [
+      ...(personal.length ? [{ label: personal.some(item => item.birthday) ? '生日' : '事项', style: 'private-mark' }] : []),
+      ...(marker ? [{ label: eventLabel(marker), style: 'sky-mark' }] : []),
+      ...(holiday ? [{ label: holiday.kind === 'work' ? '补班' : '放假', style: holiday.kind === 'work' ? 'work-mark' : 'holiday-mark' }] : []),
+    ]
+    return { ...day, available: supportedCalendarDate(day.day), marks: marks.slice(0, 2),
       description: term?.name || day.description,
-      summary: [day.day, term?.name || day.description, ...(marker ? [groups[marker].label] : []),
+      summary: [day.day, term?.name || day.description, ...(marker ? [marker.name] : []),
         ...(personal.length ? ['有私人事件'] : []), ...(holiday ? [holiday.name + (holiday.kind === 'work' ? '补班' : '放假')] : [])].join('，') }
   })
 })
@@ -209,6 +220,14 @@ function copySource(url: string) { uni.setClipboardData({ data: url }) }
           <text class="panel-head" aria-live="polite">{{ month.slice(0, 7) }}</text>
           <button class="btn" :disabled="!allowedNext" @tap="switchMonth(1)">下月</button>
         </view>
+        <view v-if="mode === 'calendar'" class="mobile-day-brief stack">
+          <text class="gold small">{{ displayDate(date) }} · 农历 {{ detail?.lunar.label || local.lunar }}</text>
+          <template v-if="dayHighlight">
+            <text>{{ dayHighlight.local.slice(11, 16) }} · {{ dayHighlight.name }}</text>
+            <button class="link" aria-haspopup="dialog" @tap="openEvent(dayHighlight)">查看这条天象依据</button>
+          </template>
+          <text v-else class="muted small">{{ loadingDay ? '正在读取当日天象…' : dayError ? '暂时无法读取当日天象' : '当日暂无列出的天象事件' }}</text>
+        </view>
         <view class="astro-month-grid" aria-label="月历">
           <text v-for="name in ['一', '二', '三', '四', '五', '六', '日']" :key="name" class="weekday">{{ name }}</text>
           <button v-for="cell in grid" :key="cell.day" class="astro-day"
@@ -218,11 +237,10 @@ function copySource(url: string) { uni.setClipboardData({ data: url }) }
             <text class="day-number">{{ cell.number }}</text>
             <text class="day-lunar">{{ cell.description }}</text>
             <view class="day-marks" aria-hidden="true">
-              <text v-for="mark in cell.mark" :key="mark" :class="{ 'work-mark': mark === '班', 'holiday-mark': mark === '休', 'private-mark': mark === '事' || mark === '生' }">{{ mark }}</text>
+              <text v-for="mark in cell.marks" :key="mark.style" :class="mark.style">{{ mark.label }}</text>
             </view>
           </button>
         </view>
-        <text class="muted small">月 月相　节 节气　相 相位　换 换座　转 顺逆　生 生日　事 私人事项　休 放假　班 补班</text>
         <text v-if="loadingMonth" class="muted small" role="status">正在读取本月天象与班休…</text>
         <view v-if="monthError" class="actions"><text class="error">{{ monthError }}</text><button class="btn" @tap="retryMonth++">重试本月</button></view>
       </template>
@@ -356,7 +374,8 @@ function copySource(url: string) { uni.setClipboardData({ data: url }) }
 .adjacent-day { color: #b5abbe; }
 .day-number { font-weight: 650; }
 .day-lunar { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
-.day-marks { display: flex; justify-content: center; flex-wrap: wrap; align-content: center; min-height: 14px; gap: 1px 2px; font-size: 10px; color: #ead18b; }
+.day-marks { display: flex; justify-content: center; flex-wrap: wrap; align-content: center; min-height: 14px; gap: 1px 3px; font-size: 10px; color: #ead18b; }
+.mobile-day-brief { display:none; }
 .work-mark { color: #95ddd8; }
 .holiday-mark { color: #ffb8a9; }
 .private-mark { color: #d8bdfb; }
@@ -372,6 +391,8 @@ function copySource(url: string) { uni.setClipboardData({ data: url }) }
   .calendar-two-columns { grid-template-columns: minmax(0, 1fr); }
   .calendar-controls, .calendar-details { padding: 11px; }
   .astro-month-grid { gap: 3px; }
-  .astro-day { min-height: 55px; }
+  .astro-day { min-height: 57px; }
+  .mobile-day-brief { display:grid; gap:4px; border-left:2px solid #b09068; padding:7px 10px; background:#291c34; border-radius:5px; }
+  .mobile-day-brief .link { justify-self:start; }
 }
 </style>

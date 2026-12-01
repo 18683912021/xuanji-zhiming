@@ -385,7 +385,7 @@ function resetForMode() {
 }
 </script>
 <template>
-  <view class="study-space content-width">
+  <view class="study-space content-width" :class="{ 'has-personal-result': study && !relationMode }">
     <view class="study-mast"
       ><view class="mast-mark"><AppIcon :name="relationMode ? 'match' : 'bazi'" /></view
       ><view
@@ -526,7 +526,7 @@ function resetForMode() {
           }}</text></view
         >
         <template v-else>
-          <view v-if="study.members.length <= 2" class="reading-tools"
+          <view v-if="study.members.length <= 2" class="reading-tools" :class="{ 'desktop-reading-tools': study.chapter !== 'relations' }"
             ><button class="link-action toggle-details" :aria-expanded="detail" @tap="detail = !detail">
               {{ detail ? '收起详版' : '查看详版' }}
             </button></view
@@ -539,6 +539,7 @@ function resetForMode() {
             :detailed="detail"
             :topic="topic"
             @inspect="inspect = $event"
+            @toggle-detail="detail = !detail"
             @topic="topic = $event"
             @year="changeChapter('annual', $event)"
             @cycle="openCycle"
@@ -797,6 +798,8 @@ function resetForMode() {
   .study-mobile-actions { display: flex; gap: 8px; margin-bottom: 8px; }
   .study-mobile-actions .rail-btn { min-height: 36px; }
   .study-rail.mobile-rail-collapsed { display: none; }
+  .has-personal-result .study-mast { display: none; }
+  .desktop-reading-tools { display: none; }
   .study-mast {
     margin: 3px 0 14px;
     gap: 10px;

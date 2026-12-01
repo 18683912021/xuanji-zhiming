@@ -23,6 +23,16 @@ for edition in catalog["editions"]:
 SECTION_TITLES = {
     "general": "综合", "love": "爱情", "social": "人际", "work": "工作与学习", "wealth": "财富观察",
 }
+SIGN_LENSES = {
+    "aries": "行动与开始", "taurus": "稳定与积累", "gemini": "信息与交流",
+    "cancer": "照顾与安全感", "leo": "表达与创造", "virgo": "整理与检验",
+    "libra": "协商与平衡", "scorpio": "信任与界限", "sagittarius": "探索与学习",
+    "capricorn": "责任与长期投入", "aquarius": "创新与协作", "pisces": "共情与想象",
+}
+CYCLE_LENSES = {
+    "day": "当天可以试的一件小事", "week": "一周内能检查的进展",
+    "month": "一个月内可调整的习惯与安排", "year": "可回顾的长期选择与节奏",
+}
 
 
 def window(anchor: date, period: FortunePeriod) -> tuple[FortuneCycle, date, date]:
@@ -63,6 +73,7 @@ def fortune_for(sign: str, base: dict, base_version: str, period: FortunePeriod,
             "published_at": latest["published_at"], "revision": latest["revision"],
             "summary": fields["general"], "relationship": fields.get("love", ""),
             "primary_topic": latest.get("primary_topic"),
+            "basis": f"以太阳星座在占星文化中常见的「{SIGN_LENSES[sign]}」为切入点，围绕{CYCLE_LENSES[cycle]}组织建议。",
             "sections": [{"id": key, "title": title, "content": fields[key]}
                          for key, title in SECTION_TITLES.items() if fields.get(key)],
             "cultural": latest.get("cultural", {}),

@@ -7,7 +7,7 @@ import { pillarKeys, projectBazi } from '../../features/charts/bazi'
 import { topics, type Insight, type Study } from '../../features/charts/study'
 
 const props = defineProps<{ result: Study; topic: string; detailed: boolean; sample?: boolean }>()
-defineEmits<{ inspect: [Insight]; topic: [string]; year: [number]; cycle: [string]; edit: [] }>()
+defineEmits<{ inspect: [Insight]; topic: [string]; year: [number]; cycle: [string]; edit: []; 'toggle-detail': [] }>()
 const fullTimeline = ref(false)
 const member = computed(() => props.result.members[0]!)
 const chart = computed(() => member.value.chart)
@@ -100,9 +100,13 @@ const candidates = computed(() =>
       <view v-if="mainInsight" class="brief-copy">
         <text class="brief-title">{{ mainInsight.title }}</text>
         <text>{{ mainInsight.text }}</text>
+        <view class="brief-actions">
+          <button class="minor" aria-haspopup="dialog" @tap="$emit('inspect', mainInsight)">查看本段依据</button>
+          <button class="minor mobile-detail" :aria-expanded="detailed" @tap="$emit('toggle-detail')">
+            {{ detailed ? '收起详版' : '查看详版' }}
+          </button>
+        </view>
         <text class="brief-advice">{{ mainInsight.advice }}</text>
-        <button class="minor" role="button" tabindex="0" aria-haspopup="dialog" @tap="$emit('inspect', mainInsight)"
-          @keydown.enter.prevent="$emit('inspect', mainInsight)">查看本段依据</button>
       </view>
     </view>
     <text v-if="result.chapter === 'annual' && result.segments.length > 1" class="range">
@@ -253,9 +257,12 @@ const candidates = computed(() =>
 .brief-title { color: #f8e2ba; font-weight: 650; }
 .next-brief .minor { align-self: start; }
 .brief-advice { color: #d8c6df; font-size: 13px; }
+.brief-actions { display:flex; flex-wrap:wrap; gap:6px; }
+.mobile-detail { display:none; }
 @media (max-width: 767px) {
   .personal-brief { grid-template-columns: minmax(0, 1fr); gap: 7px; }
   .brief-master { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; }
+  .mobile-detail { display:inline-flex; }
 }
 .section-head {
   margin-bottom: 12px;
