@@ -18,6 +18,8 @@ export interface Insight {
   periods?: { label: string; value: string; range: string }[]
 }
 export interface StudyMember {
+  profile_gender?: string
+  gender_source?: 'profile' | 'this_reading' | 'unspecified'
   id: string
   name: string
   chart: BaziWireResult & {

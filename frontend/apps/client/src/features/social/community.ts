@@ -1,3 +1,4 @@
+import { avatarVisibilityRevision } from '../account/portraits'
 import { api } from '../../shared/api'
 
 export interface ProfileSettings {
@@ -13,6 +14,8 @@ export interface ProfileSettings {
   show_bio: boolean
   show_sign: boolean
   show_birthday: boolean
+  gender?: string | null
+  show_gender?: boolean
   show_personality: boolean
 }
 
@@ -29,6 +32,7 @@ export interface ProfileCard {
   sign?: string
   birthday?: string
   personality?: string
+  gender?: string
 }
 
 export interface PublicProfile extends ProfileCard {
@@ -46,6 +50,7 @@ export function publicPreview(settings: ProfileSettings, suspended: boolean): Om
     bio: settings.show_bio ? settings.bio.trim() || undefined : undefined,
     sign: settings.show_sign ? settings.sign || undefined : undefined,
     birthday: settings.show_birthday ? settings.birthday || undefined : undefined,
+    gender: settings.show_gender ? settings.gender || undefined : undefined,
     personality: settings.show_personality ? settings.personality || undefined : undefined,
   }
 }
@@ -84,19 +89,17 @@ export const reasonLabels = ['骚扰攻击', '广告或垃圾信息', '泄露隐
 export const reviewLabels = { received: '待处理', reviewing: '处理中', resolved: '已处理', dismissed: '已结案' }
 export const reportTypes = { profile: '主页举报', post: '动态举报', chat: '私聊举报' }
 export const postLabels = { published: '已发布', withdrawn: '已撤回', removed: '审核已隐藏' }
-export const avatarOptions = [
-  { id: 'star', title: '星光', icon: 'ai' },
-  { id: 'moon', title: '月影', icon: 'dream' },
-  { id: 'sun', title: '朝日', icon: 'today' },
-  { id: 'seal', title: '金印', icon: 'seal' },
-  { id: 'lotus', title: '灵签', icon: 'oracle' },
-]
 const root = '/community'
 export const communityPageSize = 20
 const page = (offset: number) => `limit=${communityPageSize}&offset=${offset}`
 export const ownCommunity = () => api<OwnProfile>(root + '/me/profile')
 export const communityPermissions = () => api<{ can_review: boolean }>(root + '/me/permissions')
-export const putCommunity = (body: ProfileSettings) => api<OwnProfile>(root + '/me/profile', { method: 'PUT', body })
+export async function putCommunity(settings: ProfileSettings) {
+  const { avatar: _accountAvatar, ...body } = settings
+  const profile = await api<OwnProfile>(root + '/me/profile', { method: 'PUT', body })
+  avatarVisibilityRevision.value++
+  return profile
+}
 export const getCommunityPerson = (id: string) => api<PublicProfile>(root + '/profiles/' + id)
 export const getCommunityPost = (id: string) => api<CommunityPost>(root + '/posts/' + id)
 export const listCommunityPosts = (scope: string, author = '', offset = 0) =>

@@ -53,6 +53,17 @@ export function guestReading(query: Query) {
   if (query.nextView === 'result' || query.nextView === 'share-preview') return readingId(query.id)
 }
 
+let deferredRefresh = false
+
+export function deferAccountRefresh() { deferredRefresh = true }
+
+export function resumeAccountRefresh() {
+  if (deferredRefresh) {
+    deferredRefresh = false
+    void refreshAccountData()
+  }
+}
+
 export function refreshAccountData() {
   return Promise.allSettled([refreshPersonal(), refreshReadings(), refreshConversations(), refreshReports(), refreshFavorites(), refreshCalendarEvents()])
 }

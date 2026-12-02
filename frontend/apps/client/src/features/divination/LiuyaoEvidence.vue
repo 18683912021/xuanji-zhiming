@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CopyButton from '../../components/CopyButton.vue'
 import { computed, ref } from 'vue'
 import DetailDialog from '../../components/DetailDialog.vue'
 import { yaoNames, type CastCoins, type LiuyaoAnalysis, type LiuyaoLine } from './liuyao'
@@ -21,9 +22,6 @@ function inspectCandidate(line: LiuyaoLine) {
   detail.value = line
 }
 
-function copySource(url: string) {
-  uni.setClipboardData({ data: url })
-}
 </script>
 
 <template>
@@ -63,7 +61,7 @@ function copySource(url: string) {
               <text>阴阳</text><text>纳甲</text><text>六亲</text><text>世应与日月</text>
             </view>
             <view v-for="line in rows" :key="line.position" class="liuyao-row" :class="{ moving: line.moving }" @tap="detail = line">
-              <view class="liuyao-line" :aria-label="line.yin ? '阴爻' : '阳爻'"><view /><view v-if="line.yin" /></view>
+              <view class="liuyao-line" :aria-label="line.yin ? '阴爻' : '阳爻'"><view class="line-segment" /><view v-if="line.yin" class="line-segment" /></view>
               <text>{{ line.stem }}{{ line.branch }}{{ line.element }}</text>
               <text>{{ line.kin }}</text>
               <view class="liuyao-tags">
@@ -119,7 +117,7 @@ function copySource(url: string) {
           <a class="link" :href="source.url" target="_blank" rel="noopener noreferrer">查看古籍底本</a>
           <!-- #endif -->
           <!-- #ifdef MP-WEIXIN -->
-          <button class="link" @tap="copySource(source.url)">复制古籍底本链接</button>
+          <CopyButton :value="source.url" label="复制古籍底本链接" />
           <!-- #endif -->
         </view>
       </view>
@@ -153,7 +151,7 @@ function copySource(url: string) {
 .liuyao-name-cell { display: grid; grid-template-columns: 1fr; justify-items: center; padding-inline: 3px; }
 .liuyao-row.moving, .liuyao-row:focus-visible { border-color: #cfac6a; }
 .liuyao-line { display: flex; align-items: center; gap: 5px; }
-.liuyao-line view { flex: 1; height: 4px; border-radius: 2px; background: #d4b576; }
+.line-segment { flex: 1; height: 4px; border-radius: 2px; background: #d4b576; }
 .liuyao-tags { display: flex; flex-wrap: wrap; gap: 4px; }
 .mark { font-size: .8em; color: #ebd8ec; }
 .role { color: #f5d58e; font-weight: 700; }

@@ -287,38 +287,13 @@ textarea {
   width: 26px;
   height: 26px;
 }
-.header-drawer {
-  position: absolute;
-  right: 3.6%;
-  top: 100%;
-  width: 220px;
-  padding: 8px;
-  margin-top: 7px;
-  border: 1px solid #deaf6a72;
-  border-radius: 11px;
-  background: radial-gradient(ellipse at 24% 0%, #54374c, transparent 59%), #1d1329;
-  box-shadow: inset 0 1px #ffcf9c45, 0 12px 30px #09050ea8;
-  visibility: hidden;
-  opacity: 0;
-  transform: translateY(-10px);
-  pointer-events: none;
-  transition: transform 220ms ease, opacity 180ms ease, visibility 0s linear 220ms;
-}
-.header-drawer.open {
-  visibility: visible;
-  opacity: 1;
-  transform: translateY(0);
-  pointer-events: auto;
-  transition-delay: 0s;
-}
 @media (prefers-reduced-motion: reduce) {
   .desktop-tab-indicator.sliding { animation: none; }
-  .header-drawer { transition: none; }
 }
 .drawer-link {
   display: flex;
   align-items: center;
-  min-height: 43px;
+  min-height: 44px;
   gap: 11px;
   padding: 6px 10px;
   color: #e9ddef;
@@ -522,7 +497,7 @@ textarea {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 43px;
+  min-height: 44px;
   padding: 6px 13px;
   text-align: center;
   color: var(--text);
@@ -549,7 +524,7 @@ textarea {
   text-shadow: 0 1px #ffedbb86;
 }
 .chip {
-  min-height: 39px;
+  min-height: 44px;
   min-width: 46px;
 }
 .pressed,
@@ -748,7 +723,7 @@ textarea {
   }
   .btn.header-login.signed-in { display: none; }
   .btn.header-login {
-    min-height: 36px;
+    min-height: 44px;
     min-width: 51px;
     padding: 2px 8px;
     border-radius: 8px;
@@ -759,8 +734,8 @@ textarea {
     gap: clamp(6px, 2vw, 10px);
   }
   .header-menu {
-    width: 36px;
-    height: 36px;
+    width: 44px;
+    height: 44px;
   }
   .header-menu .app-icon {
     width: 22px;
@@ -857,6 +832,7 @@ textarea {
 /* #ifdef H5 */
 html {
   scrollbar-gutter: stable;
+  color-scheme: dark;
 }
 html,
 body,
@@ -883,10 +859,17 @@ uni-button.chip.selected {
   color: inherit;
   text-decoration: none;
 }
-:is(uni-button, a.nav-link, input, textarea):focus-visible {
+:is(uni-button, a.nav-link, input, select, textarea):focus-visible {
   outline: 2px solid #c5b6e2;
   outline-offset: 3px;
 }
+uni-button[disabled] { cursor: default; }
+uni-button[loading], uni-button[aria-busy="true"] { cursor: progress; }
+@media (hover: hover) {
+  uni-button.btn:not([disabled]):hover, uni-button.chip:not([disabled]):hover { border-color: #c7a77b; }
+}
+select.select-field, input.select-field { font: inherit; min-width: 0; }
+select.select-field option { color: var(--text); background: var(--panel); }
 /* #endif */
 
 .role-art.app-icon,
@@ -933,6 +916,24 @@ uni-button.chip.selected {
 }
 .page-return:hover,
 .page-return:focus-visible { border-color: #ca9c60; color: #ffebc0; }
+/* uni adds this class during a held press and briefly after release. Keep
+   background images (including the gold foil and illustrated controls). */
+button.brand-text-press, uni-button.brand-text-press,
+button.brand-return-press, uni-button.brand-return-press,
+button.button-hover,
+uni-button.button-hover {
+  background-color: var(--press-surface, #39273f);
+  color: var(--press-ink, #fae6c8);
+  box-shadow: inset 0 0 0 1px #c29a676b;
+}
+.btn.primary, .chip.selected {
+  --press-surface: #c39d60;
+  --press-ink: #241625;
+}
+.page-return { --press-surface: #35233e; }
+.nav-link:active, navigator.pressed {
+  box-shadow: inset 0 0 0 1px #c29a6780;
+}
 .has-page-return .page-heading { padding-top: 10px; min-height: 112px; }
 @media (max-width: 767px) {
   .has-page-return { --page-return-height: 49px; }

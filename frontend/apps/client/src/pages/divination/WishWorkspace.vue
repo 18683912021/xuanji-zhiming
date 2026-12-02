@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import DetailDialog from '../../components/DetailDialog.vue'
+import { publicWishes, setWishPublication } from './wishes'
+import InterpretationPanel from '../../features/divination/InterpretationPanel.vue'
+import { wishInterpretation } from '../../features/divination/privateInterpretation'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import DateField from '../../components/DateField.vue'
 import NavLink from '../../components/NavLink.vue'
@@ -10,6 +14,7 @@ import { supportedCalendarDate } from '../../features/calendar/calendar'
 import { apiMessage, identity, live, requestId, restoreIdentity } from '../../shared/api'
 import { confirmAction, destination, go, toast } from '../../shared/navigation'
 import { displayDate } from '../../shared/storage'
+import { useTimedMotion } from '../../shared/motionInterruption'
 import { holdLoginDraft, takeLoginDraft } from '../../features/account/authFlow'
 import {
   canSave, deleteWish, getPrayer, getWishTimes, joinPrayer, legacyWishes, listWishes, pendingWish, saveWish,
@@ -29,6 +34,9 @@ const changingProgress = ref(false)
 const error = ref('')
 const editing = ref<Wish>()
 const result = ref<Wish>()
+const confirmation = useTimedMotion(660)
+const confirmed = confirmation.playing
+const confirmedWish = ref('')
 const prayer = ref<Awaited<ReturnType<typeof getPrayer>>>()
 const rows = ref<Wish[]>([])
 const historyDate = ref('')
@@ -47,12 +55,45 @@ const draft = ref(emptyWish())
 const zones = computed(() => zoneOptions.some(item => item.value === draft.value.timing.timezone)
   ? zoneOptions : [...zoneOptions, { value: draft.value.timing.timezone, label: draft.value.timing.timezone }])
 let listRun = 0
+let mounted = true
 let prayerRun = 0
 let prayerTimer: ReturnType<typeof setTimeout> | undefined
 let historyScroll = 0
 let historyLoaded = false
 let writeReturn: 'mine' | 'start' = 'start'
 let originalEdit = ''
+
+const publicRows = ref<string[]>([]), wallLoading = ref(false), wallMore = ref(false)
+const publishing = ref(false), wallEditor = ref(false), excerpt = ref('')
+let wallRun = 0
+async function loadWall(append = false) {
+  const run = ++wallRun
+  wallLoading.value = true
+  if (!append) publicRows.value = []
+  try {
+    const items = await publicWishes(append ? publicRows.value.length : 0)
+    if (run === wallRun) {
+      publicRows.value = append ? [...publicRows.value, ...items] : items
+      wallMore.value = items.length === 20
+    }
+  } catch (e) { if (run === wallRun) error.value = apiMessage(e) }
+  finally { if (run === wallRun) wallLoading.value = false }
+}
+watch([page,ready], () => { if (ready.value && page.value === 'wall') void loadWall() }, { immediate:true })
+watch([page,owner], () => { wallEditor.value = false; excerpt.value = '' })
+async function publish(withdraw = false) {
+  const item = result.value, account = owner.value
+  if (!item || !account || publishing.value || (!withdraw && !excerpt.value.trim())) return
+  publishing.value = true
+  try {
+    const next = await setWishPublication(item.id, withdraw ? undefined : excerpt.value.trim())
+    if (account !== owner.value || item.id !== result.value?.id) return
+    result.value = next
+    rows.value = rows.value.map(w => w.id === next.id ? next : w)
+    wallEditor.value = false; excerpt.value = ''
+  } catch (e) { error.value = apiMessage(e) }
+  finally { publishing.value = false }
+}
 
 function emptyWish(): WishInput {
   const zone = calendarSelection.state.value.timezone
@@ -79,6 +120,7 @@ function clearDraft() {
 }
 
 function goTo(value: Page, resumeHistory = false) {
+  confirmation.settle()
   error.value = ''
   if (page.value === 'mine' && value !== 'mine') historyScroll = props.readScroll?.() || 0
   page.value = value
@@ -156,7 +198,7 @@ onMounted(async () => {
     if (page.value === 'mine') void load()
   }
 })
-onBeforeUnmount(() => clearTimeout(prayerTimer))
+onBeforeUnmount(() => { mounted = false; listRun++; wallRun++; prayerRun++; clearTimeout(prayerTimer) })
 watch(owner, (next, previous) => {
   if (ready.value && next !== previous) {
     listRun++
@@ -203,7 +245,7 @@ function edit(item: Wish) {
   clearDraft()
   editing.value = item
   const { body, action, theme, color, star, timing, slot_id, visibility_preference } = item
-  draft.value = { body, action, theme, color, star, timing: { ...timing, clock: timing.clock.slice(0, 5) }, slot_id, visibility_preference }
+  draft.value = { body, action, review_on: item.review_on, theme, color, star, timing: { ...timing, clock: timing.clock.slice(0, 5) }, slot_id, visibility_preference }
   selected.value = item.slot || undefined
   originalEdit = JSON.stringify(readDraft())
   goTo('write')
@@ -247,6 +289,7 @@ async function submit() {
   if (!canSave()) { loginToSave(); return }
   const account = owner.value
   const old = editing.value
+  const motionRevision = confirmation.revision()
   const input: WishInput = pending.value?.input || { ...draft.value,
     body: draft.value.body.trim(), action: draft.value.action.trim(), timing: { ...draft.value.timing, clock: draft.value.timing.clock.slice(0, 5) },
     slot_id: selected.value?.id || null,
@@ -261,9 +304,15 @@ async function submit() {
     if (account !== owner.value) return
     if (!old) { writePendingWish(null); wishDraft.write(null) }
     if (legacyId.value) legacyWishes.write(legacyWishes.state.value.filter(item => item.id !== legacyId.value))
+    if (!mounted) return
     refreshRow(saved)
     clearDraft()
-    await openWish(saved)
+    const opened = openWish(saved)
+    if (!old) {
+      confirmedWish.value = saved.id
+      confirmation.play(undefined, motionRevision)
+    }
+    await opened
   } catch (cause) {
     if (account === owner.value) error.value = apiMessage(cause)
   } finally { saving.value = false }
@@ -335,8 +384,13 @@ function abandonPending() {
     <text v-if="error" class="notice" role="alert">{{ error }}</text>
     <text v-if="!ready" class="muted" role="status">正在读取账号…</text>
     <view v-else-if="page === 'wall'" class="panel stack wish-panel">
-      <text class="panel-head">愿望墙筹备中</text>
-      <text>愿望仅自己可见。愿望墙开放后，可以先预览公开内容，再决定是否发布。</text>
+      <text class="panel-head">愿望墙</text>
+      <text class="muted">这里展示写信人同意公开的一句话。</text>
+      <text v-if="wallLoading" role="status">正在读取愿望墙…</text>
+      <text v-else-if="!publicRows.length" class="muted">目前还没有公开的愿望摘句。</text>
+      <text v-for="(line,i) in publicRows" :key="i" class="notice" selectable>{{ line }}</text>
+      <button v-if="wallMore" class="link" :disabled="wallLoading" @tap="loadWall(true)">查看更多</button>
+      <button class="link" :disabled="wallLoading" @tap="loadWall()">刷新愿望墙</button>
       <button class="btn" @tap="goTo(canSave() ? 'mine' : 'start', true)">{{ canSave() ? '返回我的愿望' : '返回私人信笺' }}</button>
     </view>
     <view v-else-if="page === 'start'" class="wish-grid">
@@ -346,7 +400,7 @@ function abandonPending() {
         <view class="wish-lines" aria-hidden="true" />
         <button class="btn primary wish-start" @tap="write">{{ pending ? '继续保存愿望' : wishDraft.state.value ? '继续写愿望' : '写下愿望' }}</button>
         <view class="wish-links"><button class="link" @tap="goTo('mine')">我的愿望</button>
-          <button class="link" @tap="goTo('wall')">愿望墙说明</button></view>
+          <button class="link" @tap="goTo('wall')">愿望墙</button></view>
       </view>
       <view class="wish-scene" aria-hidden="true"><SceneImage scene="wishes" /></view>
     </view>
@@ -382,6 +436,8 @@ function abandonPending() {
               <SelectField v-model="draft.theme" label="主题" :options="choices(wishThemes)" />
               <SelectField v-model="draft.color" label="信笺色" :options="choices(wishColors)" />
               <SelectField :model-value="draft.star" label="星体" :options="choices(wishStars)" @update:model-value="draft.star = $event as WishInput['star']; selected = undefined" />
+              <DateField label="自己回看这封愿望的日期（可选）" :model-value="draft.review_on || ''" @update:model-value="draft.review_on = $event || null" />
+              <button v-if="draft.review_on" class="link" @tap="draft.review_on = null">清除回看日</button>
               <DateField :model-value="draft.timing.day" label="愿望日期" start="1901-01-01" @update:model-value="changeTime('day', $event)" />
               <SelectField :model-value="draft.timing.timezone" label="参考时区" :options="zones" @update:model-value="changeTime('timezone', $event)" />
               <DateField v-if="draft.star !== '月亮'" :model-value="draft.timing.clock" mode="time" label="自选时间" @update:model-value="changeTime('clock', $event)" />
@@ -408,7 +464,9 @@ function abandonPending() {
     </view>
     <view v-else-if="page === 'result' && result" class="wish-grid">
       <ResultCardFrame title="私人愿望" :date="displayDate(result.timing.day)" full>
-        <text class="wish-text" selectable>{{ result.body }}</text>
+        <text class="wish-text" :class="{ 'wish-confirmed': confirmed && confirmedWish === result.id }" selectable>{{ result.body }}</text>
+        <InterpretationPanel :document="wishInterpretation(result)" button-only label="把这封愿望拆成一步" />
+        <text v-if="result.review_on" class="notice">我的回看日 · {{ displayDate(result.review_on) }}</text>
         <view v-if="result.action" class="stack wish-reference"><text class="gold">我能做的一小步</text><text selectable>{{ result.action }}</text></view>
         <button v-else class="link wish-options" @tap="edit(result)">加一件我能做的小事</button>
         <view class="stack wish-reference">
@@ -438,9 +496,18 @@ function abandonPending() {
         <view class="actions">
           <button class="btn" @tap="goTo('mine', true)">回看我的愿望</button>
           <button class="link" :disabled="changingProgress || deleting" @tap="edit(result)">编辑愿望</button>
+          <button v-if="live && !result.wall_excerpt" class="link" @tap="excerpt = ''; wallEditor = true">预览愿望墙摘句</button>
+          <template v-if="live && result.wall_excerpt"><text>墙上可见 · {{ result.wall_excerpt }}</text>
+            <button class="link" :disabled="publishing" @tap="publish(true)">撤回公开摘句</button></template>
           <button class="link" :disabled="deleting || changingProgress" @tap="discard(result)">删除愿望</button>
         </view>
       </ResultCardFrame>
+      <DetailDialog v-if="wallEditor && result" title="预览愿望墙摘句" :dirty="!!excerpt" return-label="返回私人愿望" @close="wallEditor = false; excerpt = ''">
+        <view class="stack"><text>写下同意任何访客看到的一句话。愿望原文、行动和回看日继续只对本人可见。</text>
+          <textarea v-model="excerpt" class="field area" maxlength="120" placeholder="愿意公开的摘句" />
+          <text v-if="excerpt.trim()" class="notice">墙上将显示 · {{ excerpt.trim() }}</text>
+          <button class="btn primary" :disabled="publishing || !excerpt.trim()" @tap="publish()">同意公开这句话</button></view>
+      </DetailDialog>
       <view class="wish-scene" aria-hidden="true"><SceneImage scene="wishes" /></view>
     </view>
     <view v-else-if="page === 'mine'" class="panel stack wish-panel wish-history">
@@ -469,7 +536,7 @@ function abandonPending() {
           </view>
         </view>
       </view>
-      <view class="actions"><button class="link" @tap="goTo('start')">返回私人信笺</button><button class="link" @tap="goTo('wall')">愿望墙说明</button></view>
+      <view class="actions"><button class="link" @tap="goTo('start')">返回私人信笺</button><button class="link" @tap="goTo('wall')">愿望墙</button></view>
     </view>
   </view>
 </template>
@@ -488,6 +555,8 @@ function abandonPending() {
 .wish-options { justify-self:start; text-align:left; }
 .wish-slot.selected { color:#ffe4a0; border-color:#d6b66ca8; background:#51394dda; }
 .wish-text { white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.75; font-size:18px; }
+.wish-confirmed { animation:wish-ink 620ms ease-out; }
+@keyframes wish-ink { 0%,100% { text-shadow:none; } 36% { color:#ffebbe; text-shadow:0 0 8px #e8b96388; } }
 .wish-reference { padding:9px 0; border-top:1px solid #a589654d; }
 .wish-prayer { display:flex; align-items:center; gap:10px; padding:10px 0; }
 .wish-progress { display:flex; align-items:center; min-height:44px; }

@@ -50,6 +50,7 @@ type BaziBirthSnapshot = {
 }
 
 export type BaziWireResult = {
+  birth_gender?: string | null
   solar_date: string
   timezone: string
   day_boundary: string

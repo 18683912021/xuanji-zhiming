@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CopyButton from '../../components/CopyButton.vue'
 import { computed, ref, watch } from 'vue'
 import DetailDialog from '../../components/DetailDialog.vue'
 import NavLink from '../../components/NavLink.vue'
@@ -69,7 +70,6 @@ function formatEntries(items: string[]) {
   return items.slice(0, 3).join('、') || '无条目'
 }
 
-function copySource(url: string) { uni.setClipboardData({ data: url }) }
 </script>
 
 <template>
@@ -134,7 +134,7 @@ function copySource(url: string) { uni.setClipboardData({ data: url }) }
           <a class="link" :href="almanac.source.url" target="_blank" rel="noopener noreferrer">查看历法库</a>
           <!-- #endif -->
           <!-- #ifdef MP-WEIXIN -->
-          <button class="link" @tap="copySource(almanac.source.url)">复制历法库链接</button>
+          <CopyButton :value="almanac.source.url" label="复制历法库链接" />
           <!-- #endif -->
         </view>
       </DetailDialog>

@@ -1,4 +1,4 @@
-PROMPT_VERSION = "agent-zh-v5"
+PROMPT_VERSION = "agent-zh-v6"
 
 ROLES = {
     "astrologer": {

@@ -18,6 +18,8 @@ with Path(__file__).with_name("tarot_catalog.json").open(encoding="utf-8") as fi
     tarot_catalog = json.load(file)
 with Path(__file__).with_name("daily_tarot_editorial.json").open(encoding="utf-8") as file:
     daily_tarot_editorial = json.load(file)
+with Path(__file__).with_name("tarot_deep.json").open(encoding="utf-8") as file:
+    tarot_deep = json.load(file)
 spreads = {spread["id"]: spread for spread in tarot_catalog["spreads"]}
 cards = tarot_catalog["cards"]
 with Path(__file__).with_name("light_catalog.json").open(encoding="utf-8") as file:
@@ -84,11 +86,10 @@ def draw_tarot(
 def daily_tarot_text(card: dict) -> dict:
     index = card["index"]
     direction = int(card["reversed"])
-    group = 0 if index < 22 else 1 + (index - 22) // 14
     return {
-        "version": daily_tarot_editorial["version"],
+        "version": tarot_deep["version"],
         "insight": card["meaning"],
-        "action": daily_tarot_editorial["actions"][group][direction],
+        "action": tarot_deep["entries"][cards[index][0]][direction + 1],
         "topics": [{"title": title, "content": texts[direction]}
                    for title, texts in daily_tarot_editorial["topics"].items()],
     }

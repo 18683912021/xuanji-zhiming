@@ -2,8 +2,9 @@ from datetime import datetime
 from uuid import UUID, uuid4
 
 from sqlalchemy import JSON, ForeignKey, Index, String, Text, UniqueConstraint, false
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, foreign, mapped_column, relationship
 
+from app.accounts.models import AccountAvatar
 from app.core.db import Base, UTCDateTime, utc_now
 
 
@@ -15,6 +16,10 @@ class CommunityProfile(Base):
     )
 
     account_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True)
+    avatar_record: Mapped[AccountAvatar | None] = relationship(
+        primaryjoin=lambda: CommunityProfile.account_id == foreign(AccountAvatar.account_id),
+        viewonly=True, uselist=False, lazy="joined",
+    )
     settings: Mapped[dict] = mapped_column(JSON)
     enabled: Mapped[bool] = mapped_column(default=False, server_default=false())
     suspended: Mapped[bool] = mapped_column(default=False, server_default=false())

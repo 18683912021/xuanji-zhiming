@@ -72,6 +72,9 @@ class TurnInput(BaseModel):
     task: Task = "general"
     reference_reading_id: UUID | None = None
     retry: bool = False
+    stream_version: Literal[1] | None = None
+    after_seq: int = Field(default=0, ge=0, le=3000)
+    resume_attempt: UUID | None = None
 
 
 class Citation(BaseModel):
@@ -117,6 +120,8 @@ class TurnOut(BaseModel):
     task: Task
     status: Literal["running", "complete", "failed", "stopped"]
     reply: Reply | None
+    partial_text: str = ""
+    last_seq: int = 0
     error_code: str | None
     created_at: datetime
     updated_at: datetime

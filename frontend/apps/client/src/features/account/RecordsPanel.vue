@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import ResultQuestion from '../ai/ResultQuestion.vue'
+import InterpretationPanel from '../divination/InterpretationPanel.vue'
+import { cachedInterpretation, forgetInterpretation, starRecord } from '../divination/interpretation'
 import PersonalityResult from '../divination/PersonalityResult.vue'
 import DreamReview from '../divination/DreamReview.vue'
 import { restorePageViewport, useListViewport } from '../../shared/listViewport'
@@ -15,7 +18,7 @@ import { sessions, reports, roleForReading } from '../ai/state'
 import { roleKinds } from '../ai/remote'
 import { refreshConversations } from '../ai/remote'
 import { reportNames, reportPreviewContext, reportReturn } from '../ai/reportThemes'
-import { refreshReports, templateForReading } from '../ai/reports'
+import { getChapterFact, refreshReports, templateForReading, type ChapterFact } from '../ai/reports'
 import { accountStore, ApiError, api, apiMessage, identity, live, restoreIdentity } from '../../shared/api'
 import { fetchReading, loadReadingSummaries, readings, removeReading, updateReading, type Reading } from '../divination/records'
 import { readingAttempts, setAttempt } from '../divination/readingAttempts'
@@ -66,6 +69,7 @@ const remoteItems = ref<Reading[] | null>(null)
 let listRequest = 0
 let restoringList = false
 const cachedRecord = computed(() => readings.state.value.find((item) => item.id === props.query.id && !item.summaryOnly))
+const offlineDoc = computed(() => detailState.value === 'offline' && identity.value && props.query.id ? cachedInterpretation(props.query.id) : undefined)
 const record = computed(() => !live || detailState.value === 'ready' || detailState.value === 'offline' ? cachedRecord.value : undefined)
 const reportOrigin = computed(() => reportPreviewContext(props.query))
 const reportTarget = computed(() => {
@@ -74,8 +78,13 @@ const reportTarget = computed(() => {
     return reportReturn(props.query, reading.id)
   }
 })
+const citedFact = ref<ChapterFact>()
+const factError = ref('')
 const reportFact = computed(() => {
   const reading = record.value
+  const cited = citedFact.value
+  if (cited && cited.reading_id === reading?.id)
+    return { label: cited.label, value: cited.original || cited.excerpt }
   const path = decodeRouteValue(props.query.fact)
   if (!path || !reading) return
   const evidence = reading.snapshot?.evidence || []
@@ -249,7 +258,10 @@ const recordReports = computed(() =>
   reports.state.value.filter((item) => item.source?.id === record.value?.id),
 )
 async function loadDetail() {
+  const id = props.query.id
   const request = ++detailRequest
+  citedFact.value = undefined
+  factError.value = ''
   detailLoading.value = true
   detailError.value = ''
   detailState.value = undefined
@@ -258,21 +270,30 @@ async function loadDetail() {
       const chart = await api<NatalResult>('/astro/example')
       if (request === detailRequest) exampleChart.value = chart
     } else if (example.value !== 'tarot') {
-      const id = props.query.id
       if (!id) detailState.value = 'missing'
       else if (!identity.value) detailState.value = 'login'
       else {
         const item = await fetchReading(id)
         if (request === detailRequest) detailState.value = item ? 'ready' : 'missing'
+        const { report, reportChapter, citation } = props.query
+        if (item && report && reportChapter && citation && request === detailRequest) {
+          try {
+            const fact = await getChapterFact(report, reportChapter, citation)
+            if (request === detailRequest && fact.reading_id === id) citedFact.value = fact
+          } catch { if (request === detailRequest) factError.value = '这一章的引用暂不可用，可回报告查看保存的摘录。' }
+        }
       }
     }
   } catch (cause) {
     if (request !== detailRequest) return
-    if (cause instanceof ApiError && cause.status === 404) detailState.value = 'missing'
+    if (cause instanceof ApiError && cause.status === 404) {
+      if (id) forgetInterpretation(id)
+      detailState.value = 'missing'
+    }
     else if (cause instanceof ApiError && cause.status === 401) detailState.value = 'login'
     else {
       detailError.value = apiMessage(cause)
-      if (cachedRecord.value && (!(cause instanceof ApiError) || cause.status === 0 || cause.status >= 500)) detailState.value = 'offline'
+      if ((cachedRecord.value || (id && cachedInterpretation(id))) && (!(cause instanceof ApiError) || cause.status === 0 || cause.status >= 500)) detailState.value = 'offline'
     }
   } finally {
     if (request === detailRequest) detailLoading.value = false
@@ -488,12 +509,17 @@ function deleteReading() {
         <text>连接暂不可用，正在显示本次会话已读的结果。{{ detailError }}</text>
         <button class="link" @tap="loadDetail">重新读取</button>
       </view>
+      <InterpretationPanel v-if="offlineDoc && !record" :document="offlineDoc" label="继续读已保存的解读" />
       <view v-if="reportFact && record" class="panel stack report-source-fact">
-        <text class="gold small">报告引用的原始依据 · {{ record.version }}</text>
+        <text class="gold small">{{ citedFact && !citedFact.original ? '生成报告时保存的摘录' : '引用的原始依据' }} · {{ record.version }}</text>
+        <text v-if="citedFact" class="muted small">{{ citedFact.title }} · {{ citedFact.path }}</text>
         <text class="panel-head">{{ reportFact.label }}</text><text selectable>{{ reportFact.value }}</text>
       </view>
+      <text v-if="factError" class="notice">{{ factError }}</text>
+      <button v-if="query.report && query.reportChapter" class="link" @tap="back(resultReturn(query))">返回报告原章</button>
       <ReadingSummaryCard v-if="summary" :result="summary" :compact="miniResult" :evidence-page="evidencePage"
         @open="openEvidence" @close="closeEvidence">
+        <InterpretationPanel v-if="example === 'tarot' || record?.cards" :reading="record || starRecord" :example="example === 'tarot'" button-only :label="record?.cards && record.cards.length > 1 ? '看这组牌合起来怎么说' : '看这张牌和问题的关系'" />
         <NavLink v-if="example === 'tarot'" class="btn primary" :to="destination('divination', 'tarot', { spread: 'single' })">抽自己的牌</NavLink>
         <NavLink v-else-if="example === 'astro'" class="btn primary" :to="destination('charts', 'astro')">用出生档案排盘</NavLink>
         <NavLink v-else-if="record?.natal" class="btn primary" :to="destination('charts', 'astro', { snapshot: record.id })">打开本命盘快照</NavLink>
@@ -502,13 +528,14 @@ function deleteReading() {
       <view v-if="record && !evidencePage" class="split" :class="{ 'tarot-result': record.cards }">
         <view class="panel stack">
           <CastReading v-if="castReading" :key="record.id" :reading="record" />
+          <InterpretationPanel v-if="!castReading && !record.cards && !['mbti','dream'].includes(record.kind)" :reading="record" />
           <template v-if="!summary && !castReading">
             <text class="panel-head">{{ record.title }}</text>
             <text class="muted small">{{ displayDate(record.date) }}{{ record.online ? '' : ' · 本机记录' }}</text>
           </template>
           <text v-if="!summary && !castReading" class="gold">{{ record.summary }}</text>
           <view v-if="record.topic && !summary && !castReading" class="notice stack"><text class="muted small">{{ record.synastry ? '关系议题' : record.kind === 'dream' ? '本次梦境' : '原问题' }}</text><text :class="{ 'dream-original-copy': record.kind === 'dream' }">{{ record.topic }}</text></view>
-          <TarotReading v-if="record.cards" :drawn="record.cards" :spread="record.source?.query?.spread" :version="record.version" :meanings="record.sections.map(s=>s.content)"
+          <TarotReading v-if="record.cards" has-deep-reading :situation="record.situation" :drawn="record.cards" :spread="record.source?.query?.spread" :version="record.version" :meanings="record.sections.map(s=>s.content)"
             :spread-reading="record.spreadReading" :daily-text="record.dailyText" :choices="record.tarotChoices"
             :criterion="record.tarotCriterion" :action="record.tarotAction" />
           <NavLink v-if="record.kind==='bazi-study' && record.source" class="btn primary" :to="record.source">打开这份八字解读与依据</NavLink>
@@ -535,12 +562,8 @@ function deleteReading() {
               {{ record.saved ? '已保存' : '保存结果' }}
             </button>
             <NavLink v-if="record.kind !== 'dream'" class="btn" :to="destination('account', 'journal-edit', { source: record.id })">写日记</NavLink>
-            <NavLink
-              v-if="!['dream', 'mbti'].includes(record.kind) && (!live || roleKinds(roleForReading(record.kind)).includes(record.kind))"
-              class="btn"
-              :to="destination('ai', 'new', { source: record.id, role: roleForReading(record.kind) })"
-              >向 AI 追问</NavLink
-            >
+            <ResultQuestion v-if="record.online && record.kind !== 'dream' && roleKinds(roleForReading(record.kind)).includes(record.kind)"
+              :reading-id="record.id" :role-id="roleForReading(record.kind)" :scope="record.title + ' · 本次体验快照'" />
             <button v-if="liuyao" class="btn" @tap="openNewLiuyao">重起一卦</button>
             <NavLink v-else-if="reopen" class="btn" :to="reopen">{{ record.kind === 'daily' ? '查看今日日签' : record.kind === 'dice' ? '返回星骰' : record.kind === 'book' ? '返回答案之书' : record.kind === 'mbti' ? '重新测验' : reopen.section === 'charts' ? '按当前资料重做' : '开始新体验' }}</NavLink>
             <button class="btn" @tap="favoriteReading">{{ isFavorite ? '取消收藏' : '收藏结果' }}</button>
@@ -584,7 +607,7 @@ function deleteReading() {
           <button class="link" @tap="deleteReading">{{ record.kind === 'dream' ? '删除梦境记录' : '删除本次体验' }}</button>
         </view>
       </view>
-      <view v-else-if="!summary" class="panel stack" role="status">
+      <view v-else-if="!summary && !offlineDoc" class="panel stack" role="status">
         <text v-if="detailLoading" class="muted">{{ example ? '正在读取示例…' : '正在读取体验详情…' }}</text>
         <template v-else-if="detailState === 'login'">
           <text class="notice">登录原账号或恢复原游客会话后，可以继续查看这份体验。</text>

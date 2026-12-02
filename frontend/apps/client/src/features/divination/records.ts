@@ -1,3 +1,5 @@
+import { forgetInterpretation, type InterpretationPreview } from './interpretation'
+import type { Situation } from './situation'
 import type { PersonalityResult } from './personality'
 import type { DreamObservation } from './dream'
 import { dateKey, makeId, readPreviousWebData } from '../../shared/storage'
@@ -10,7 +12,7 @@ import { cards, choicePosition, type DailyTarotText, type DrawnCard, type TarotC
 import { readComparison } from './choiceComparison'
 import { type OracleResult } from './oracle'
 import { type ZiweiResult } from '../charts/ziwei'
-import { hexagram, type RecordedMethod, type LiuyaoResult, type LiuyaoWireResult, type Yao } from './liuyao'
+import { basicLiuyao, hexagram, yaoNames, type RecordedMethod, type LiuyaoResult, type LiuyaoWireResult, type Yao } from './liuyao'
 import { diceSections, type BookReading, type DiceFace, type DiceReading } from './lightDraw'
 import { baziClockConvention, projectBazi, type BaziReading, type BaziWireResult } from '../charts/bazi'
 import { projectBaziPair, type BaziPair, type BaziWirePair } from '../charts/baziPair'
@@ -90,6 +92,7 @@ export interface Reading {
   spreadReading?: string
   dailyText?: DailyTarotText
   lines?: Yao[]
+  castContext?: { topic?: string; at?: string; zone?: string }
   liuyao?: LiuyaoResult
   bazi?: BaziReading
   studyChapter?: Chapter
@@ -98,14 +101,17 @@ export interface Reading {
   synastry?: SynastryResult
   source?: Destination
   online?: boolean
+  preview?: InterpretationPreview | null
   summaryOnly?: boolean
   natal?: NatalResult
   advanced?: AdvancedResult
   transit?: TransitResult
   personalPeriod?: PersonalPeriod
   dailyEvent?: DailyEventSnapshot
+  tarotTopic?: string
   tarotChoices?: TarotChoices
   tarotAction?: string
+  situation?: Situation
   tarotCriterion?: string
   ziwei?: ZiweiResult
   dice?: DiceReading
@@ -247,14 +253,17 @@ export async function updateReading(id: string, patch: Partial<Pick<Reading, 'no
 export async function removeReading(id: string) {
   const account = identity.value?.id
   if (readings.state.value.find((item) => item.id === id)?.online) await api('/readings/' + id, { method: 'DELETE' })
-  if (identity.value?.id === account) readings.write(readings.state.value.filter((item) => item.id !== id))
+  if (identity.value?.id === account) {
+    forgetInterpretation(id)
+    readings.write(readings.state.value.filter((item) => item.id !== id))
+  }
   return identity.value?.id === account
 }
 
 type WireResult =
-  | { kind: 'tarot' | 'daily'; result: { spread: { id: string; name: string }; cards: (DrawnCard & { name: string; meaning: string })[]; spread_reading?: string; daily_text?: DailyTarotText; choices?: TarotChoices; action?: string; choice_criterion?: string } }
+  | { kind: 'tarot' | 'daily'; result: { spread?: { id: string; name: string }; cards?: (DrawnCard & { name: string; meaning: string })[]; spread_reading?: string; daily_text?: DailyTarotText; choices?: TarotChoices; action?: string; choice_criterion?: string } }
   | { kind: 'oracle'; result: OracleResult }
-  | { kind: 'liuyao'; result: LiuyaoWireResult }
+  | { kind: 'liuyao'; result: Omit<Partial<LiuyaoWireResult>, 'lines'> & { lines?: (Yao | { value: Yao })[] } }
   | { kind: 'bazi-study'; result: Study }
   | { kind: 'bazi'; result: BaziWireResult }
   | { kind: 'match-bazi'; result: BaziWirePair }
@@ -271,13 +280,14 @@ type WireResult =
   | { kind: 'dream'; result: DreamObservation }
 
 type ApiReading = WireResult & {
+  interpretation_preview?: InterpretationPreview | null
   id: string
   note: string
   saved: boolean
   rules_version: string
   snapshot?: ReadingSnapshot | null
   created_at: string
-  request_data: { question?: string; date?: string; text?: string; method?: RecordedMethod; birth?: BirthSnapshot; profile_id?: string | null }
+  request_data: { topic?: string; situation?: Situation; question?: string; date?: string; text?: string; method?: RecordedMethod; birth?: BirthSnapshot; profile_id?: string | null }
 }
 
 function project(value: ApiReading): Reading {
@@ -286,25 +296,27 @@ function project(value: ApiReading): Reading {
     date: value.request_data.date || dateKey(new Date(value.created_at)),
     topic: value.request_data.question || '', note: value.note || '', saved: value.saved,
     version: value.rules_version, online: true,
-    snapshot: value.snapshot,
+    snapshot: value.snapshot, preview: value.interpretation_preview, situation: value.request_data.situation,
   }
   switch (value.kind) {
     case 'tarot':
     case 'daily': {
       const daily = value.kind === 'daily'
-      const legacy = value.result.spread.id === 'choices' ? readComparison(value.request_data.question) : undefined
+      const spread = value.result.spread
+      const cards = value.result.cards || []
+      const legacy = spread?.id === 'choices' ? readComparison(value.request_data.question) : undefined
       const choices: TarotChoices | undefined = value.result.choices ?? (legacy && [legacy.first, legacy.second])
       return {
-        ...common, title: daily ? '今日塔罗' : '塔罗 · ' + value.result.spread.name,
-        summary: value.snapshot?.summary ?? value.result.cards.map((card) => card.name + ' · ' + (card.reversed ? '逆位' : '正位')).join(' / '),
-        cards: value.result.cards.map((card) => ({ ...card, position: daily ? '今日' : card.position })),
+        ...common, title: daily ? '今日塔罗' : spread?.name ? '塔罗 · ' + spread.name : '塔罗记录',
+        summary: value.snapshot?.summary ?? cards.map((card) => card.name + ' · ' + (card.reversed ? '逆位' : '正位')).join(' / '),
+        cards: cards.map((card) => ({ ...card, position: daily ? '今日' : card.position })),
         spreadReading: value.result.spread_reading, dailyText: value.result.daily_text,
-        tarotChoices: choices, tarotAction: value.result.action, tarotCriterion: value.result.choice_criterion || legacy?.criterion,
-        sections: value.result.cards.map((card, index) => ({
+        tarotTopic: value.request_data.topic, tarotChoices: choices, tarotAction: value.result.action, tarotCriterion: value.result.choice_criterion || legacy?.criterion,
+        sections: cards.map((card, index) => ({
           title: (daily ? '今日' : choicePosition(card.position, index, choices)) + ' · ' + card.name,
           content: card.meaning,
         })),
-        source: destination('divination', value.kind, { spread: value.result.spread.id }),
+        source: destination('divination', value.kind, { spread: spread?.id }),
       }
     }
     case 'oracle':
@@ -316,19 +328,26 @@ function project(value: ApiReading): Reading {
       }
     case 'liuyao': {
       const { result } = value
-      const lines = result.lines.map((line) => line.value)
+      const lines = (result.lines || []).map(line => typeof line === 'number' ? line : line?.value)
+      const source = destination('divination', 'liuyao')
+      if (lines.length !== 6 || !lines.every(line => [6, 7, 8, 9].includes(line))) {
+        return { ...common, title:'六爻记录', summary:value.snapshot?.summary || result.hexagram || '六爻记录',
+          sections:[{ title:'原始爻表', content:'这份记录缺少完整六爻。' }], source }
+      }
+      const base = basicLiuyao(lines, value.request_data.method, result.coins || undefined)
+      const reading = { ...base, hexagram:result.hexagram || base.hexagram,
+        changedHexagram:result.changed_hexagram === undefined ? base.changedHexagram : result.changed_hexagram,
+        moving:result.moving_lines ?? base.moving, analysis:result.analysis }
       return {
-        ...common, title: '六爻 · ' + result.hexagram,
-        summary: result.hexagram + (result.changed_hexagram ? ' → ' + result.changed_hexagram : ' · 静卦'),
-        lines,
-        liuyao: { lines, coins: result.coins || undefined, method: value.request_data.method,
-          hexagram: result.hexagram, changedHexagram: result.changed_hexagram, moving: result.moving_lines, analysis: result.analysis },
+        ...common, title: '六爻 · ' + reading.hexagram,
+        summary: reading.hexagram + (reading.changedHexagram ? ' → ' + reading.changedHexagram : ' · 静卦'),
+        lines, liuyao:reading,
         sections: [{
-          title: '爻序与动爻', content: result.moving_lines.length
-            ? '动爻为' + result.moving_lines.map((index) => result.lines[index - 1]?.name).join('、') + '，由下往上读取。'
+          title: '爻序与动爻', content: reading.moving.length
+            ? '动爻为' + reading.moving.map(index => yaoNames[index - 1]).join('、') + '，由下往上读取。'
             : '此卦无动爻。',
         }],
-        source: destination('divination', 'liuyao'),
+        source,
       }
     }
     case 'bazi-study': {

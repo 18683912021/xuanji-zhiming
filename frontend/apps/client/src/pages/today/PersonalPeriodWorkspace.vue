@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import InterpretationPanel from '../../features/divination/InterpretationPanel.vue'
+import { periodReading } from '../../features/calendar/todayInterpretation'
 import { computed, onMounted, ref, shallowRef, watch } from 'vue'
 import AppIcon from '../../components/AppIcon.vue'
 import DateField from '../../components/DateField.vue'
@@ -40,6 +42,8 @@ const profilesIssue = ref('')
 const result = shallowRef<PersonalPeriod>()
 const event = shallowRef<PeriodEvent>()
 const detailOpen = ref(false)
+const guide = computed(() => result.value && periodReading(result.value))
+
 const natalOpen = ref(false)
 const settingsOpen = ref(false)
 const expanded = ref<Record<string, boolean>>({})
@@ -261,6 +265,7 @@ function dayWithEvent(value: PeriodEvent) {
         <text v-if="archive && savedDate" class="muted small">保存于 {{ displayDate(savedDate) }}</text>
         <text class="period-theme">{{ result.theme }}</text>
         <text>{{ result.action }}</text>
+        <InterpretationPanel v-if="guide" :document="guide" button-only label="深入读本期的个人行运" />
         <button v-if="lead" class="period-event" @tap="event = lead">
           <text>{{ periodEventTitle(lead) }}</text>
           <text class="gold small">精确 {{ eventLocal(lead.local) }} · 查看依据</text>

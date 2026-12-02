@@ -5,11 +5,15 @@ import NavLink from '../../components/NavLink.vue'
 import DateField from '../../components/DateField.vue'
 import SelectField from '../../components/SelectField.vue'
 import ToolCard from '../../components/ToolCard.vue'
+import AvatarPicker from './AvatarPicker.vue'
 import AppIcon from '../../components/AppIcon.vue'
 import LunarBirthField from './LunarBirthField.vue'
+import ChartPlaceField from '../charts/ChartPlaceField.vue'
+import { chartBirth, chartSite, type ChartSite } from '../charts/chartBirth'
+import { profileGender } from './state'
 import { account, clearDemoAccount, defaultProfile, deleteBirthProfile, fetchBirthProfile, logoutAccount, makeDefaultBirthProfile, preferences, profiles, refreshBirthProfiles, saveBirthProfile, updateAccount, type BirthProfile } from './state'
 import { api, ApiError, apiMessage, authStatus, identity as signedIdentity, live, restoreIdentity } from '../../shared/api'
-import { BEIJING_TIME_ZONE, birthTimezoneLabel, clockOccurrences } from './birth'
+import { BEIJING_TIME_ZONE, birthPurpose, birthTimezoneLabel, clockOccurrences } from './birth'
 import { calculateBazi, lunarDateToSolar, solarDateToLunar } from '../charts/bazi'
 import { studyQuery } from '../charts/study'
 import { profileReturnFields, returnFromProfileEditor } from './profileFlow'
@@ -20,7 +24,7 @@ import { demoAllowed, useShopAccess } from '../commerce/shop'
 import { continuableDrafts } from '../divination/draft'
 import { loadReadingSummaries, readings } from '../divination/records'
 
-const props = defineProps<{ view: string; query: Query }>()
+const props = defineProps<{ view: string; query: Query; entering?: boolean; appearance?: number }>()
 const { access: shopAccess, refresh: refreshShopAccess } = useShopAccess()
 watch([() => props.view, () => signedIdentity.value?.id], ([view]) => {
   if (view === 'index') void refreshShopAccess()
@@ -62,7 +66,7 @@ const managedProfiles = computed(() => [
 
 async function loadProfiles() {
   const { view } = props
-  if (!live || !['profiles', 'profile', 'profile-edit'].includes(view)) return
+  if (!live || props.entering === false || !['index', 'public-edit', 'profiles', 'profile', 'profile-edit'].includes(view)) return
   profilesLoading.value = true
   profileError.value = ''
   try {
@@ -79,7 +83,7 @@ async function loadProfiles() {
     profilesLoading.value = false
   }
 }
-watch([() => props.view, () => signedIdentity.value?.id], loadProfiles, { immediate: true })
+watch([() => props.view, () => signedIdentity.value?.id, () => props.entering], loadProfiles, { immediate: true })
 const profile = ref<BirthProfile>(
   entry.value
     ? { ...entry.value }
@@ -97,6 +101,12 @@ const profile = ref<BirthProfile>(
       },
 )
 const error = ref('')
+const approximate = ref(Boolean(profile.value.approximateTime))
+const site = ref(chartBirth(profile.value).site)
+function changeSite(value: ChartSite) {
+  if (value.timezone !== site.value.timezone) profile.value.occurrence = ''
+  site.value = value
+}
 const calendar = ref<'lunar' | 'solar'>(profile.value.lunarBirth ? 'lunar' : 'solar')
 const maxBirthYear = Number(dateKey().slice(0, 4))
 function lunarForm(value?: BirthProfile['lunarBirth']) {
@@ -125,8 +135,17 @@ function useCalendar(next: 'solar' | 'lunar') {
   error.value = ''
 }
 function changeBirthTime(time: string) {
-  profile.value.time = time
+  if (approximate.value) profile.value.approximateTime = time
+  else profile.value.time = time
   profile.value.occurrence = ''
+}
+function changePrecision(isApproximate: boolean) {
+  if (isApproximate === approximate.value) return
+  if (isApproximate) profile.value.approximateTime = profile.value.time.slice(0, 5)
+  profile.value.time = ''
+  if (!isApproximate) profile.value.approximateTime = undefined
+  profile.value.occurrence = ''
+  approximate.value = isApproximate
 }
 function birthDateLabel(value: BirthProfile) {
   const original = value.lunarBirth
@@ -150,6 +169,8 @@ const birthSecond = computed({
 watch(entry, (value) => {
   if (!value || profile.value.id === value.id) return
   profile.value = { ...value }
+  approximate.value = Boolean(value.approximateTime)
+  site.value = chartBirth(value).site
   calendar.value = value.lunarBirth ? 'lunar' : 'solar'
   lunar.value = lunarForm(value.lunarBirth)
 })
@@ -181,6 +202,14 @@ async function saveProfile() {
     error.value = '出生日期不能晚于今天。'
     return
   }
+  const point = chartSite(site.value)
+  const originalSite = chartBirth(profile.value).site
+  const unchangedSite = JSON.stringify(originalSite) === JSON.stringify(site.value)
+  if (!unchangedSite && (site.value.latitude || site.value.longitude) && !point) {
+    error.value = '请核对出生地经纬度和时区。'
+    return
+  }
+  profile.value.timezone = site.value.timezone.trim() || BEIJING_TIME_ZONE
   if (!live) {
     const { time, timezone, occurrence } = profile.value
     const check = calculateBazi({ calendar: calendar.value, date: original?.date || date, time, timezone, occurrence,
@@ -195,7 +224,9 @@ async function saveProfile() {
   const editor = getCurrentPages().at(-1)
   const owner = signedIdentity.value?.id
   try {
-    const item = await saveBirthProfile({ ...profile.value, date, lunarBirth: original, name: profile.value.name.trim() })
+    const item = await saveBirthProfile({ ...profile.value, date, lunarBirth: original, name: profile.value.name.trim(),
+      city: site.value.place.trim(), latitude: unchangedSite ? profile.value.latitude : point?.latitude, longitude: unchangedSite ? profile.value.longitude : point?.longitude,
+      placeSource: unchangedSite ? profile.value.placeSource : point?.place_source })
     if (getCurrentPages().at(-1) !== editor || signedIdentity.value?.id !== owner) return
     profile.value = item
     if (props.query.returnView) {
@@ -290,7 +321,7 @@ async function saveAccount() {
   <view class="content-width stack">
     <template v-if="view === 'index'">
       <view class="panel stack account-overview"
-          ><AppIcon name="seal" class="account-seal" />
+          ><AvatarPicker :appearance="appearance" :active="entering" />
           <text class="panel-head">{{ account.state.value?.nickname || '你好，观星人' }}</text>
           <text class="muted">{{
             account.state.value
@@ -311,7 +342,7 @@ async function saveAccount() {
         <NavLink v-else-if="lastReading" class="btn primary" :to="destination('account', 'result', { id: lastReading.id, from: 'mine' })">回看{{ lastReading.title }}</NavLink>
         <NavLink v-else class="btn primary" :to="destination('divination', 'tarot', { spread: 'single' })">开始一次塔罗体验</NavLink>
         <view class="actions">
-          <NavLink class="link" :to="destination('account', 'profiles')">{{ defaultProfile ? '默认档案 · ' + defaultProfile.name : '添加出生档案' }}</NavLink>
+          <NavLink class="link" :to="destination('account', 'profiles')">{{ defaultProfile ? '默认档案 · ' + defaultProfile.name + ' · 性别：' + profileGender(defaultProfile) : profilesLoading ? '正在读取默认档案…' : '管理出生档案' }}</NavLink>
           <NavLink class="link" :to="destination('account', 'records')">查看体验记录</NavLink>
         </view>
       </view>
@@ -350,10 +381,11 @@ async function saveAccount() {
     <template v-else-if="view === 'public-edit'">
       <view v-if="edit" class="panel stack account-form">
         <view class="panel stack account-preview">
-          <AppIcon name="seal" class="account-seal" />
+          <AvatarPicker :appearance="appearance" :active="entering" />
           <text class="muted small">个人名片预览</text>
           <text class="panel-head">{{ edit.nickname.trim() || '尚未填写昵称' }}</text>
           <text v-if="edit.bio">{{ edit.bio }}</text>
+          <NavLink v-if="defaultProfile" class="link" :to="destination('account', 'profile-edit', { id: defaultProfile.id })">默认档案 · {{ defaultProfile.name }} · 性别：{{ profileGender(defaultProfile) }} · 编辑档案</NavLink>
         </view>
         <view
           ><text class="field-label">昵称</text><input v-model="edit.nickname" class="field" maxlength="16"
@@ -392,7 +424,7 @@ async function saveAccount() {
           <view class="profile-row">
             <NavLink class="profile-row-link" :to="destination('account', 'profile', { id: item.id })">
               <text class="profile-row-name">{{ item.name }}</text>
-              <text class="muted small">{{ item.relation }} · {{ item.time ? item.time.length > 5 ? '时刻到秒' : '时刻到分钟' : '时辰不详' }}</text>
+              <text class="muted small">{{ item.relation }} · {{ profileGender(item) }} · {{ item.approximateTime ? '约 ' + item.approximateTime : item.time ? item.time.length > 5 ? '时刻到秒' : '时刻到分钟' : '时辰不详' }}</text>
             </NavLink>
             <text v-if="item.id === defaultProfile?.id" class="profile-default">默认档案</text>
             <button class="link" :aria-expanded="actionsOpen === item.id" :aria-label="'档案操作 · ' + item.name"
@@ -415,7 +447,8 @@ async function saveAccount() {
         ><text class="panel-head">{{ entry.name }} · {{ entry.relation }}</text>
         <text v-if="entry.id === defaultProfile?.id" class="gold small">默认档案</text>
         <text>出生日期 {{ birthDateLabel(entry) }}</text>
-        <text>出生时刻 {{ entry.time ? entry.time + (entry.time.length > 5 ? ' · 精确到秒' : ' · 精确到分钟') : '时辰不详' }}</text>
+        <text>档案性别 · {{ profileGender(entry) }}</text>
+        <text>出生时刻 {{ entry.approximateTime ? '约 ' + entry.approximateTime + ' · 排盘按日期读取' : entry.time ? entry.time + (entry.time.length > 5 ? ' · 精确到秒' : ' · 精确到分钟') : '时辰不详' }}</text>
         <text class="muted">时区 · {{ birthTimezoneLabel(entry.timezone) }}</text>
         <view class="actions">
           <NavLink class="btn primary" :to="destination('charts', 'bazi', { id: entry.id })">看八字</NavLink>
@@ -446,6 +479,7 @@ async function saveAccount() {
         <button class="btn" @tap="cancelProfile">返回</button>
       </view>
       <view v-else class="panel stack account-form">
+        <text class="notice">{{ birthPurpose(query.returnView, query.chapter) }}</text>
         <view
           ><text class="field-label">档案名称</text
           ><input v-model="profile.name" class="field" maxlength="24" placeholder="例如自己、家人昵称"
@@ -458,7 +492,7 @@ async function saveAccount() {
           <SelectField
             v-model="profile.gender"
             label="性别（可选）"
-            :options="options(['暂不填写', '女', '男', '其他'])"
+            :options="options([...new Set(['暂不填写', '女', '男', '其他', profile.gender].filter(Boolean))])"
         /></view>
         <view class="stack">
           <text class="field-label">出生日期</text>
@@ -473,22 +507,27 @@ async function saveAccount() {
         </view>
         <view class="cols-2">
           <DateField
-            :model-value="profile.time.slice(0, 5)"
+            :model-value="approximate ? profile.approximateTime || '' : profile.time.slice(0, 5)"
             @update:model-value="changeBirthTime"
-            label="出生时刻（可选）"
+            :label="approximate ? '大约出生时间（仅作备注）' : '出生当地时刻（可选）'"
             mode="time"
           />
           <SelectField v-if="profile.time && (moreBirth || profile.time.length > 5)" v-model="birthSecond" label="出生秒数（可选）" :options="secondOptions" />
         </view>
         <view v-if="profile.time" class="actions"><button class="btn" @tap="changeBirthTime('')">设为时辰不详</button></view>
-        <text v-else class="muted small">时辰不详。西洋本命盘和八字大运需补充出生时刻。</text>
+        <text v-else class="muted small">{{ approximate ? '约时按日期盘解读。' : '时辰不详，可先看日期盘。' }}确认出生时刻后可计算时柱、紫微命宫与八字起运。</text>
+        <SelectField v-if="moreBirth || approximate" label="时刻来源" :model-value="approximate ? 'estimate' : 'record'"
+          :options="[{ value: 'record', label: '出生记录（可留空）' }, { value: 'estimate', label: '只知道大约时间' }]"
+          @update:model-value="changePrecision($event === 'estimate')" />
         <SelectField v-if="profile.time && (needsBirthOccurrence || profile.occurrence)" :model-value="profile.occurrence || ''"
           label="夏令时回拨（出生时刻出现两次时填写）" :options="clockOccurrences"
           @update:model-value="profile.occurrence = $event" />
         <view class="profile-timezone">
           <text class="field-label">时区</text>
-          <text>{{ birthTimezoneLabel(profile.timezone) }}</text>
+          <text>{{ birthTimezoneLabel(site.timezone) }}</text>
         </view>
+        <ChartPlaceField v-if="moreBirth" label="出生地" :model-value="site" @update:model-value="changeSite" />
+        <text v-if="moreBirth" class="muted small">填写出生时所在的地方。宫位使用经纬度，地方时使用当地时区。</text>
         <button class="link" :aria-expanded="moreBirth" @tap="moreBirth = !moreBirth">{{ moreBirth ? '收起出生选项' : '农历、秒数与其他选项' }}</button>
         <text v-if="error" class="error" role="alert">{{ error }}</text>
         <view class="actions">

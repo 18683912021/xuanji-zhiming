@@ -14,5 +14,5 @@ onShow(() => page.value?.resumeChat())
 </script>
 
 <template>
-  <AiPage v-if="query" :key="[query.view, query.id].join(':')" ref="page" :query="query" />
+  <AiPage v-if="query" :key="[query.view, query.id].join(':')" ref="page" :query="query" :read-scroll="readScroll" />
 </template>

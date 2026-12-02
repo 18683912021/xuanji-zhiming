@@ -71,11 +71,11 @@ export const syncedRoles = accountStore<Role[]>('synced-roles', [])
 export const roles = computed(() => [...officialRoles, ...(live ? syncedRoles : privateRoles).state.value])
 
 export const firstConversation = accountStore<{
-  key: string; role: string; source: string; profile: string; report: string; question: string; conversationId?: string
+  key: string; role: string; source?: string; profile?: string; report?: string; question: string; conversationId?: string
 } | null>('ai-first-conversation', null)
 
 export function questionUsesReading(question: string) {
-  return /本次|当次|这[局份张卦盘支]|这组相位|我的(?:星盘|命盘|本命|卦|报告)|我这[份张]/.test(question)
+  return /刚才.{0,8}(?:牌|卦|盘|梦)|(?:本次|当次|这次).{0,5}(?:抽牌|卦|梦|排盘)|这[张组三].{0,2}牌|我的(?:星盘|命盘|本命|卦|报告)/.test(question)
 }
 export function roleForReading(kind?: string) {
   if (kind === 'daily' || kind === 'tarot') return 'tarot'
@@ -97,6 +97,8 @@ export interface Message {
   id: string
   question: string
   answer?: string
+  partial?: string
+  lastSeq?: number
   context?: Context
   status: 'sending' | 'running' | 'unconfirmed' | 'complete' | 'stopped' | 'failed'
   attempt?: string
@@ -185,6 +187,7 @@ export interface ReportEvidence {
   insight_id?: string | null
 }
 export interface ReportSection extends ReadingSection {
+  id?: string
   evidence?: ReportEvidence[]
 }
 export interface Report {

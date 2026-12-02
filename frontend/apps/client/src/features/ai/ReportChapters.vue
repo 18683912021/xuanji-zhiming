@@ -1,5 +1,9 @@
+<script lang="ts">
+const chapterReturns = new Map<string, { index: number; top: number }>()
+</script>
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { identity } from '../../shared/api'
 import DetailDialog from '../../components/DetailDialog.vue'
 import NavLink from '../../components/NavLink.vue'
 import { reportEvidenceTarget } from './reports'
@@ -8,12 +12,53 @@ import type { Context, Report, ReportEvidence, ReportSection } from './state'
 const props = defineProps<{
   sections: ReportSection[]
   reportId?: string
+  initialChapter?: string
+  appearance?: number
+  readScroll?: () => number
   source?: Context
   version?: string
   polish?: Report['polish']
 }>()
 const opened = ref([0])
-const evidenceView = ref<{ title: string; items: ReportEvidence[]; insight?: string }>()
+const evidenceView = ref<{ title: string; items: ReportEvidence[]; insight?: string; index?: number }>()
+const memoryKey = computed(() => identity.value?.id + '/' + props.reportId)
+function chapterId(index: number) { return props.sections[index]?.id || 'chapter-' + (index + 1) }
+async function jump(index: number, top?: number) {
+  if (!props.sections[index]) return
+  if (!opened.value.includes(index)) opened.value = [...opened.value, index]
+  await nextTick()
+  if (top !== undefined) uni.pageScrollTo({ scrollTop: top, duration: 0 })
+  else uni.pageScrollTo({ selector: '#report-chapter-' + index, duration: 0 })
+  // #ifdef H5
+  const el = document.getElementById('report-chapter-' + index)
+  const trigger = el?.querySelector<HTMLElement>('.chapter-link') || el?.querySelector<HTMLElement>('.chapter-toggle')
+  if (top === undefined) el?.scrollIntoView({ block: 'start' })
+  else window.scrollTo(0, top)
+  trigger?.focus({ preventScroll: true })
+  // #endif
+}
+function restore() {
+  const remembered = chapterReturns.get(memoryKey.value)
+  if (remembered) {
+    chapterReturns.delete(memoryKey.value)
+    void jump(remembered.index, remembered.top)
+  } else if (props.initialChapter) void jump(props.sections.findIndex((_, i) => chapterId(i) === props.initialChapter))
+}
+function leave(item?: ReportEvidence) {
+  let index = evidenceView.value?.index ?? -1
+  if (index < 0 && item) index = props.sections.findIndex(part => part.evidence?.some(e => e.id === item.id))
+  if (index >= 0 && props.reportId) {
+    let top = props.readScroll?.() || 0
+    // #ifdef H5
+    top = window.scrollY
+    // #endif
+    chapterReturns.set(memoryKey.value, { index, top })
+  }
+  evidenceView.value = undefined
+}
+onMounted(restore)
+watch(() => props.appearance, restore)
+defineExpose({ jump })
 const allEvidence = computed(() => new Map(props.sections.flatMap(part => part.evidence || []).map(item => [item.id, item])))
 
 function toggle(index: number) {
@@ -23,7 +68,7 @@ function showNote(ids: string[]) {
   evidenceView.value = { title: 'AI 阅读提示的依据', items: ids.flatMap(id => allEvidence.value.get(id) || []) }
 }
 function showChapter(part: ReportSection) {
-  evidenceView.value = { title: part.title, items: part.evidence || [], insight: part.insight_id || undefined }
+  evidenceView.value = { title: part.title, items: part.evidence || [], index: props.sections.indexOf(part), insight: part.insight_id || undefined }
 }
 </script>
 
@@ -37,7 +82,7 @@ function showChapter(part: ReportSection) {
           @keydown.enter.prevent="showNote(note.evidence_ids)" @keydown.space.prevent="showNote(note.evidence_ids)">查看这条提示的依据</button>
       </view>
     </view>
-    <view v-for="(part, index) in sections" :id="'report-chapter-' + index" :key="index" class="panel chapter">
+    <view v-for="(part, index) in sections" :id="'report-chapter-' + index" :key="chapterId(index)" class="panel chapter">
       <text class="panel-head chapter-desktop">{{ part.title }}</text>
       <button class="chapter-toggle" role="button" tabindex="0" :aria-expanded="opened.includes(index)" @tap="toggle(index)"
         @keydown.enter.prevent="toggle(index)" @keydown.space.prevent="toggle(index)">
@@ -45,6 +90,7 @@ function showChapter(part: ReportSection) {
       </button>
       <view class="chapter-body" :class="{ 'chapter-open': opened.includes(index) }">
         <text class="chapter-copy" selectable>{{ part.content }}</text>
+        <text v-if="!part.evidence?.length && !part.insight_id" class="muted small">这一版保留了章节原文，可核对的逐项引用尚未收录。</text>
         <button v-if="part.evidence?.length || part.insight_id" class="link chapter-link" role="button" tabindex="0" aria-haspopup="dialog"
           @tap="showChapter(part)" @keydown.enter.prevent="showChapter(part)" @keydown.space.prevent="showChapter(part)">查看依据</button>
       </view>
@@ -55,10 +101,10 @@ function showChapter(part: ReportSection) {
         <view v-for="item in evidenceView.items" :key="item.id" class="stack evidence-item">
           <text class="gold">{{ item.label }}</text><text class="chapter-copy" selectable>{{ item.excerpt }}</text>
           <NavLink v-if="source && (item.path || item.insight_id)" class="link chapter-link"
-            :to="reportEvidenceTarget(source, reportId, item)" @tap="evidenceView = undefined" @click="evidenceView = undefined">在原记录核对这条依据</NavLink>
+            :to="reportEvidenceTarget(source, reportId, item)" @tap="leave(item)" @click="leave(item)">在原记录核对这条依据</NavLink>
         </view>
-        <NavLink v-if="source" class="btn" :to="reportEvidenceTarget(source, reportId, undefined, evidenceView.insight)"
-          @tap="evidenceView = undefined" @click="evidenceView = undefined">{{ evidenceView.insight ? '打开原盘中的详细依据' : '打开原始体验结果' }}</NavLink>
+        <NavLink v-if="source" class="btn" :to="reportEvidenceTarget(source, reportId, undefined, evidenceView.insight, evidenceView.index == null ? undefined : chapterId(evidenceView.index))"
+          @tap="leave()" @click="leave()">{{ evidenceView.insight ? '打开原盘中的详细依据' : '打开原始体验结果' }}</NavLink>
       </view>
     </DetailDialog>
   </view>

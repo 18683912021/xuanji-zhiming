@@ -486,6 +486,7 @@ class ProfileDetails(BaseModel):
     latitude: Annotated[float, Field(gt=-90, lt=90, allow_inf_nan=False)] | None = None
     place_source: PlaceSource | None = None
     time_precision: Literal["minute", "second"] | None = None
+    approximate_time: Annotated[str, Field(pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")] | None = None
 
 
 class ProfileInput(BaseModel):
@@ -497,6 +498,8 @@ class ProfileInput(BaseModel):
     def validate_time_precision(self) -> "ProfileInput":
         clock = self.birth.birth_time
         precision = self.details.time_precision
+        if clock and self.details.approximate_time:
+            raise ValueError("请选择约时或已确认的出生时刻。")
         if precision and clock is None:
             raise ValueError("请先填写出生时刻。")
         if precision == "minute" and clock and (clock.second or clock.microsecond):
@@ -582,6 +585,10 @@ async def update_profile(
            and previous.get("longitude") == payload.details.longitude
            and previous_zone == payload.birth.timezone},
     }
+    if ("approximate_time" not in payload.details.model_fields_set
+            and not payload.birth.birth_time
+            and previous.get("approximate_time")):
+        profile.details["approximate_time"] = previous["approximate_time"]
     await db.commit()
     return ProfileOut.model_validate(profile)
 
@@ -609,6 +616,8 @@ async def update_birth_settings(
     except ValidationError as error:
         raise RequestValidationError(error.errors()) from error
     details["time_precision"] = birth_precision(updated, payload.time_precision)
+    if updated.birth_time is not None:
+        details.pop("approximate_time", None)
     profile.birth = updated.model_dump(mode="json")
     profile.details = details
     await db.commit()

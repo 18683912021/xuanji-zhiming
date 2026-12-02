@@ -6,6 +6,10 @@ defineOptions({ options: { virtualHost: true } })
 const props = defineProps<{ scene: Scene; priority?: boolean; lazy?: boolean }>()
 const failed = ref(false)
 watch(() => props.scene, () => { failed.value = false })
+// #ifdef MP-WEIXIN
+import { useMiniArtwork } from '../shared/miniArtwork'
+const miniSource = useMiniArtwork(() => scenes[props.scene].miniProgram)
+// #endif
 </script>
 
 <template>
@@ -19,7 +23,7 @@ watch(() => props.scene, () => { failed.value = false })
     </picture>
     <!-- #endif -->
     <!-- #ifdef MP-WEIXIN -->
-    <image v-if="!failed" :key="scene" class="scene-image-fill" :src="scenes[scene].miniProgram" mode="aspectFill"
+    <image v-if="!failed && miniSource" :key="scene" class="scene-image-fill" :src="miniSource" mode="aspectFill"
       :lazy-load="lazy" :webp="scenes[scene].miniProgram.endsWith('.webp')" @error="failed = true" />
     <!-- #endif -->
   </view>

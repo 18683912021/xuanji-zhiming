@@ -1,3 +1,4 @@
+import { shallowRef } from 'vue'
 // #ifdef H5
 import { dismissCurrentModal, releaseModalHistory } from './modalHistory'
 // #endif
@@ -134,13 +135,11 @@ export function toast(title: string) {
   uni.showToast({ title, icon: 'none' })
 }
 
+export const confirmation = shallowRef<{
+  page: ReturnType<typeof getCurrentPages>[number]; title: string; content: string; accept: () => void
+}>()
+
 export function confirmAction(title: string, content: string, accept: () => void) {
-  uni.showModal({
-    title,
-    content,
-    confirmColor: '#60427e',
-    success: (result) => {
-      if (result.confirm) accept()
-    },
-  })
+  const page = getCurrentPages().at(-1)
+  if (page && confirmation.value?.page !== page) confirmation.value = { page, title, content, accept }
 }

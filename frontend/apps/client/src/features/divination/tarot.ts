@@ -1,3 +1,4 @@
+import deepEditorial from '../../../../../../backend/app/readings/tarot_deep.json'
 import dailyEditorial from '../../../../../../backend/app/readings/daily_tarot_editorial.json'
 import catalog from '../../../../../../backend/app/readings/tarot_catalog.json'
 // #ifdef MP-WEIXIN
@@ -8,6 +9,12 @@ import { publicAssetUrl } from '../../shared/api'
 declare const __TAROT_DECK_REVISION__: string
 // #endif
 
+export const tarotEditorial = deepEditorial
+export function cardPractice(index: number, reversed: boolean) {
+  const name = cards[index]?.[0]
+  const entry = name && (deepEditorial.entries as Record<string, string[]>)[name]
+  return entry ? { theme: entry[0]!, action: entry[reversed ? 2 : 1]!, limit: deepEditorial.limits[Number(reversed)]! } : undefined
+}
 export const cards = catalog.cards
 export const spreads = catalog.spreads
 export const positionNotes: Record<string,string> = catalog.position_notes
@@ -38,9 +45,9 @@ export interface DailyTarotText {
 export function dailyTarotText(card: DrawnCard): DailyTarotText {
   const direction = card.reversed ? 1 : 0
   return {
-    version: dailyEditorial.version,
+    version: deepEditorial.version,
     insight: cards[card.index]![direction + 1]!,
-    action: dailyEditorial.actions[tarotFamily(card.index) - 1]![direction]!,
+    action: cardPractice(card.index, card.reversed)?.action || '',
     topics: Object.entries(dailyEditorial.topics).map(([title, texts]) => ({ title, content: texts[direction]! })),
   }
 }

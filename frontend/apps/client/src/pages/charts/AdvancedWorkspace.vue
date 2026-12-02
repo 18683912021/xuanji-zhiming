@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import InterpretationPanel from '../../features/divination/InterpretationPanel.vue'
+import { chartGuide } from '../../features/charts/chartInterpretation'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import AppSwitch from '../../components/AppSwitch.vue'
 import AppIcon from '../../components/AppIcon.vue'
@@ -352,6 +354,12 @@ function nextInput() {
     house: data?.settings.house_system, zodiac: data?.settings.zodiac, orb: data ? String(data.settings.orb) : undefined,
     extras: data?.settings.extras ? '1' : undefined, node: data?.settings.node_type } }
 }
+const guide = computed(() => {
+  const r=output.value, h=headline.value
+  if (!r || !h) return
+  return chartGuide(r.method,r,{id:source,summary:h.conclusion,action:h.action,scope:h.context,
+    indices:{period:r.details.periods?.findIndex(p=>p.active) ?? -1}})
+})
 </script>
 
 <template>
@@ -464,6 +472,7 @@ function nextInput() {
         <text class="advanced-context">{{ headline.context }}</text>
         <text v-if="headline.secondaryContext" class="advanced-context">{{ headline.secondaryContext }}</text>
         <text class="advanced-observation">{{ headline.action }}</text>
+        <InterpretationPanel :document="guide" button-only label="对照这次所用的时段与盘位" />
         <view class="actions">
           <button class="btn advanced-evidence-trigger" aria-haspopup="dialog" role="button" tabindex="0"
             @tap="evidence = true" @keydown.enter.prevent="evidence = true" @keydown.space.prevent="evidence = true">怎么算</button>

@@ -212,7 +212,11 @@ async def update_conversation(
 
 
 def turn_out(turn: Turn) -> TurnOut:
-    result = TurnOut.model_validate(turn)
+    chunks = turn.stream_chunks or []
+    result = TurnOut.model_validate(turn).model_copy(update={
+        "partial_text": "".join(chunks) if turn.status in ("running", "stopped") else "",
+        "last_seq": len(chunks),
+    })
     if turn.status == "running" and turn.lease_until <= utc_now():
         return result.model_copy(update={"status": "stopped", "error_code": "interrupted"})
     return result
@@ -247,11 +251,16 @@ class PreparedTurn:
     owner_id: UUID
     context: TurnContext | None = None
     worker: asyncio.Task | None = None
+    incremental: bool = False
+    cursor: int = 0
 
 
 def history_matches(row: Turn, reference: str | None) -> bool:
     if row.task == "general":
-        return True
+        # Older clients could label a source-bearing reply as general.
+        return not (row.usage or {}).get("reference_reading_id") and not any(
+            citation_reading_id(item) for item in (row.reply or {}).get("citations", [])
+        )
     if reference is None:
         return False
     if row.usage and "reference_reading_id" in row.usage:
@@ -271,14 +280,19 @@ async def prepare_turn(
             Turn.client_message_id == payload.client_message_id,
         )
     )
+    cursor = payload.after_seq if payload.resume_attempt else 0
+    if payload.resume_attempt is not None and (prior is None or prior.attempt_id != payload.resume_attempt):
+        raise ApiError(409, "turn_attempt_changed", "此消息的生成尝试已经变更。")
     if prior is not None:
         if prior.question != payload.text or prior.task != payload.task:
             raise ApiError(409, "idempotency_conflict", "该消息编号已用于其他内容。")
         prior_state = turn_out(prior)
         if prior_state.status == "running":
+            if payload.stream_version == 1 and not payload.retry:
+                return PreparedTurn(prior_state, prior.attempt_id, account.id, worker=request.app.state.ai_workers.get(prior.attempt_id), incremental=True, cursor=cursor)
             raise ApiError(409, "turn_running", "此消息正在生成。")
         if prior_state.status == "complete" or not payload.retry:
-            return PreparedTurn(prior_state, prior.attempt_id, account.id)
+            return PreparedTurn(prior_state, prior.attempt_id, account.id, incremental=payload.stream_version == 1, cursor=cursor)
     elif payload.retry:
         raise ApiError(404, "turn_not_found", "待重试的消息不存在。")
 
@@ -308,7 +322,8 @@ async def prepare_turn(
                 Reading.id == reference_id, Reading.account_id == account.id
             )
         )
-        if reading is not None and supports_reading(conversation.role, reading.kind, legacy=True):
+        if (reading is not None and supports_reading(conversation.role, reading.kind, legacy=True)
+                and (reading.kind != "dream" or any((conversation.dream_context or {}).values()))):
             snapshot, facts = reading_snapshot(reading, conversation.dream_context)
 
     history_query = select(Turn).where(
@@ -351,6 +366,7 @@ async def prepare_turn(
     else:
         turn = prior
     turn.attempt_id = uuid4()
+    turn.stream_chunks = None
     turn.status = "complete" if clarification else "running"
     turn.reply = clarification.model_dump(mode="json") if clarification else None
     turn.model = None if clarification else state.settings.ai_model
@@ -363,8 +379,17 @@ async def prepare_turn(
         await reserve(db, account.id, "ai", "turn:" + turn.id.hex, "assistant_answer",
                       turn.attempt_id, turn.lease_until, now=now)
     await db.commit()
-    prepared = PreparedTurn(turn_out(turn), turn.attempt_id, account.id, None if clarification else context)
+    prepared = PreparedTurn(turn_out(turn), turn.attempt_id, account.id, None if clarification else context, incremental=payload.stream_version == 1)
     if prepared.context is not None:
+        if payload.stream_version == 1:
+            async def publish(text: str):
+                async with state.sessions() as segment_db:
+                    row = await segment_db.get(Turn, prepared.output.id, with_for_update=True)
+                    if row is None or row.attempt_id != prepared.attempt_id or row.status != "running":
+                        raise asyncio.CancelledError
+                    row.stream_chunks = [*(row.stream_chunks or []), text]
+                    await segment_db.commit()
+            prepared.context.publish = publish
         workers = state.ai_workers
         worker = asyncio.create_task(generate(request, prepared))
         prepared.worker = workers[turn.attempt_id] = worker
@@ -428,13 +453,41 @@ async def generate(request: Request, prepared: PreparedTurn) -> TurnOut:
 
 @router.post("/conversations/{conversation_id}/turns", response_class=EventSourceResponse)
 async def send(
+    request: Request,
     prepared: Annotated[PreparedTurn, Depends(prepare_turn, scope="function")],
 ) -> AsyncIterator[ServerSentEvent]:
-    if prepared.worker is not None:
-        yield ServerSentEvent(event="status", data=prepared.output)
-        yield ServerSentEvent(event="result", data=await asyncio.shield(prepared.worker))
-    else:
-        yield ServerSentEvent(event="result", data=prepared.output)
+    if not prepared.incremental:
+        if prepared.worker is not None:
+            yield ServerSentEvent(event="status", data=prepared.output)
+            yield ServerSentEvent(event="result", data=await asyncio.shield(prepared.worker))
+        else:
+            yield ServerSentEvent(event="result", data=prepared.output)
+        return
+    cursor = prepared.cursor
+    if prepared.output.status == "running":
+        yield ServerSentEvent(event="status", data=prepared.output.model_copy(update={"partial_text": "", "last_seq": 0}))
+    while True:
+        async with request.app.state.sessions() as db:
+            row = await db.get(Turn, prepared.output.id)
+            if row is None or row.attempt_id != prepared.attempt_id:
+                yield ServerSentEvent(event="result", data=prepared.output.model_copy(update={"status": "stopped", "error_code": "turn_attempt_changed"}))
+                return
+            state = turn_out(row)
+            chunks = row.stream_chunks or []
+        if state.status != "failed":
+            for seq, text in enumerate(chunks[cursor:], cursor + 1):
+                yield ServerSentEvent(event="delta", data={
+                    "id": state.id, "client_message_id": state.client_message_id,
+                    "attempt_id": state.attempt_id, "seq": seq, "text": text,
+                })
+                cursor = seq
+        if state.status != "running":
+            yield ServerSentEvent(event="result", data=state)
+            return
+        if prepared.worker and not prepared.worker.done():
+            await asyncio.wait([prepared.worker], timeout=0.12)
+        else:
+            await asyncio.sleep(0.2)
 
 
 async def message_turn(db: DbSession, conversation_id: UUID, message_id: UUID, *, lock=False) -> Turn:

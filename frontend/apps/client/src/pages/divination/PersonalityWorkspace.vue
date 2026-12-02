@@ -252,7 +252,7 @@ async function save() {
         <view class="stack preference-question-footer">
           <view class="preference-top muted small"><text>已答 {{ order.length - unanswered.length }} / {{ order.length }} 题</text><button class="link" @tap="review">核对进度</button></view>
           <view class="preference-progress" :aria-valuenow="order.length - unanswered.length" :aria-valuemax="order.length" role="progressbar" aria-label="答题进度">
-            <view :style="{ width: (order.length - unanswered.length) / order.length * 100 + '%' }" />
+            <view class="preference-meter" :style="{ width: (order.length - unanswered.length) / order.length * 100 + '%' }" />
           </view>
           <view class="actions preference-nav">
             <button class="btn preference-previous" :disabled="step === 0" @tap="jump(step - 1)">上一题</button>
@@ -296,11 +296,13 @@ async function save() {
 .preference-history { margin-left: auto; }
 .preference-example-result { border-top: 1px solid #c49c6344; padding-top: 16px; }
 .preference-progress { background: #ffffff17; height: 6px; overflow: hidden; border-radius: 20px; }
-.preference-progress view { height: 100%; background: #e9bd85; }
+.preference-meter { height: 100%; background: #e9bd85; }
 .preference-option, .type-cell { color: inherit; background: #ffffff08; border: 1px solid #957d9f91; border-radius: 10px; margin: 0; min-height: 48px; line-height: 1.45; font-size: 15px; }
 .preference-option { display: flex; text-align: left; align-items: center; gap: 10px; padding: 12px; width: 100%; }
 .preference-option::after, .type-cell::after { border: 0; }
+/* #ifdef H5 */
 .preference-option text, .type-cell text { pointer-events: none; }
+/* #endif */
 .preference-option.selected { color: #f1d6a8; border-color: #d4a86f; background: #bd90562b; }
 .choice-marker { flex-shrink: 0; color: #e3bb8b; }
 .type-index { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }

@@ -451,12 +451,13 @@ function jumpToToday() {
 
 <template>
   <AppShell section="charts" :title="studyRoute ? undefined : baziSettings ? '八字生辰设置' : titles[view]"
-    :back-to="previousReport || chartCollection" :back-label="previousReport ? '返回报告预览' : sourceConcern ? '返回' + findConcern(query.topic)?.title
+    :back-to="query.report && query.reportChapter ? destination('ai', 'report', { id: query.report, chapter: query.reportChapter }) : previousReport || chartCollection" :back-label="query.reportChapter ? '返回报告原章' : previousReport ? '返回报告预览' : sourceConcern ? '返回' + findConcern(query.topic)?.title
       : sourceZodiacPair ? '返回星座配对' : view === 'advanced' && advancedQuery.snapshot ? '返回体验记录'
         : westernSettingsSource ? '返回西洋星盘' : skySource ? '返回当日星象' : query.daily === '1' ? '返回个人每日' : undefined" detail>
     <template v-if="['bazi', 'match-bazi', 'cycles', 'astro', 'advanced', 'knowledge', 'transit', 'mansion', 'ziwei'].includes(view) || baziSettings || pairRoute" #backdrop>
       <view v-if="['astro', 'advanced', 'knowledge', 'transit'].includes(view) || pairRoute" class="natal-backdrop"><SceneImage scene="natal" /></view>
       <view v-else-if="view === 'ziwei'" class="natal-backdrop"><SceneImage scene="ziwei" /></view>
+      <view v-else-if="view === 'mansion'" class="natal-backdrop"><SceneImage scene="mansion" /></view>
       <BaziBackdrop v-else />
     </template>
     <template v-if="studyRoute">

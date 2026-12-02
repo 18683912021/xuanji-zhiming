@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import ResultQuestion from './ResultQuestion.vue'
+import InterpretationPanel from '../divination/InterpretationPanel.vue'
+import { reportInterpretation } from '../divination/interpretation'
 import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import AppIcon from '../../components/AppIcon.vue'
 import ArtworkThumbnail from '../../components/ArtworkThumbnail.vue'
@@ -25,7 +28,7 @@ import {
 import { reports, roleForReading, type Report, type ReportSection } from './state'
 import { roleKinds } from './remote'
 
-const props = defineProps<{ view: string; query: Query; activation: number }>()
+const props = defineProps<{ view: string; query: Query; activation: number; readScroll?: () => number }>()
 const member = computed(() => identity.value && !identity.value.is_guest)
 const templates = ref<ReportTemplate[]>([])
 const participation = ref<ReportParticipation>()
@@ -33,6 +36,7 @@ const category = ref(props.view === 'reports' ? props.query.category || '全部'
 const showSourceFilters = ref(category.value !== '全部')
 const requestedTopic = props.query.topic || ''
 const topic = ref(Object.prototype.hasOwnProperty.call(reportThemes, requestedTopic) ? requestedTopic : '')
+const chapters = ref<InstanceType<typeof ReportChapters>>()
 const summaryEvidence = ref<ReportSection>()
 const activeView = computed(() => props.view)
 const search = ref('')
@@ -397,7 +401,7 @@ async function polish(item: Report) {
 }
 
 function jump(index: number) {
-  uni.pageScrollTo({ selector: '#report-chapter-' + index, duration: 220 })
+  void chapters.value?.jump(index)
 }
 function jumpToActions() {
   uni.pageScrollTo({ selector: '#report-actions', duration: 220 })
@@ -559,14 +563,15 @@ function jumpToActions() {
           <text class="section-title">{{ report.title }}</text>
           <text class="gold small">本人报告 · {{ historyLabel(report) }}</text>
           <text class="report-excerpt" selectable>{{ report.sections[0]?.content }}</text>
+          <InterpretationPanel :document="reportInterpretation(report.id, report.sections, report.sourceMeta?.version || '', reportAction || '')" button-only label="深入读这份报告" />
           <text v-if="reportAction && reportAction !== report.sections[0]?.content" class="report-excerpt"><text class="gold">可以试试</text> {{ reportAction }}</text>
           <view class="actions">
             <button v-if="report.sections[0]?.evidence?.length" class="link report-evidence-action" role="button" tabindex="0" aria-haspopup="dialog"
               @tap="summaryEvidence = report.sections[0]" @keydown.enter.prevent="summaryEvidence = report.sections[0]"
               @keydown.space.prevent="summaryEvidence = report.sections[0]">查看结论依据</button>
             <NavLink class="link" :to="destination('ai', 'my-reports')">我的报告</NavLink>
-            <NavLink v-if="report.online && report.source && template?.id !== 'review'" class="btn"
-              :to="destination('ai', 'new', { role: followUpRole, report: report.id })">根据原始资料追问</NavLink>
+            <ResultQuestion v-if="report.online && report.source && template?.id !== 'review'" :reading-id="report.source.id"
+              :role-id="followUpRole" :scope="report.source.title + ' · 这份报告引用的原始体验'" />
           </view>
         </view>
         <view class="stack report-sidebar">
@@ -576,6 +581,7 @@ function jumpToActions() {
             <text class="panel-head">报告资料</text>
             <text class="small gold">{{ report.createdAt }} · {{ report.online ? '模板 V' + (report.sourceMeta?.template_version || '1') : '旧版本机报告' }}</text>
             <text class="muted small" v-if="report.sourceMeta">{{ report.sourceMeta.title }} · 规则 {{ report.sourceMeta.version }}</text>
+            <text v-if="report.template === 'review'" class="muted small">本次回顾取自生成时选中的 1 份已保存体验和当时的备注。</text>
             <text v-if="report.sourceMeta?.reading_day" class="muted small">原日签日期 {{ report.sourceMeta.reading_day }}</text>
             <NavLink v-if="report.source" class="btn" :to="reportEvidenceTarget(report.source, report.id)">返回原始体验结果</NavLink>
             <text v-else-if="report.online" class="muted small">原始记录已删除，此报告保留生成时的内容。</text>
@@ -589,7 +595,7 @@ function jumpToActions() {
           </view>
         </view>
         <view class="stack report-body">
-          <ReportChapters :key="report.id" :report-id="report.id" :sections="report.sections" :source="report.source" :version="report.sourceMeta?.version" :polish="report.polish" />
+          <ReportChapters ref="chapters" :initial-chapter="query.chapter" :appearance="activation" :read-scroll="readScroll" :key="report.id" :report-id="report.id" :sections="report.sections" :source="report.source" :version="report.sourceMeta?.version" :polish="report.polish" />
           <ReportFeedbackPanel v-if="report.online && member" :key="identity?.id + ':' + report.id" :report-id="report.id" />
           <view v-if="canPolish" class="panel stack">
             <text class="panel-head">AI 阅读提示</text>

@@ -207,8 +207,7 @@ def reading_snapshot(reading, dream_context: dict | None = None) -> tuple[dict, 
         listed(clean["cards"], "/cards", lambda item: item["title"])
     elif kind == "dream":
         if dream_context is None:
-            clean = select(result, ("mood",))
-            fact("/mood", "醒来时的感受", result.get("mood"))
+            clean = {}
         else:
             clean = {
                 key: dream_context[key] for key in ("scenes", "people", "feelings") if dream_context.get(key)

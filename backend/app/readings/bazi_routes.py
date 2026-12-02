@@ -46,6 +46,7 @@ class StudyInput(BaseModel):
     longitudes: dict[str, Annotated[float, Field(ge=-180, le=180, allow_inf_nan=False)]] = Field(
         default_factory=dict
     )
+    calculation_genders: dict[str, Literal["male", "female"]] = Field(default_factory=dict)
     source_id: UUID | None = None
 
     @field_validator("members", mode="before")
@@ -59,6 +60,8 @@ class StudyInput(BaseModel):
     def validate_selection(self):
         if len(set(self.members)) != len(self.members):
             raise PydanticCustomError("bazi_duplicate_members", "请选择不同的参与者档案。")
+        if not self.calculation_genders.keys() <= set(self.members) or (self.source_id and self.calculation_genders):
+            raise ValueError("临时排盘口径只适用于本次新盘选中的档案。")
         if (len(self.members) > 1) != (self.chapter == "relations"):
             raise ValueError("关系解读请选择至少两份不同档案，个人解读请选择一人。")
         if self.scene not in SCENES or (
@@ -136,6 +139,8 @@ async def study(
         "boundary": opts.boundary,
         "longitudes": opts.longitudes,
     }
+    if opts.calculation_genders:
+        source["calculation_genders"] = opts.calculation_genders
     if key is not None:
         previous = await db.scalar(
             select(Reading).where(
@@ -169,10 +174,13 @@ async def study(
         members = []
         for k in opts.members:
             row = lookup[k]
-            gender = {"男": "male", "女": "female"}.get(row.details.get("gender"))
+            profile_gender = row.details.get("gender") or "暂不填写"
+            gender = opts.calculation_genders.get(k) or {"男": "male", "女": "female"}.get(profile_gender)
             member = await run_in_threadpool(
                 member_chart, k, row.name, row.birth, gender, row.details.get("time_precision"), opts
             )
+            member["profile_gender"] = profile_gender
+            member["gender_source"] = "this_reading" if k in opts.calculation_genders else "profile" if gender else "unspecified"
             if k in opts.longitudes and opts.longitudes[k] == row.details.get("longitude"):
                 member["chart"] = {
                     **member["chart"],

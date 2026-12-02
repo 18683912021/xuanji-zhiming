@@ -24,8 +24,17 @@ function change(event: { detail: { value: string | number } }) {
 <template>
   <view>
     <text class="field-label">{{ label }}</text>
+    <!-- #ifdef H5 -->
+    <select class="select-field" :aria-label="label" :value="modelValue"
+      @change="emit('update:modelValue', ($event.target as HTMLSelectElement).value)">
+      <option v-if="!name" :value="modelValue" disabled>{{ placeholder || '请选择' }}</option>
+      <option v-for="option in options" :key="option.value" :value="option.value">{{ option.label }}</option>
+    </select>
+    <!-- #endif -->
+    <!-- #ifndef H5 -->
     <picker :range="options" range-key="label" :value="index" @change="change">
       <view class="select-field">{{ name || placeholder || '请选择' }} <text class="muted">⌄</text></view>
     </picker>
+    <!-- #endif -->
   </view>
 </template>

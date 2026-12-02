@@ -3,6 +3,7 @@ import App from './App.vue'
 import { destination, urlFor, type Destination } from './shared/navigation'
 
 // #ifdef H5
+import { installWebButtons } from './shared/webButtons'
 const oldPages: Record<string, Destination> = {
   tarot: destination('divination', 'tarot'),
   bazi: destination('charts', 'bazi'),
@@ -32,5 +33,8 @@ export function createApp() {
   upgradeLink()
   // #endif
   const app = createSSRApp(App)
+  // #ifdef H5
+  installWebButtons(app)
+  // #endif
   return { app }
 }

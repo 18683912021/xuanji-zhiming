@@ -1,4 +1,4 @@
-import { computed } from 'vue'
+import { computed, shallowRef, watch } from 'vue'
 import { ApiError, accountStore, api, apiMessage, identity, live, signOut, type Identity } from '../../shared/api'
 import { toast } from '../../shared/navigation'
 import { birthInput } from './birth'
@@ -24,6 +24,7 @@ export interface BirthProfile {
   gender: string
   date: string
   time: string
+  approximateTime?: string
   city: string
   timezone: string
   occurrence?: string
@@ -106,7 +107,28 @@ export const account = {
     ? identity.value && !identity.value.is_guest ? projectAccount(identity.value) : null
     : demoAccount.state.value),
 }
-export const profiles = accountStore<BirthProfile[]>('profiles', [])
+function localProfiles() {
+  const owner = () => demoAccount.state.value?.identity || ''
+  const key = () => 'demo-profiles:' + encodeURIComponent(owner())
+  let store = localStore<BirthProfile[]>(key(), [])
+  // Before account-scoped demo storage the active device used a single list.
+  const legacy = readStorage<BirthProfile[]>('xuanji:client:profiles', [])
+  if (legacy.length && !store.state.value.length) {
+    if (!legacy.some(profile => profile.isDefault)) legacy[0] = { ...legacy[0]!, isDefault: true }
+    if (store.write(legacy)) uni.removeStorageSync('xuanji:client:profiles')
+  }
+  const state = shallowRef(store.state.value)
+  watch(owner, () => {
+    store = localStore<BirthProfile[]>(key(), [])
+    state.value = store.state.value
+  }, { flush: 'sync' })
+  return { state, write(value: BirthProfile[]) {
+    if (!store.write(value)) return false
+    state.value = value
+    return true
+  } }
+}
+export const profiles = live ? accountStore<BirthProfile[]>('profiles', []) : localProfiles()
 const legacyJournal = readStorage<Omit<JournalEntry, 'date'>[]>('xuanji:mini:journal:v1', [])
 export const journal = accountStore<JournalEntry[]>(
   'journal',
@@ -132,10 +154,13 @@ export const preferences = localStore('preferences', {
   messages: true,
   reducedMotion: false,
 })
-export const defaultProfile = computed(() => profiles.state.value.find((item) => item.isDefault) || profiles.state.value[0])
+export const defaultProfile = computed(() => profiles.state.value.find((item) => item.isDefault))
+export function profileGender(profile: BirthProfile) {
+  return !profile.gender || profile.gender === '暂不填写' ? '未填写' : profile.gender
+}
 export const savedProfiles = computed(() => {
   const preferred = defaultProfile.value
-  return preferred ? [preferred, ...profiles.state.value.filter((item) => item !== preferred)] : []
+  return preferred ? [preferred, ...profiles.state.value.filter((item) => item !== preferred)] : profiles.state.value
 })
 
 export function login(identity: string) {
@@ -202,6 +227,7 @@ interface ApiProfile {
     relation?: string; gender?: string; city?: string; current_city?: string; longitude?: number | null
     latitude?: number | null; place_source?: PlaceSource | null
     time_precision?: 'minute' | 'second' | null
+    approximate_time?: string | null
   }
 }
 
@@ -217,6 +243,7 @@ function profileFromApi(value: ApiProfile): BirthProfile {
     currentCity: details.current_city || '', timezone: birth.timezone,
     occurrence: birth.fold == null ? '' : String(birth.fold),
     time: clock.slice(0, minuteOnly ? 5 : 8),
+    approximateTime: details.approximate_time || undefined,
     date: lunarBirth ? lunarDateToSolar(lunarBirth.date, lunarBirth.leap) : date,
     lunarBirth,
     isDefault: value.is_default,
@@ -287,6 +314,7 @@ export async function saveBirthProfile(profile: BirthProfile) {
         ),
         details: { relation: profile.relation, gender: profile.gender, city: profile.city,
           current_city: profile.currentCity, longitude: profile.longitude, latitude: profile.latitude, place_source: profile.placeSource,
+          approximate_time: profile.approximateTime || null,
           time_precision: profile.time ? (profile.time.length > 5 ? 'second' : 'minute') : undefined },
       },
     })
@@ -295,9 +323,9 @@ export async function saveBirthProfile(profile: BirthProfile) {
   if (!live || identity.value?.id === owner) {
     profileRequest = undefined
     const records = profiles.state.value
-    profiles.write(records.some(existing => existing.id === item.id)
+    if (!profiles.write(records.some(existing => existing.id === item.id)
       ? records.map(existing => existing.id === item.id ? item : existing)
-      : [item, ...records])
+      : [item, ...records])) throw new Error('档案未同步到本机，请刷新后重试。')
   }
   return item
 }
@@ -322,10 +350,15 @@ export async function saveChartBirth(profile: BirthProfile, draft: ChartBirth, u
 
 export async function makeDefaultBirthProfile(id: string) {
   const owner = identity.value?.id
-  if (live) await api<ApiProfile>('/me/profiles/' + id + '/default', { method: 'PUT' })
-  if (!live || identity.value?.id === owner) {
+  if (live) {
+    await api<ApiProfile>('/me/profiles/' + id + '/default', { method: 'PUT' })
+    if (identity.value?.id !== owner) throw new Error('当前账号已切换。')
+    // Read the server's unique default, including concurrent edits from another device.
     profileRequest = undefined
-    profiles.write(profiles.state.value.map((item) => ({ ...item, isDefault: item.id === id })))
+    await refreshBirthProfiles()
+    if (identity.value?.id !== owner || defaultProfile.value?.id !== id) throw new Error('默认档案已发生变化，请查看当前列表。')
+  } else if (!profiles.write(profiles.state.value.map((item) => ({ ...item, isDefault: item.id === id })))) {
+    throw new Error('默认档案保存失败，请重试。')
   }
 }
 

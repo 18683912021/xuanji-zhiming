@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import InterpretationPanel from '../../features/divination/InterpretationPanel.vue'
+import { mansionGuide } from '../../features/charts/chartInterpretation'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import DateField from '../../components/DateField.vue'
 import DetailDialog from '../../components/DetailDialog.vue'
@@ -151,6 +153,7 @@ function addProfile(slot: 'first' | 'second') {
         <text class="gold">{{ daily.mansion.label }} · {{ daily.mansion.groupName }}</text>
         <text>{{ mansionGroupNotes[daily.mansion.group].meaning }}</text>
         <text class="mansion-observation">{{ mansionGroupNotes[daily.mansion.group].observation }}</text>
+        <InterpretationPanel :document="mansionGuide('day',daily,zone)" button-only label="核对当天怎样查得这一宿" />
         <view class="actions">
           <button class="btn primary mansion-detail" role="button" tabindex="0" @tap="inspectDay(daily, '值日星宿', zone)"
             @keydown.enter.prevent="inspectDay(daily, '值日星宿', zone)">查看值日依据</button>
@@ -207,6 +210,7 @@ function addProfile(slot: 'first' | 'second') {
         <text class="mansion-name">{{ natal.mansion.id }}宿</text>
         <text class="gold">{{ natal.mansion.label }} · {{ natal.mansion.groupName }}</text>
         <text>{{ mansionGroupNotes[natal.mansion.group].meaning }}</text>
+        <InterpretationPanel :document="mansionGuide('natal',natal,manual ? '' : first?.timezone)" button-only label="按这个生日深入看" />
         <view class="actions">
           <button class="btn primary mansion-detail" role="button" tabindex="0" @tap="inspectDay(natal, '本命星宿', manual ? '' : first?.timezone)"
             @keydown.enter.prevent="inspectDay(natal, '本命星宿', manual ? '' : first?.timezone)">查看生日映射</button>
@@ -216,6 +220,7 @@ function addProfile(slot: 'first' | 'second') {
         <text class="field-label">双人星宿 · {{ first.name }} 与 {{ second.name }}</text>
         <text class="panel-head">{{ pair.label }}</text>
         <text class="mansion-observation">{{ pair.prompt }}</text>
+        <InterpretationPanel :document="mansionGuide('pair',natal,first?.timezone,other)" button-only label="按两份生日对照星宿" />
         <view class="pair-mansions">
           <button class="atlas-entry mansion-detail" :class="natal.mansion.group" role="button" tabindex="0"
             @tap="inspectDay(natal, first.name + ' · 本命星宿', first.timezone)"

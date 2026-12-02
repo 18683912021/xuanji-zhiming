@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import ResultQuestion from '../../features/ai/ResultQuestion.vue'
+import InterpretationPanel from '../../features/divination/InterpretationPanel.vue'
+import { chartGuide } from '../../features/charts/chartInterpretation'
 import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import AppSwitch from '../../components/AppSwitch.vue'
 import DateField from '../../components/DateField.vue'
@@ -273,6 +276,13 @@ function showEqual() {
   house.value = 'equal'
   void calculate()
 }
+const guide = computed(() => {
+  const c = chart.value
+  if (!c) return
+  const planet = Math.max(0,c.planets.findIndex(p=>p.id===focusedPlanet.value))
+  return chartGuide(c.mode === 'date' ? 'astro-date' : 'astro-timed',c,{ id:currentId.value, sample, scope:sourceLabel.value, indices:{planet},
+    action:c.planets[planet]?.id === 'moon' ? '回想最近一次休息，写下当时什么环境让自己放松。' : undefined })
+})
 </script>
 
 <template>
@@ -313,6 +323,7 @@ function showEqual() {
           <text class="gold small">{{ sourceLabel }}</text>
           <text class="panel-head natal-title">{{ sample ? '伦敦 · 本命例盘' : profile ? profile.name + ' · 本命' : chart?.mode === 'date' ? '出生日期盘' : '西洋本命盘' }}</text>
           <template v-if="chart">
+        <InterpretationPanel :document="guide" label="把本命盘放回日常生活" />
             <view class="natal-summary">
               <button v-for="item in summary" :key="item.id" class="natal-summary-item"
                 @tap="inspectSummary(item.id)">
@@ -338,7 +349,7 @@ function showEqual() {
             <view class="actions natal-actions">
               <button v-if="result?.reading || result?.config" class="btn primary" :disabled="saving || pending || result?.reading?.saved" @tap="save">{{ result?.reading?.saved ? '已保存' : '保存盘面' }}</button>
               <NavLink v-if="reportTarget" class="btn" :to="reportTarget" mode="redirect">用这份记录看报告</NavLink>
-              <NavLink v-if="currentId" class="btn" :to="destination('ai', 'new', { role: 'astrologer', source: currentId })">向占星师追问</NavLink>
+              <ResultQuestion v-if="currentId" :reading-id="currentId" role-id="astrologer" scope="当前保存的本命盘" />
               <button v-if="chart.mode !== 'date'" class="btn" @tap="emit('transit')">查看这个本命的行运</button>
               <NavLink v-if="source" class="btn" :to="recalculation">用当前档案另排</NavLink>
               <NavLink v-if="sample" class="btn primary" :to="destination('charts', 'astro', reportPreviewContext(query))" mode="redirect">用自己的档案排盘</NavLink>

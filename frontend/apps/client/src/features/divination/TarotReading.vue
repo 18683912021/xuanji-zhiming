@@ -1,16 +1,19 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { situationAction, type Situation } from './situation'
 import TarotCardDialog from './TarotCardDialog.vue'
 import TarotCardArt from './TarotCardArt.vue'
 import { cards, choicePosition, positionNotes, type DailyTarotText, type DrawnCard, type TarotChoices } from './tarot'
 
 const props = defineProps<{
+  situation?: Situation
   drawn: DrawnCard[]
   spread?: string
   version: string
   meanings?: string[]
   spreadReading?: string
   dailyText?: DailyTarotText
+  hasDeepReading?: boolean
   compact?: boolean
   localDeck?: boolean
   choices?: TarotChoices
@@ -56,11 +59,12 @@ const together = computed(() => {
 </script>
 <template>
   <view class="reading-list">
+    <text v-if="situation" class="notice">本次采用 · {{ Object.values(situation).join(' · ') }}。{{ situationAction(situation) }}</text>
     <text v-if="criterion" class="muted small">共同标准 · {{ criterion }}</text>
-    <view v-if="together" class="tarot-thread"><text class="thread-title">把三张牌连起来读</text><text>{{ together }}</text></view>
-    <view v-if="smallAction && !dailyText" class="card-basis"><text class="basis-label">可试的小行动</text><text>{{ smallAction }}</text></view>
+    <view v-if="together && !hasDeepReading" class="tarot-thread"><text class="thread-title">把三张牌连起来读</text><text>{{ together }}</text></view>
+    <view v-if="smallAction && !dailyText && !hasDeepReading" class="card-basis"><text class="basis-label">可试的小行动</text><text>{{ smallAction }}</text></view>
     <view v-for="card in rows" :key="card.position" class="tarot-entry" :class="{ compact }">
-      <view v-if="!compact" class="reading-art"><TarotCardArt :index="card.index" :reversed="card.reversed" :local-deck="localDeck" decorative /></view>
+      <button v-if="!compact" class="reading-art" :aria-label="'查看' + card.label + '的牌面与依据'" @tap="inspected = card"><TarotCardArt :index="card.index" :reversed="card.reversed" :local-deck="localDeck" decorative /></button>
       <view class="reading-copy">
         <text class="role-name">{{ card.label }}</text><text class="card-title">{{ card.name }} · {{ card.orientation }}</text>
         <text>{{ dailyText?.insight || card.meaning }}</text>

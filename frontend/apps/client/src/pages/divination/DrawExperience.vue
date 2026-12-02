@@ -11,7 +11,8 @@ import { prepareAttempt, readingAttempts, setAttempt, submitAttempt } from '../.
 import { isFavorited, toggleFavorite } from '../../features/account/favorites'
 import { accountStore, apiMessage, identity, live, requireVisitor, restoreIdentity } from '../../shared/api'
 import { confirmAction, destination, go } from '../../shared/navigation'
-import { useReducedMotion } from '../../shared/reducedMotion'
+import { useTimedMotion } from '../../shared/motionInterruption'
+import { usePageAnchor } from '../../shared/listViewport'
 
 const props = defineProps<{ kind: 'dice' | 'book'; placeholder?: string }>()
 const isDice = props.kind === 'dice'
@@ -22,24 +23,23 @@ const questionOpen = ref(false)
 const record = ref<Reading>()
 const ready = ref(false)
 const pending = ref(false)
-const moving = ref(false)
+const motion = useTimedMotion(isDice ? 830 : 760)
+const moving = motion.playing
+const previousPage = ref('')
+const scrollToAnchor = usePageAnchor()
 const error = ref('')
-const reduceMotion = useReducedMotion()
 const target = computed(() => destination('account', 'result', { id: record.value?.id }))
 const favorite = computed(() => isFavorited(target.value))
 const lastBook = computed(() => record.value || readings.state.value.find(item => item.kind === 'book'))
 let alive = true
+let epoch = 0
 let acceptingNewDrawAt = 0
-let timer: ReturnType<typeof setTimeout> | undefined
-
-function stopMotion() { clearTimeout(timer); moving.value = false }
-watch(reduceMotion, enabled => { if (enabled) stopMotion() })
-onUnmounted(() => { alive = false; clearTimeout(timer) })
+onUnmounted(() => { alive = false })
 
 function reveal() {
-  stopMotion()
+  motion.settle()
   if (uni.getWindowInfo().windowWidth < 768) void nextTick(() => {
-    if (alive && record.value) uni.pageScrollTo({ selector: '#draw-result-anchor', duration: 0 })
+    if (alive && record.value) scrollToAnchor('#draw-result-anchor')
   })
 }
 
@@ -50,8 +50,11 @@ function storedQuestion(value: string) {
 }
 
 function hydrate() {
+  epoch++
   ready.value = false
-  stopMotion()
+  pending.value = false
+  motion.settle()
+  previousPage.value = ''
   question.value = divinationDrafts.state.value[props.kind]?.question || ''
   record.value = live ? undefined : readings.state.value.find(item => item.id === localDraws.state.value[props.kind])
   error.value = ''
@@ -94,6 +97,8 @@ async function draw(mode: 'new' | 'retry' | 'restore' = 'new') {
     if (Date.now() < acceptingNewDrawAt) return
     acceptingNewDrawAt = Date.now() + 500
   }
+  const run = epoch
+  const motionRevision = motion.revision()
   const previous = isDice ? undefined : lastBook.value
   const savedQuestion = question.value
   const owner = identity.value?.id
@@ -105,30 +110,32 @@ async function draw(mode: 'new' | 'retry' | 'restore' = 'new') {
     if (live) {
       const user = await requireVisitor()
       if (!owner && user.is_guest && identity.value?.id === user.id) storedQuestion(savedQuestion)
-      if (!alive || (owner && owner !== user.id) || (!owner && !user.is_guest)) return
+      if (!alive || run !== epoch || (owner && owner !== user.id) || (!owner && !user.is_guest)) return
       const payload = isDice ? { question: savedQuestion.trim() } : {
         question: savedQuestion.trim(), previous_entry_id: previous?.book?.entryId, previous_answer: previous?.summary,
       }
       const attempt = mode === 'new' ? prepareAttempt(props.kind, payload) : prior
       if (!attempt) return
       item = await submitAttempt(props.kind, attempt, user.id)
-      if (!alive || identity.value?.id !== user.id) return
+      if (!alive || run !== epoch || identity.value?.id !== user.id) return
     } else {
       item = mockResult(savedQuestion.trim(), previous)
       if (item) localDraws.write({ ...localDraws.state.value, [props.kind]: item.id })
     }
     if (!item) return
+    if (!isDice) {
+      const payload = prior?.payload
+      const saved = payload && 'previous_answer' in payload ? payload.previous_answer : undefined
+      previousPage.value = mode === 'new' ? previous?.summary || '' : typeof saved === 'string' ? saved : ''
+    }
     record.value = item
-    if (mode !== 'restore' && !reduceMotion.value) {
-      moving.value = true
-      timer = setTimeout(reveal, 490)
-    } else if (mode === 'new') {
+    if (mode !== 'restore' && !motion.play(reveal, motionRevision) && motionRevision === motion.revision()) {
       reveal()
     }
   } catch (cause) {
-    if (alive) error.value = apiMessage(cause)
+    if (alive && run === epoch) error.value = apiMessage(cause)
   } finally {
-    pending.value = false
+    if (run === epoch) pending.value = false
   }
 }
 
@@ -166,8 +173,9 @@ async function favoritePage() {
           <button class="btn primary" role="button" tabindex="0" @tap="draw()" @keydown.enter.prevent="draw()" @keydown.space.prevent="draw()">
             {{ isDice ? record ? '再掷一次' : '掷星骰' : record ? '再翻一页' : '翻开一页' }}
           </button>
+          <button v-if="record" class="btn" @tap="motion.play()">{{ isDice ? '回放本次投掷' : '回放本次翻页' }}</button>
         </template>
-        <button class="link" :aria-expanded="questionOpen" @tap="questionOpen = !questionOpen">
+        <button hover-class="brand-text-press" class="link" :aria-expanded="questionOpen" @tap="questionOpen = !questionOpen">
           {{ questionOpen ? '收起问题' : '写下问题（可选）' }}
         </button>
         <view v-if="questionOpen">
@@ -187,7 +195,7 @@ async function favoritePage() {
         </CastReading>
         <view v-else class="panel stack draw-stage">
           <DiceBoard v-if="isDice" :result="record?.dice" :moving="moving" />
-          <BookPage v-else :text="record?.summary" :turning="moving" :entry-id="record?.book?.entryId" />
+          <BookPage v-else :text="record?.summary" :previous-text="previousPage" :turning="moving" :entry-id="record?.book?.entryId" :version="record?.book?.contentVersion || record?.version" />
         </view>
       </view>
     </view>

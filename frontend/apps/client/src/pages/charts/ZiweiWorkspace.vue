@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import InterpretationPanel from '../../features/divination/InterpretationPanel.vue'
+import { chartGuide } from '../../features/charts/chartInterpretation'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import ZiweiPalaceDetails from './ZiweiPalaceDetails.vue'
 import DetailDialog from '../../components/DetailDialog.vue'
@@ -90,7 +92,7 @@ const selectedKey = computed(() => JSON.stringify([profile.value?.id, profile.va
   profile.value?.timezone, profile.value?.occurrence, profile.value?.lunarBirth, gender.value, boundary.value, leap.value]))
 const needsCalculate = computed(() => Boolean(!sample.value && !initial && diagram.value && selectedKey.value !== validTarget.value))
 
-watch(() => profile.value?.id, () => {
+watch([() => profile.value?.id, () => profile.value?.gender], () => {
   if (!profile.value || initial) return
   gender.value = { 男:'male', 女:'female' }[profile.value.gender] || ''
 }, { immediate:true })
@@ -246,6 +248,17 @@ function position(index: number) {
   const [row, column] = order[index] || [1,1]
   return { gridRow: String(row), gridColumn: String(column) }
 }
+const guide = computed(() => {
+  const data = diagram.value, p = palace.value, y = period.value
+  if (!data || !p || !y) return
+  const tab=activeTab.value, prefix='/period/'+tab
+  const transformations = tab==='natal'?data.transformations:y[tab]?.transformations || []
+  const t=transformations.findIndex(e=>e.palace===p.index)
+  const extra=tab==='natal'?[]:[['本层宫名',prefix+'/palace_names/'+p.index],['本层化曜',prefix+'/transformations/'+t+'/star'],['本层四化',prefix+'/transformations/'+t+'/kind'],['运段年龄',prefix+'/age_range']]
+  return chartGuide('ziwei',{...data,period:y},{id:reading.value?.id,sample:!!sample.value,scope:y.year+' 年 · '+currentPalaceName.value,
+    summary:(tab==='natal'?'本命':tab==='decadal'?'大限':'流年')+'的'+currentPalaceName.value+'落在'+p.branch+'。'+(majorStars.value?'本宫主星为'+majorStars.value+'。':'可结合对宫及三方核对。'),
+    action:observation.value,indices:{palace:p.index,transform:tab==='natal'?t:-1},extra})
+})
 </script>
 
 <template>
@@ -266,6 +279,7 @@ function position(index: number) {
       </view>
 
       <template v-if="diagram && period && palace">
+        <InterpretationPanel :document="guide" label="深入看所选年段与宫位" />
         <view class="panel reading-panel stack ziwei-panel ziwei-heading">
           <text class="muted small ziwei-origin">{{ sample ? '公开例盘' : diagram.profile_name || '紫微命盘' }} · {{ diagram.input.date }} · {{ timeLabel }}</text>
           <view class="chips ziwei-tabs" aria-label="命盘层级">
@@ -385,7 +399,7 @@ function position(index: number) {
           <text>补充出生时辰后可确定命宫、身宫和星曜，也可先读公开例盘。</text>
           <button class="btn" @tap="editProfile(profile?.id)">补充出生时刻</button>
         </view>
-        <text v-if="profile?.time && !gender" class="muted small">请选择排盘用男命或女命，用于确定大限走向。</text>
+        <text v-if="profile" class="muted small">本次采用 {{ profile.name }} · 档案性别 {{ profile.gender || '未填写' }}。男命或女命用于确定本盘大限走向，档案保留原值。</text>
         <view v-if="profile && advanced" class="ziwei-fields ziwei-settings">
           <SelectField v-model="boundary" label="早晚子时换日" :options="boundaries" />
           <SelectField v-model="leap" label="农历闰月" :options="leapOptions" />

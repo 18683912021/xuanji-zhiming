@@ -4,6 +4,7 @@ import { signById, signs } from '../catalog/zodiac'
 import { concernReturn } from '../catalog/concerns'
 import { reportReturn } from '../ai/reportThemes'
 import { degreeText, houseSystems, type NatalResult } from '../charts/astro'
+import { localInterpretation, starRecord } from './interpretation'
 import type { Reading } from './records'
 import { cards, choicePosition, positionNotes, tarotVersion } from './tarot'
 import { basicLiuyao, yaoNames } from './liuyao'
@@ -28,7 +29,7 @@ export function resultOrigin(value?: string): ResultOrigin | undefined {
 export function resultReturn(query: Query) {
   const report = reportReturn(query)
   if (report) return report
-  if (query.report && /^[0-9a-f-]{36}$/i.test(query.report)) return destination('ai', 'report', { id: query.report })
+  if (query.report && /^[0-9a-f-]{36}$/i.test(query.report)) return destination('ai', 'report', { id: query.report, chapter: query.reportChapter })
   const concern = concernReturn(query)
   if (concern) return concern
   const from = resultOrigin(query.from)
@@ -44,15 +45,16 @@ export function resultExample(query: Query): ResultKind | undefined {
 export function tarotSummary(reading?: Reading): ResultSummary | undefined {
   const drawn = reading ? reading.cards : [{ index: 17, reversed: false, position: '此刻' }]
   if (!drawn?.length) return
+  const first = reading?.preview || localInterpretation(reading || starRecord, !reading)
   const facts = drawn.map((card, index) => `${choicePosition(card.position, index, reading?.tarotChoices)} · ${card.name || cards[card.index]?.[0] || '历史牌面'}${card.reversed ? '（逆位）' : '（正位）'}`)
   const meanings = drawn.map((card, index) => reading?.sections[index]?.content || card.meaning || cards[card.index]?.[card.reversed ? 2 : 1] || '')
   const config = reading?.snapshot?.configuration
   return {
     title: reading?.title || '塔罗示例',
-    context: reading ? [displayDate(reading.date), reading.topic].filter(Boolean).join(' · ') : '示例问题 · 当前可以从哪一步开始？',
+    context: reading ? [displayDate(reading.date), reading.topic].filter(Boolean).join(' · ') : '公开示例 · 一直想跟朋友修复关系，今天可以从哪一步开始？',
     source: !reading ? '公开示例 · 玄机知命塔罗牌义' : reading.snapshot ? '体验快照 · 玄机知命塔罗牌义' : '历史记录 · 当时保存的牌义',
-    conclusion: (drawn.length === 1 ? reading?.tarotAction : reading?.spreadReading) || meanings[0] || reading?.summary || facts[0]!,
-    action: reading?.dailyText?.action || (drawn.length > 1 ? reading?.tarotAction : undefined) || '从一个牌位选出今天可以试的一小步。',
+    conclusion: first.summary || (drawn.length === 1 ? reading?.tarotAction : reading?.spreadReading) || meanings[0] || reading?.summary || facts[0]!,
+    action: first.action || reading?.dailyText?.action || (drawn.length > 1 ? reading?.tarotAction : undefined) || '从一个牌位选出今天可以试的一小步。',
     facts,
     basis: [
       { label: '资料与版本', value: [reading?.snapshot?.input_source || (reading ? '历史记录' : '固定示例牌面'), config?.spread, config?.timezone, reading?.version || tarotVersion].filter(Boolean).join(' · ') },

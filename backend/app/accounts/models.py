@@ -6,6 +6,7 @@ from sqlalchemy import (
     Computed,
     ForeignKey,
     Index,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -131,12 +132,14 @@ class AccountCalendarEvent(Base):
 
 class PrivateWish(Base):
     __tablename__ = "private_wishes"
-    __table_args__ = (Index("ix_private_wishes_account_changed", "account_id", "updated_at", "id"),)
+    __table_args__ = (Index("ix_private_wishes_account_changed", "account_id", "updated_at", "id"), Index("ix_wish_wall_at", "wall_at"))
 
     account_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True)
     id: Mapped[UUID] = mapped_column(primary_key=True)
     creation_hash: Mapped[str] = mapped_column(String(64))
     details: Mapped[dict] = mapped_column(JSON)
+    wall_excerpt: Mapped[str | None] = mapped_column(String(120))
+    wall_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), index=False)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
 
@@ -167,3 +170,29 @@ class PasswordAttempt(Base):
     identifier: Mapped[str] = mapped_column(String(254), primary_key=True)
     attempts: Mapped[int] = mapped_column(default=0)
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime(), index=True)
+
+
+class AccountAvatar(Base):
+    __tablename__ = "account_avatars"
+
+    account_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(8))
+    asset: Mapped[str] = mapped_column(String(48))
+    legacy_id: Mapped[str] = mapped_column(String(8))
+    version: Mapped[int]
+    image96: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
+    image192: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
+
+    def reference(self, *, private=False) -> str:
+        if self.kind == "upload":
+            scope = "private-photo" if private else "photo"
+            return f"{scope}:{self.account_id}:{self.version}"
+        return self.asset
+
+
+class AvatarSave(Base):
+    __tablename__ = "avatar_saves"
+
+    account_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True)
+    request_id: Mapped[UUID] = mapped_column(primary_key=True)
+    digest: Mapped[str] = mapped_column(String(64))

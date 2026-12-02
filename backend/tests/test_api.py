@@ -2857,8 +2857,8 @@ def test_wish_actions_and_progress_are_private_and_preserve_existing_wishes(clie
     async def store_old_wish():
         async with client.app.state.sessions.begin() as db:
             db.add(PrivateWish(account_id=owner_id, id=wish_id,
-                creation_hash=sha256(old_input.model_dump_json(exclude={"action"}).encode()).hexdigest(),
-                details={**old_input.model_dump(mode="json", exclude={"action"}), "slot": None}))
+                creation_hash=sha256(old_input.model_dump_json(exclude={"action", "review_on"}).encode()).hexdigest(),
+                details={**old_input.model_dump(mode="json", exclude={"action", "review_on"}), "slot": None}))
 
     client.portal.call(store_old_wish)
     legacy = client.post(path, headers=owner, json=payload)
@@ -3872,3 +3872,217 @@ def test_replacing_bound_email_requires_current_password_and_new_code(client):
     credentials = {"password": PASSWORD, "transport": "bearer"}
     assert client.post(f"{auth}/login", json={**credentials, "identifier": old_email}).status_code == 401
     assert client.post(f"{auth}/login", json={**credentials, "identifier": email}).json()["account"]["email"] == email
+
+
+def test_profile_display_gender_and_one_reading_direction(client):
+    owner = session_headers(register_user(client))
+    guest = session_headers(register_user(client))
+    profiles = f"{API}/me/profiles"
+    def add(name, gender, birth, **details):
+        res = client.post(profiles, headers=owner, json={
+            "name": name, "birth": birth, "details": {"gender": gender, **details},
+        })
+        assert res.status_code == 201, res.text
+        return res.json()["id"]
+    first = add("甲", "女", BIRTH)
+    second = add("乙", "男", BIRTH)
+    legacy = add("丙", "旧自由文本", BIRTH)
+    estimate = add("丁", "其他", {**BIRTH, "birth_time": None}, approximate_time="09:00")
+    assert client.get(profiles, headers=owner).json()[0]["id"] == first
+    assert client.put(f"{profiles}/{second}/default", headers=owner).json()["details"]["gender"] == "男"
+    read = f"{API}/readings/bazi-study"
+    def study(person, **extra):
+        r = client.post(read, headers=owner, json={"members": [person], "chapter": "decade", **extra})
+        assert r.status_code == 201 or r.status_code == 200, r.text
+        return r.json()
+    result = study(legacy, calculation_genders={legacy: "female"})
+    member = result["result"]["members"][0]
+    assert (member["chart"]["birth_gender"], member["gender_source"], member["profile_gender"]) == ("female", "this_reading", "旧自由文本")
+    assert study(legacy)["result"]["members"][0]["chart"]["major_cycles"]["status"] == "need_gender"
+    assert study(estimate)["result"]["members"][0]["chart"]["time_precision"] == "unknown"
+    assert client.get(profiles, headers=guest).json() == []
+    for identifier in (first, second, legacy, estimate):
+        assert client.delete(f"{profiles}/{identifier}", headers=owner).status_code == 204
+    assert client.get(profiles, headers=owner).json() == []
+    assert client.get(f"{API}/readings/{result['id']}", headers=owner).json()["result"]["members"][0] == member
+
+
+def test_interpretation_is_owner_scoped_replayable_and_context_versioned(client):
+    owner = headers_for(client)
+    item = create_reading(client, "tarot", {"spread_id": "single", "question": "这是私人提问"}, owner).json()
+    url = f"{API}/readings/{item['id']}/interpretation"
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(client.post, url, headers=owner, json={}) for _ in range(2)]
+        docs = [job.result().json() for job in futures]
+    first = docs[0]
+    assert first == docs[1] and first["reading_id"] == item["id"]
+    assert first["summary"] == item["interpretation_preview"]["summary"]
+    assert any(f["path"] == "/cards/0" for f in first["facts"])
+    newer = client.post(url, headers=owner, json={"situation": {"stage": "复盘中"}}).json()
+    assert newer["created_at"] != first["created_at"] and newer["action"] != first["action"]
+    assert client.post(url, headers=owner, json={}).json() == first
+    assert client.post(url, headers=headers_for(client), json={}).status_code == 404
+    sample = client.get(f"{API}/readings/examples/star/interpretation").json()
+    assert sample["audience"] == "example" and "私人提问" not in str(sample)
+    execute_in_test_db(client, update(Reading).where(Reading.id == UUID(item["id"])).values(snapshot=None))
+    old = client.post(url, headers=owner, json={}).json()
+    assert old["snapshot_version"] is None and old["notice"]
+    assert client.delete(f"{API}/readings/{item['id']}", headers=owner).status_code == 204
+    assert client.post(url, headers=owner, json={}).status_code == 404
+
+
+def test_wish_wall_keeps_only_approved_excerpt_and_withdraws_immediately(client):
+    owner = session_headers(register_user(client))
+    other = session_headers(register_user(client))
+    path = f"{API}/me/wishes/{uuid4()}"
+    secret = "这是本人私下的愿望" + uuid4().hex
+    excerpt = "公开的单独一句" + uuid4().hex[:8]
+    payload = {"body": secret, "action": "私下先试一天", "review_on": "2026-12-07", "timing": {"day": "2026-12-01"},
+               "visibility_preference": "review_later"}
+    assert client.post(path, headers=owner, json=payload).status_code == 201
+    wall = f"{API}/wish-wall"
+    assert secret not in str(client.get(wall).json())
+    assert client.put(path + "/wall", headers=owner, json={"excerpt": excerpt}).status_code == 422
+    consent = {"excerpt": excerpt, "consent": True}
+    assert client.put(path + "/wall", headers=other, json=consent).status_code == 404
+    assert client.put(path + "/wall", headers=owner, json=consent).json()["wall_excerpt"] == excerpt
+    assert client.put(path, headers=owner, json={**payload, "body": secret + "修订"}).status_code == 200
+    public = client.get(wall).json()
+    assert excerpt in public and secret not in str(public) and "2026-12-07" not in str(public)
+    assert client.delete(path + "/wall", headers=other).status_code == 404
+    assert client.delete(path + "/wall", headers=owner).json()["wall_excerpt"] is None
+    assert excerpt not in client.get(wall).json()
+    assert client.get(path, headers=owner).json()["body"] == secret + "修订"
+
+
+def test_incremental_answer_replay_is_attempt_scoped_and_settles_once(client):
+    import asyncio
+
+    from pydantic_ai.models.function import DeltaToolCall
+
+    owner = headers_for(client, email=f"{uuid4().hex}@example.com")
+    other = headers_for(client, email=f"{uuid4().hex}@example.com")
+    conversation = client.post(f"{API}/ai/conversations", headers=owner, json={"role": "tarot"}).json()
+    path = f"{API}/ai/conversations/{conversation['id']}/turns"
+    body = {"task": "general", "client_message_id": str(uuid4()), "text": "逆位是什么意思？", "stream_version": 1}
+    calls = []
+    first, second = "先看牌面朝向。", "再回想自己的问题🌙。"
+
+    async def stream(messages, info):
+        calls.append(1)
+        yield {0: DeltaToolCall(name=info.output_tools[0].name, json_args='{"text":"' + first)}
+        await asyncio.sleep(0.35)
+        yield {0: DeltaToolCall(json_args=second + '","source_ids":[]}')}
+
+    client.app.state.agent = build_agent(AsyncOpenAI(api_key="unit-testing"), "test-model")
+    client.app.state.agent.model = FunctionModel(stream_function=stream)
+    with ThreadPoolExecutor(2) as pool:
+        jobs = [pool.submit(client.post, path, headers=owner, json=body) for _ in range(2)]
+        streams = [event_payloads(job.result()) for job in jobs]
+    assert len(calls) == 1
+    for frames in streams:
+        assert [f["text"] for f in frames if "seq" in f] == [first, second], frames
+        assert [f["seq"] for f in frames if "seq" in f] == [1, 2]
+        assert frames[-1]["reply"]["text"] == first + second
+    final = streams[0][-1]
+    resumed = {**body, "resume_attempt": final["attempt_id"], "after_seq": 1}
+    assert [f.get("seq") for f in event_payloads(client.post(path, headers=owner, json=resumed))] == [2, None]
+    assert client.post(path, headers=owner, json={**resumed, "resume_attempt": str(uuid4())}).status_code == 409
+    assert client.post(path, headers=other, json=resumed).status_code == 404
+    assert len(client.get(path, headers=owner).json()) == 1
+    legacy = event_payloads(client.post(path, headers=owner, json={k: v for k, v in body.items() if k != "stream_version"}))
+    assert legacy == [final]
+    assert client.get(f"{API}/me/benefits", headers=owner).json()["quotas"]["ai"]["used"] == 1
+
+
+def test_report_chapter_links_resolve_only_saved_owned_evidence(client):
+    owner, stranger = (session_headers(register_user(client)) for _ in range(2))
+    reading = create_reading(client, "tarot", {"spread_id": "timeline", "positions": [2, 17, 31]}, owner).json()
+    report = client.post(f"{API}/reports", json={"reading_id": reading["id"], "template": "tarot"},
+                         headers={**owner, "Idempotency-Key": uuid4().hex}).json()
+    section = report["sections"][2]
+    item = section["evidence"][0]
+    path = f"{API}/reports/{report['id']}/chapters/{section['id']}/evidence/{item['id']}"
+    response = client.get(path, headers=owner)
+    assert response.status_code == 200 and "no-store" in response.headers["cache-control"]
+    pin = response.json()
+    assert pin["path"] == "/cards/1" and reading["result"]["cards"][1]["name"] in pin["original"]
+    assert pin["chapter"] == section["id"] and pin["template_version"] == report["source"]["template_version"]
+    assert client.get(path, headers=stranger).status_code == 404
+    assert client.get(path.replace(section["id"], "chapter-9"), headers=owner).status_code == 404
+    assert client.delete(f"{API}/readings/{reading['id']}", headers=owner).status_code == 204
+    saved = client.get(path, headers=owner).json()
+    assert saved["original"] is None and saved["reading_id"] is None and saved["excerpt"] == item["excerpt"]
+
+
+def test_account_avatar_publication_versions_and_restart(client):
+    from io import BytesIO
+
+    from PIL import Image
+
+    user = register_user(client)
+    owner = session_headers(user)
+    subject = user.json()["account"]["id"]
+    other = session_headers(register_user(client))
+    me = f"{API}/me/avatar"
+    settings = f"{API}/community/me/profile"
+    profile = f"{API}/community/profiles/{subject}"
+    assert client.put(settings, headers=owner, json={"avatar": "moon"}).status_code == 200
+    assert client.get(me, headers=owner).json()["avatar"] == "moon"
+    choice = {"kind": "system", "system_id": "P33", "request_id": str(uuid4()), "expected_version": 0}
+    assert client.put(me, headers=owner, json=choice).json()["version"] == 1
+    assert client.put(me, headers=owner, json=choice).json()["version"] == 1
+    gate = {"enabled": True, "show_avatar": True}
+    assert client.put(settings, headers=owner, json=gate).json()["avatar"] == "P33"
+    assert client.get(profile, headers=other).json()["avatar"] == "P33"
+    image = Image.new("RGB", (80, 40), "red")
+    image.paste((0, 0, 255), (40, 0, 80, 40))
+    exif = Image.Exif()
+    exif[274] = 6
+    exif[306] = "2001:02:03 04:05:06"
+    raw = BytesIO()
+    image.save(raw, "JPEG", exif=exif)
+    params = {"expected_version": 1, "request_id": str(uuid4()), "x": 50, "y": 100}
+    upload = me + "/upload"
+    assert client.put(upload, headers=owner, params=params, content=b"unreadable").status_code == 422
+    assert client.put(upload, headers=owner, params=params, content=b"x" * (5 * 1024 * 1024 + 1)).status_code == 413
+    oversized = BytesIO()
+    Image.new("1", (4001, 3000)).save(oversized, "PNG")
+    assert client.put(upload, headers=owner, params=params, content=oversized.getvalue()).status_code == 413
+    assert client.get(me, headers=owner).json()["avatar"] == "P33"
+    first = client.put(upload, headers=owner, params=params, content=raw.getvalue())
+    assert first.status_code == 200, first.text
+    assert client.put(upload, headers=owner, params=params, content=raw.getvalue()).json() == first.json()
+    assert client.put(upload, headers=owner, params={**params, "y": 0}, content=raw.getvalue()).status_code == 409
+    assert first.json()["version"] == 2 and first.json()["avatar"] == f"private-photo:{subject}:2"
+    assert client.get(profile, headers=other).json()["avatar"] == f"photo:{subject}:2"
+    private = f"{API}/avatars/private/{subject}/2/192.jpg"
+    public = f"{API}/avatars/public/{subject}/2/192.jpg"
+    assert client.get(private, headers=other).status_code == client.get(private).status_code == 404
+    own = client.get(private, headers=owner)
+    shown = client.get(public, headers=other)
+    assert "no-store" in shown.headers["cache-control"] and own.content == shown.content
+    clean = Image.open(BytesIO(own.content))
+    assert clean.size == (192, 192) and clean.format == "JPEG" and not clean.getexif()
+    assert clean.getpixel((96, 96))[2] > 230  # The bottom of the oriented portrait is blue.
+    assert Image.open(BytesIO(client.get(public.replace("192.jpg", "96.jpg")).content)).size == (96, 96)
+    with TestClient(create_app(client.app.state.settings)) as rebooted:
+        assert rebooted.get(private, headers=owner).content == own.content
+    for payload in [{**gate, "show_avatar": False}, {**gate, "enabled": False}]:
+        assert client.put(settings, headers=owner, json=payload).status_code == 200
+        assert client.get(public, headers=other).status_code == client.get(public).status_code == 404
+        assert "avatar" not in client.get(profile, headers=other).json()
+        assert client.get(private, headers=owner).content == own.content
+    assert client.put(settings, headers=owner, json=gate).status_code == 200
+    assert client.put(f"{API}/community/me/relations/{subject}/block", headers=other).status_code in (200, 204)
+    assert client.get(public, headers=other).status_code == 404
+    assert client.get(public).status_code == 200
+    assert client.put(me, headers=owner, json={**choice, "request_id": str(uuid4())}).status_code == 409
+    reset = {"kind": "restore", "expected_version": 2, "request_id": str(uuid4())}
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        writes = list(pool.map(lambda _: client.put(me, headers=owner, json={**reset, "request_id": str(uuid4())}).status_code, range(2)))
+    assert sorted(writes) == [200, 409]
+    assert client.get(me, headers=owner).json()["avatar"] == "moon"
+    assert client.get(public).status_code == client.get(private, headers=owner).status_code == 404

@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import ResultQuestion from '../../features/ai/ResultQuestion.vue'
+import InterpretationPanel from '../../features/divination/InterpretationPanel.vue'
+import { chartGuide } from '../../features/charts/chartInterpretation'
 import { computed, nextTick, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import AppSwitch from '../../components/AppSwitch.vue'
 import DetailDialog from '../../components/DetailDialog.vue'
@@ -282,6 +285,15 @@ watch(() => identity.value?.id, (current, previous) => {
   if (previous && previous !== current) { reading.value = undefined; detail.value = undefined; void initialize() }
 })
 onMounted(initialize)
+const guide = computed(() => {
+  const r=result.value
+  if (!r) return
+  const selected = r.overlays.findIndex(v=>v.from===perspective.value)
+  const i=perspective.value==='B'?1:0
+  const who=r.members[i], other=r.members[i?0:1]
+  return chartGuide('synastry',r,{id:reading.value?.id,scope:who.name+' 看 '+other.name,
+    action:'围绕「'+r.topic.label+'」，请'+who.name+'先说一件希望对方了解的事，再听'+other.name+'核对。', indices:{overlay:perspective.value==='both'?0:selected}})
+})
 </script>
 
 <template>
@@ -330,6 +342,7 @@ onMounted(initialize)
       </view>
 
       <view v-if="result && reading" class="stack">
+        <InterpretationPanel :document="guide" label="结合这两个人的关系深入看" />
         <view id="synastry-result" class="panel stack pair-intro">
           <view class="pair-header">
             <text class="panel-head">{{ result.topic.label }}</text>
@@ -433,7 +446,7 @@ onMounted(initialize)
           <text class="muted small">比较盘 {{ result.version }} · 本命盘 {{ result.natal_version }}</text>
           <view class="actions">
             <NavLink class="btn" :to="destination('account', 'result', { id: reading.id })">体验记录</NavLink>
-            <NavLink class="btn" :to="destination('ai', 'new', { role: 'astrologer', source: reading.id })">用这份比较盘追问</NavLink>
+            <ResultQuestion v-if="reading" :reading-id="reading.id" role-id="astrologer" scope="本次保存的比较盘" />
             <NavLink v-if="!archive" class="btn" :to="compositeTarget">查看关系组合盘</NavLink>
             <NavLink v-if="!archive" class="link" :to="destination('charts', 'bazi', { chapter: 'relations', members: [selection.A, selection.B].filter(Boolean).join('~') })">查看八字关系</NavLink>
             <NavLink class="btn" :to="destination('account', 'share-preview', { id: reading.id })">分享预览</NavLink>

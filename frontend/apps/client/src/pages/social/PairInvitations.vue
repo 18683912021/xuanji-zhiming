@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CopyButton from '../../components/CopyButton.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AppIcon from '../../components/AppIcon.vue'
 import AppSwitch from '../../components/AppSwitch.vue'
@@ -243,13 +244,12 @@ async function previewShare() {
   } catch (cause) { if (epoch === phase) previewError.value = apiMessage(cause) }
 }
 
-function copyShare() {
+// #ifdef H5
+function shareUrl() {
   const target = shareTarget()
-  if (!target) return
-  // #ifdef H5
-  uni.setClipboardData({ data: window.location.origin + window.location.pathname + '#' + urlFor(target) })
-  // #endif
+  return target ? window.location.origin + window.location.pathname + '#' + urlFor(target) : ''
 }
+// #endif
 
 async function resume() {
   const top = pageTop
@@ -442,7 +442,7 @@ onBeforeUnmount(() => { epoch++ })
         <template v-else-if="preview">
           <view v-for="item in preview.counts" :key="item.name" class="pair-count"><text>{{ item.name }}</text><text>{{ item.count }}</text></view>
           <!-- #ifdef H5 -->
-          <button class="btn primary" @tap="copyShare">复制匿名摘要链接</button>
+          <CopyButton variant="btn primary" :value="shareUrl()" label="复制匿名摘要链接" />
           <!-- #endif -->
           <!-- #ifdef MP-WEIXIN -->
           <button class="btn primary" open-type="share">分享匿名摘要</button>

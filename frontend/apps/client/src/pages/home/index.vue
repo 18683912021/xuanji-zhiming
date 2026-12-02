@@ -31,7 +31,7 @@ import { loadReadingSummaries, readings, type Reading } from '../../features/div
 import { continuableDrafts, experienceNames } from '../../features/divination/draft'
 import { hydrateConversation, refreshConversations } from '../../features/ai/remote'
 import { loadReportTemplates } from '../../features/ai/reports'
-import { officialRoles, roleForReading, sessions, type Session } from '../../features/ai/state'
+import { officialRoles, sessions, type Session } from '../../features/ai/state'
 import { currentTerm } from '../../features/calendar/terms'
 import { events, happensOn, refreshCalendarEvents } from '../../features/calendar/events'
 import { ApiError, api, apiMessage, identity, live, restoreIdentity } from '../../shared/api'
@@ -76,8 +76,6 @@ const recentChats = computed(() => sessions.state.value.filter(item => !item.arc
 type AvailableRole = { id: string; model_available: boolean; reading_kinds: string[] }
 const availableRoles = shallowRef<AvailableRole[]>([])
 const homeRoles = computed(() => officialRoles.filter(role => availableRoles.value.some(item => item.id === role.id)).slice(0, 3))
-const recentAiSource = computed(() => recentResults.value.find(item =>
-  item.online && availableRoles.value.some(role => role.id === roleForReading(item.kind) && role.reading_kinds.includes(item.kind))))
 const opening = ref('')
 const activityMessage = ref('')
 
@@ -216,7 +214,8 @@ function seeTools() {
                 <text v-if="fortuneLoading" class="muted" role="status">正在读取今日指引…</text>
                 <template v-else>
                   <text class="block today-result">{{ fortune?.summary || sign.prompt }}</text>
-                  <text v-if="fortune?.availability !== 'published'" class="block muted small">
+                  <text v-if="fortune?.availability === 'published'" class="block muted small">太阳星座大众稿 · 第 {{ fortune.revision }} 版</text>
+                  <text v-else class="block muted small">
                     {{ fortuneFailed ? '今日稿件暂不可读 · 星座图鉴' : live ? '今日暂无发布稿 · 星座图鉴' : '星座图鉴 · 常驻指引' }}
                   </text>
                 </template>
@@ -326,9 +325,9 @@ function seeTools() {
         <view class="actions">
           <NavLink
             class="btn primary"
-            :to="recentAiSource ? destination('ai', 'new', { source: recentAiSource.id, role: roleForReading(recentAiSource.kind) }) : destination('ai', 'new')"
+            :to="destination('ai', 'new')"
           >
-            {{ recentAiSource ? '询问最近结果' : '新建对话' }}
+            新建对话
           </NavLink>
         </view>
       </view>

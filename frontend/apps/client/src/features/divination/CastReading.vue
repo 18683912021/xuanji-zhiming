@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import InterpretationPanel from './InterpretationPanel.vue'
 import { computed, ref } from 'vue'
+import { situationAction } from './situation'
 import ResultCardFrame from '../../components/ResultCardFrame.vue'
 import BookPage from './BookPage.vue'
 import DiceBoard from './DiceBoard.vue'
@@ -9,7 +11,7 @@ import OracleSlip from './OracleSlip.vue'
 import ReadingEvidence from './ReadingEvidence.vue'
 import { displayDate } from '../../shared/storage'
 import { diceFaces } from './lightDraw'
-import { basicLiuyao, castMethodLabel, isYin, yaoLabels, yaoNames } from './liuyao'
+import { basicLiuyao, castMethodLabel, yaoNames } from './liuyao'
 import type { Reading } from './records'
 
 const props = defineProps<{ reading: Reading; questionAtSide?: boolean }>()
@@ -20,26 +22,7 @@ const movingNames = computed(() => liuyao.value?.moving.map(position => yaoNames
 const dice = computed(() => props.reading.dice ? diceFaces(props.reading.dice) : [])
 const titles: Record<string, string> = { liuyao: '六爻卦象', dice: '本次星骰', oracle: '本次签文', book: '答案之书' }
 const title = computed(() => titles[props.reading.kind] || props.reading.title)
-const suggestion = computed(() => {
-  const chart = liuyao.value
-  if (chart) {
-    const position = chart.moving[0]
-    const yao = position && chart.lines[position - 1]
-    if (yao) {
-      return yaoNames[position - 1] + '为' + yaoLabels[yao] + '（' + yao + '），变卦中转为' +
-        (isYin(yao) ? '阳' : '阴') + '。写下一项可以核对的变化。'
-    }
-    return '六爻阴阳保持不变。先记下一项已经确定的条件，再想下一步。'
-  }
-  const [planet, sign, house] = dice.value
-  if (planet && sign && house) {
-    const theme = planet.meaning.split('。')[0]
-    const scene = house.meaning.split('。')[0]
-    return '把「' + theme + '」放在「' + scene + '」中试一次：' + sign.meaning
-  }
-  if (props.reading.kind === 'book') return props.reading.sections[0]?.content || '想一想这句话让你想到的第一件可尝试的事。'
-  return ''
-})
+const deepLabels: Record<string, string> = { liuyao: '看爻位与我的问题有什么关系', oracle: '把这支签放到我的问题里看', dice: '看这三面的组合', book: '用这句话再想一步' }
 </script>
 
 <template>
@@ -57,10 +40,11 @@ const suggestion = computed(() => {
       <text v-for="part in reading.sections" :key="part.title">{{ part.content }}</text>
     </view>
 
+    <InterpretationPanel :reading="reading" :label="deepLabels[reading.kind]" :button-only="reading.kind === 'book'" />
     <view v-if="reading.topic" class="cast-saved-question" :class="{ 'question-at-side': questionAtSide }">
       <text class="gold small">原问题</text><text>{{ reading.topic }}</text>
     </view>
-    <text v-if="suggestion" class="notice cast-suggestion">{{ suggestion }}</text>
+    <text v-if="reading.situation" class="notice">本次采用 · {{ Object.values(reading.situation).join(' · ') }}。{{ situationAction(reading.situation) }}</text>
 
     <button v-if="liuyao || dice.length" class="btn cast-evidence" :aria-expanded="expanded" @tap="expanded = !expanded">
       {{ expanded ? '收起依据' : liuyao ? '展开六爻与纳甲依据' : '查看三面解读' }}

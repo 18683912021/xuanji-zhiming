@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import InterpretationPanel from '../../features/divination/InterpretationPanel.vue'
+import { dailyReading } from '../../features/calendar/todayInterpretation'
 import { computed, onMounted, ref, watch } from 'vue'
 import AppIcon from '../../components/AppIcon.vue'
 // #ifdef H5
@@ -47,6 +49,8 @@ const selection = ref<DailyAspect>()
 const sharing = ref(false)
 const shareIssue = ref('')
 let eventAttempt: { fingerprint: string; key: string } | undefined
+const guide = computed(() => shown.value && dailyReading(shown.value, shown.value.sample ? '公开示例 · 伦敦' : profile.value?.name || '我的档案'))
+
 const natalOpen = ref(false)
 const fullEvidence = ref(false)
 const settingsOpen = ref(false)
@@ -115,7 +119,7 @@ async function askAboutEvent() {
     const record = await performReading('astro-daily', payload, eventAttempt.key, undefined, undefined, account.id)
     if (selection.value !== event || result.value !== day || identity.value?.id !== account.id) return
     selection.value = undefined
-    await go(destination('ai', 'new', { role: 'astrologer', source: record.id }))
+    await go(destination('account', 'result', { id: record.id }))
   } catch (cause) {
     if (selection.value !== event) return
     shareIssue.value = apiMessage(cause)
@@ -164,6 +168,7 @@ async function askAboutEvent() {
         <template v-if="shown">
           <text class="daily-theme">{{ shown.editorial.theme }}</text>
           <text class="muted">{{ shown.editorial.focus }}</text>
+          <InterpretationPanel v-if="guide" :document="guide" button-only label="深入读当天的个人行运" />
           <button v-if="first" class="daily-lead" @tap="selection = first">
             <text class="gold">{{ aspectTitle(first) }}</text>
             <text v-if="leadMark(first)" class="small">{{ markLabels[leadMark(first).kind] }} {{ clockText(leadMark(first).local) }} · 查看依据</text>

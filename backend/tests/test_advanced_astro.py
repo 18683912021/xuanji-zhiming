@@ -210,3 +210,28 @@ def test_progression_rejects_target_before_the_local_birthday(method):
     native = person()
     with pytest.raises(ApiError, match="出生日期当天或之后"):
         build(method, native, target_date=date(1999, 12, 31))
+
+
+@pytest.mark.parametrize("method", [
+    "composite", "solar-return", "lunar-return", "tertiary", "secondary", "solar-arc", "firdaria", "profection", "relocation",
+])
+def test_method_guide_resolves_saved_chart(method):
+    from app.readings.interpretation import build_document, resolve
+
+    first = person()
+    members = [first]
+    opts = {"method": method, "first": source(first), "house_system": "equal"}
+    if method == "composite":
+        second = person(2002)
+        opts["second"] = source(second)
+        members.append(second)
+    if method not in ("composite", "relocation"):
+        opts["target_date"] = date(2026, 12, 1)
+    if method in ("solar-return", "lunar-return", "relocation"):
+        opts["location"] = {"place": "伦敦", "latitude": 51.5, "longitude": -0.12, "timezone": "Europe/London"}
+    r = build_advanced(AdvancedInput.model_validate(opts), members)
+    doc = build_document("advanced-astro", r, {}, None, r["version"], reading_id="test")
+    assert len(doc["sections"]) == 1 and doc["sections"][0]["id"] == method
+    assert "仍可核对" not in doc["summary"]
+    assert all(resolve(r, f["path"]) is not None for f in doc["facts"])
+    assert "/convention" in [f["path"] for f in doc["facts"]]

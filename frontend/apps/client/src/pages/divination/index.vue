@@ -73,11 +73,12 @@ const returnLabel = computed(() => {
     :back-to="liuyaoExample ? destination('divination', 'liuyao', reportContext) : previousReport || (concern ? concernDestination(concern.id) : collection)"
     detail
   >
-    <template v-if="isTarot || ['liuyao', 'oracle', 'dream', 'mbti', 'wishes'].includes(view)" #backdrop>
+    <template v-if="isTarot || ['liuyao', 'oracle', 'dice', 'book', 'dream', 'mbti', 'wishes'].includes(view)" #backdrop>
       <TarotBackdrop v-if="isTarot" />
       <view v-else-if="view === 'mbti'" class="quiet-backdrop preference-backdrop"><SceneImage scene="personality" /></view>
       <view v-else-if="view === 'wishes'" class="wish-lantern"><SceneImage scene="wishes" /></view>
       <view v-else-if="view === 'dream'" class="quiet-backdrop"><SceneImage scene="dream" /></view>
+      <view v-else-if="view === 'oracle' || view === 'dice' || view === 'book'" class="quiet-backdrop tool-scene"><SceneImage :scene="view" /></view>
       <view v-else class="liuyao-desk"><SceneImage scene="liuyao" /></view>
     </template>
     <CultureAtlas v-if="view === 'palm' || view === 'face'" :key="view" ref="atlas" :kind="view" :entry="query.entry" />

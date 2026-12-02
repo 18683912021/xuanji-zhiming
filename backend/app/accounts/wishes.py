@@ -18,6 +18,7 @@ from app.readings.bazi import local_candidates, validate_zone
 from app.readings.calendar import astronomical_month, end_of_month
 
 router = APIRouter(prefix="/me/wishes", tags=["私人许愿"])
+wall_router = APIRouter(prefix="/wish-wall", tags=["愿望墙"])
 PRAYER_ZONE = ZoneInfo("Asia/Shanghai")
 type Star = Literal["月亮", "金星", "木星", "织女星"]
 type Theme = Literal["爱情", "事业", "人际", "选择", "自我探索", "今日指引"]
@@ -52,6 +53,7 @@ class WishInput(BaseModel):
     slot_id: Annotated[str, Field(max_length=40)] | None = None
     visibility_preference: Literal["private", "review_later"] = "private"
     action: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] = ""
+    review_on: date | None = None
 
 
 class WishSlot(BaseModel):
@@ -66,6 +68,7 @@ class WishSlot(BaseModel):
 
 
 class WishOut(WishInput):
+    wall_excerpt: str | None = None
     id: UUID
     slot: WishSlot | None
     created_at: datetime
@@ -141,6 +144,10 @@ def reference_times(
 def wish_data(payload: WishInput, existing: PrivateWish | None = None) -> dict:
     details = payload.model_dump(mode="json")
     previous = existing.details if existing else {}
+    if "review_on" not in payload.model_fields_set:
+        details["review_on"] = previous.get("review_on")
+    if details["review_on"] is None:
+        details.pop("review_on")
     if "action" not in payload.model_fields_set and "action" in previous:
         details["action"] = previous["action"]
     if not details["action"] and "action" not in previous:
@@ -162,7 +169,7 @@ def wish_data(payload: WishInput, existing: PrivateWish | None = None) -> dict:
 
 
 def project(row: PrivateWish) -> WishOut:
-    return WishOut(id=row.id, created_at=row.created_at, updated_at=row.updated_at, **row.details)
+    return WishOut(wall_excerpt=row.wall_excerpt, id=row.id, created_at=row.created_at, updated_at=row.updated_at, **row.details)
 
 
 async def owned_wish(db: DbSession, account: Member, wish_id: UUID, *, lock=False) -> PrivateWish:
@@ -194,7 +201,8 @@ async def get_wish(wish_id: UUID, db: DbSession, account: Member) -> WishOut:
 @router.post("/{wish_id}", status_code=201)
 async def create_wish(wish_id: UUID, payload: WishInput, db: DbSession, account: Member) -> WishOut:
     # Keep the request fingerprint of older drafts that had no action field.
-    original = payload.model_dump_json(exclude=None if payload.action else {"action"})
+    omitted = {field for field in ("action", "review_on") if not getattr(payload, field)}
+    original = payload.model_dump_json(exclude=omitted)
     fingerprint = sha256(original.encode()).hexdigest()
     row = await db.get(PrivateWish, (account.id, wish_id))
     if row is None:
@@ -233,3 +241,35 @@ async def update_progress(wish_id: UUID, payload: WishProgress, db: DbSession, a
 async def delete_wish(wish_id: UUID, db: DbSession, account: Member):
     await db.delete(await owned_wish(db, account, wish_id, lock=True))
     await db.commit()
+
+class WallPublication(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    excerpt: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+    consent: Literal[True]
+
+
+@wall_router.get("")
+async def wish_wall(db: DbSession, offset: Annotated[int, Query(ge=0, le=10000)] = 0) -> list[str]:
+    excerpts = await db.scalars(select(PrivateWish.wall_excerpt).where(
+        PrivateWish.wall_at.is_not(None), PrivateWish.wall_excerpt.is_not(None),
+    ).order_by(PrivateWish.wall_at.desc(), PrivateWish.id.desc(), PrivateWish.account_id.desc()).offset(offset).limit(20))
+    return list(excerpts)
+
+
+@router.put("/{wish_id}/wall")
+async def publish_excerpt(wish_id: UUID, payload: WallPublication, db: DbSession, account: Member) -> WishOut:
+    row = await owned_wish(db, account, wish_id, lock=True)
+    if row.wall_excerpt != payload.excerpt:
+        row.wall_excerpt = payload.excerpt
+        row.wall_at = utc_now()
+    await db.commit()
+    return project(row)
+
+
+@router.delete("/{wish_id}/wall")
+async def withdraw_excerpt(wish_id: UUID, db: DbSession, account: Member) -> WishOut:
+    row = await owned_wish(db, account, wish_id, lock=True)
+    row.wall_excerpt = None
+    row.wall_at = None
+    await db.commit()
+    return project(row)

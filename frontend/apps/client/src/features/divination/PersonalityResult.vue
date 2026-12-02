@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import InterpretationPanel from './InterpretationPanel.vue'
+import type { Reading } from './records'
 import { computed, ref } from 'vue'
 import NavLink from '../../components/NavLink.vue'
 import { account, updateAccount } from '../account/state'
@@ -8,6 +10,11 @@ import { personalityCatalog, syncPersonality, type PersonalityResult } from './p
 import PersonalityTypeDetail from './PersonalityTypeDetail.vue'
 
 const props = defineProps<{ value: PersonalityResult; readingId?: string; online?: boolean; example?: boolean }>()
+const record = computed<Reading>(() => ({
+  id: props.readingId || (props.example ? 'example:preference' : 'local:current-preference'), kind: 'mbti',
+  title: '四维偏好', summary: props.value.pattern, topic: '', sections: [], version: props.value.version,
+  personality: props.value, online: props.online, saved: false, date: '', createdAt: '', note: '',
+}))
 const expanded = ref(false)
 const inspected = ref('')
 const pending = ref(false)
@@ -57,6 +64,7 @@ function sync() {
       <text v-if="strongest.length" class="preference-plain">这次选择较集中在「{{ strongest.join('」「') }}」。</text>
       <text v-if="near.length" class="muted">接近分界的维度有{{ near.join('、') }}，可以对照两个方向的描述。</text>
     </view>
+    <InterpretationPanel :reading="record" :example="example" :title="example ? '这份示例答卷怎么看' : '这次答题怎么看'" label="从日常习惯看这份答卷" />
     <view v-for="axis in value.axes" :key="axis.id" class="stack preference-axis">
       <view class="preference-row">
         <text>{{ axis.symbol }} · {{ axis.name }}</text>
@@ -109,7 +117,7 @@ function sync() {
 .preference-row { display: flex; justify-content: space-between; gap: 10px; }
 .pole-labels { font-size: 12px; color: var(--muted); }
 .preference-pole { display: grid; gap: 2px; }
-.pole-labels view:last-child { text-align: right; }
+.preference-pole:last-child { text-align: right; }
 .preference-meter { position: relative; display: flex; overflow: hidden; height: 10px; border-radius: 10px; }
 .preference-meter::after { content:''; position:absolute; top:0; bottom:0; left:50%; border-left:1px solid #faf5e5; }
 .left-pole { background: #e2b87d; }.right-pole { background: #9e78bf; }

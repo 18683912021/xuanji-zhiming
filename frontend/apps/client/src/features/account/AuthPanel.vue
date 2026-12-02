@@ -100,7 +100,7 @@ async function submit(withWechat = false) {
     if (result.invitation === 'credited') toast('好友邀请已记录。')
     if (result.invitation === 'inactive') toast('邀请活动已暂停，账号已创建。')
     const lostReading = Boolean(visitor && reading.value && result.account.id !== visitor && !result.handoff_reading_id)
-    void refreshAccountData()
+    if (props.query.next !== 'ai') void refreshAccountData()
     if (withWechat && !result.account.username) {
       go(destination('security', 'credentials', {
         ...props.query, onboarding: '1', relocated: result.handoff_reading_id || undefined, lostReading: lostReading ? '1' : undefined,

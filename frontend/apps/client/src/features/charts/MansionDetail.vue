@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import CopyButton from '../../components/CopyButton.vue'
+import InterpretationPanel from '../divination/InterpretationPanel.vue'
+import { mansionGuide } from './chartInterpretation'
 import DetailDialog from '../../components/DetailDialog.vue'
 import { mansionBasis, mansionGroupNotes, mansionReference, mansionRule, mansionSource, type Mansion, type MansionDay } from './mansions'
 
 defineProps<{ mansion: Mansion; artwork?: string; context?: string; facts?: MansionDay; timezone?: string }>()
 defineEmits<{ close: [] }>()
-function copySource() { uni.setClipboardData({ data: mansionSource }) }
 </script>
 
 <template>
@@ -27,10 +29,11 @@ function copySource() { uni.setClipboardData({ data: mansionSource }) }
         <a class="link" :href="mansionReference" target="_blank" rel="noopener noreferrer">查《协纪辨方书》</a>
         <!-- #endif -->
         <!-- #ifdef MP-WEIXIN -->
-        <button class="link" @tap="copySource">复制值日表出处</button>
+        <CopyButton :value="mansionSource" label="复制值日表出处" />
         <!-- #endif -->
       </view>
     </view>
+    <InterpretationPanel v-if="!facts" :document="mansionGuide('atlas',mansion)" button-only label="核对图鉴里的宿序与四象" />
   </DetailDialog>
 </template>
 

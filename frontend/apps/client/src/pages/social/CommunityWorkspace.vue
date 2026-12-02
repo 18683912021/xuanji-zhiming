@@ -386,6 +386,7 @@ defineExpose({ refresh, resume, rememberScroll, rememberPosition })
             <text v-if="person.bio">{{ person.bio }}</text>
             <view class="chips community-tags">
               <text v-if="person.sign" class="gold">{{ signById(person.sign).name }}</text>
+              <text v-if="person.gender" class="gold">性别 {{ person.gender }}</text>
               <text v-if="person.birthday" class="gold">生日 {{ person.birthday }}</text>
               <text v-if="person.personality" class="gold">{{ person.personality }}</text>
             </view>

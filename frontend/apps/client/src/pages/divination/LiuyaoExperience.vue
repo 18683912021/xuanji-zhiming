@@ -1,7 +1,10 @@
 <script setup lang="ts">
+import QuestionSituation from '../../features/divination/QuestionSituation.vue'
+import { usedSituation } from '../../features/divination/situation'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import NavLink from '../../components/NavLink.vue'
 import CastReading from '../../features/divination/CastReading.vue'
+import CoinToss from '../../features/divination/CoinToss.vue'
 import LiuyaoBoard from '../../features/divination/LiuyaoBoard.vue'
 import SelectField from '../../components/SelectField.vue'
 import { deviceTimezone } from '../../features/account/birth'
@@ -11,7 +14,8 @@ import { prepareAttempt, readingAttempts, setAttempt, submitAttempt } from '../.
 import { createReading, fetchReading, readings, type Reading } from '../../features/divination/records'
 import { apiMessage, identity, live, requireVisitor, restoreIdentity } from '../../shared/api'
 import { confirmAction, destination } from '../../shared/navigation'
-import { useReducedMotion } from '../../shared/reducedMotion'
+import { useTimedMotion } from '../../shared/motionInterruption'
+import { usePageAnchor } from '../../shared/listViewport'
 
 const props = defineProps<{ placeholder?: string; restart?: boolean; reportContext?: Record<string, string | undefined> }>()
 const draft = ref(readLiuyaoDraft())
@@ -20,16 +24,18 @@ const pending = ref(false)
 const result = ref<Reading>()
 const error = ref('')
 const editing = ref<number>()
-const tossing = ref(false)
+const { playing: tossing, play, settle: stopAnimation } = useTimedMotion(755)
+const replaying = ref(false)
+const scrollToAnchor = usePageAnchor()
 const showSettings = ref(false)
 const defaultTimezone = deviceTimezone()
 const zones = [...new Set([defaultTimezone, 'Asia/Shanghai', 'UTC'])].map(value => ({ value, label: value }))
 const dayBoundaries = [{ value: 'midnight', label: '当地 00:00' }, { value: 'late_zi', label: '当地 23:00' }]
-const reduceMotion = useReducedMotion()
 const attempt = computed(() => live ? readingAttempts.state.value.liuyao : undefined)
 const resultId = computed(() => attempt.value?.readingId || draft.value.resultId)
 const lines = computed(() => draft.value.rounds.map(round => round.value))
-const visibleLines = computed(() => tossing.value ? lines.value.slice(0, -1) : lines.value)
+const newestInFlight = computed(() => tossing.value && !replaying.value)
+const visibleLines = computed(() => newestInFlight.value ? lines.value.slice(0, -1) : lines.value)
 const coins = computed(() => {
   const rounds = draft.value.rounds.map(round => round.coins ?? null)
   return rounds.some(Boolean) ? rounds : undefined
@@ -45,7 +51,6 @@ const question = computed({
 const values = [7, 8, 9, 6] as const
 let mounted = true
 let nextTap = 0
-let animationTimer: ReturnType<typeof setTimeout> | undefined
 
 function persist(value: LiuyaoDraft) {
   const next = { ...value, updatedAt: new Date().toISOString() }
@@ -74,13 +79,7 @@ onMounted(async () => {
 watch(() => identity.value?.id, (_, previousOwner) => {
   if (ready.value && (previousOwner || !pending.value)) hydrate()
 }, { flush: 'sync' })
-onUnmounted(() => { mounted = false; clearTimeout(animationTimer) })
-
-function stopAnimation() {
-  clearTimeout(animationTimer)
-  tossing.value = false
-}
-watch(reduceMotion, value => { if (value) stopAnimation() })
+onUnmounted(() => { mounted = false })
 
 function chooseMethod(method: CastMethod) {
   if (method !== draft.value.method && !tossing.value && !draft.value.reviewing) {
@@ -97,10 +96,14 @@ function recordRound(value?: Yao) {
   if (!persist({ ...draft.value, rounds, started: draft.value.started || new Date().toISOString() })) return
   editing.value = undefined
   nextTap = Date.now() + 250
-  if (value === undefined && !reduceMotion.value) {
-    tossing.value = true
-    animationTimer = setTimeout(stopAnimation, 440)
-  }
+  replaying.value = false
+  if (value === undefined) play()
+}
+
+function replayRound() {
+  if (!previous.value?.coins || tossing.value) return
+  replaying.value = true
+  play()
 }
 
 function undo() {
@@ -118,7 +121,7 @@ async function showResult(record: Reading) {
   result.value = record
   if (uni.getWindowInfo().windowWidth < 768) {
     await nextTick()
-    if (mounted && result.value?.id === record.id) uni.pageScrollTo({ selector: '#cast-result-anchor', duration: 0 })
+    if (mounted && result.value?.id === record.id) scrollToAnchor('#cast-result-anchor')
   }
 }
 
@@ -145,7 +148,7 @@ async function finish() {
       if (!mounted || (owner && owner !== member.id)) return
       if (!owner && !member.is_guest) { hydrate(); return }
       const submission = attempt.value || prepareAttempt('liuyao', {
-        question: cast.question.trim(), lines: values, method,
+        question: cast.question.trim(), situation: usedSituation(cast.situation), lines: values, method,
         coins: coinRounds, cast_at: cast.started, timezone: cast.timezone || defaultTimezone,
         day_boundary: cast.dayBoundary || 'midnight', topic: cast.focus || 'general',
       })
@@ -153,7 +156,7 @@ async function finish() {
       if (mounted && identity.value?.id === member.id) await showResult(record)
     } else {
       const result = basicLiuyao(values, method, coinRounds)
-      const record = createReading({ kind: 'liuyao', title: '六爻 · ' + result.hexagram, topic: cast.question.trim(),
+      const record = createReading({ kind: 'liuyao', castContext: { topic: cast.focus || 'general', at: cast.started, zone: cast.timezone || defaultTimezone }, situation: usedSituation(cast.situation), title: '六爻 · ' + result.hexagram, topic: cast.question.trim(),
         summary: result.hexagram + (result.changedHexagram ? ' → ' + result.changedHexagram : ' · 静卦'),
         lines: values, liuyao: result, sections: [], source: destination('divination', 'liuyao') }, false, 'liuyao-local-1')
       if (record) {
@@ -214,9 +217,7 @@ function restart() {
         </template>
         <template v-else>
           <template v-if="draft.method === 'coins'">
-            <view class="coins" :class="{ tossing }" aria-hidden="true">
-              <text v-for="(face, index) in previous?.coins || [0, 0, 0]" :key="index" class="coin" :class="{ 'face-three': face === 3 }">{{ !tossing && face ? face : '·' }}</text>
-            </view>
+            <CoinToss :faces="previous?.coins" :moving="tossing" />
             <text v-if="previous?.coins && !tossing" class="round-result" aria-live="polite">
               {{ previous.coins?.join(' + ') }} = {{ previous.value }} · {{ yaoLabels[previous.value] }}
             </text>
@@ -224,6 +225,7 @@ function restart() {
             <button v-if="tossing" class="btn" @tap="stopAnimation">跳过动画</button>
             <button v-else-if="lines.length < 6" class="btn primary" role="button" tabindex="0"
               @tap="recordRound()" @keydown.enter.prevent="recordRound()" @keydown.space.prevent="recordRound()">投三枚铜钱</button>
+            <button v-if="previous?.coins && !tossing" class="link" @tap="replayRound">回放本轮投钱</button>
           </template>
           <view v-else-if="currentIndex < 6" class="yao-choices">
             <button v-for="value in values" :key="value" class="btn" role="button" tabindex="0" :aria-label="yaoLabels[value] + ' ' + value"
@@ -240,7 +242,7 @@ function restart() {
         </template>
         <view v-if="!draft.reviewing" class="actions cast-options">
           <button class="link" :aria-expanded="showSettings" @tap="showSettings = !showSettings">{{ showSettings ? '收起高级选项' : '高级选项' }}</button>
-          <NavLink class="link" :to="destination('divination', 'liuyao', { example: '1' })">看家人之贲示例</NavLink>
+          <NavLink class="link" :to="destination('divination', 'liuyao', { example: '1' })">看公开示例 · 家人之贲</NavLink>
         </view>
         <text v-if="draft.legacy" class="notice">早期草稿仅存爻值，已恢复为手录。</text>
         <view v-if="showSettings && !draft.reviewing" class="stack advanced-cast">
@@ -254,6 +256,7 @@ function restart() {
             <textarea v-model="question" class="field area cast-question" aria-label="想问的事" maxlength="160"
               :placeholder="placeholder || '可以写下当下想问的事'" />
           </view>
+          <QuestionSituation :model-value="draft.situation" @update:model-value="persist({ ...draft, situation: $event })" />
           <template v-if="live">
             <SelectField label="用神观察类别" :model-value="draft.focus || 'general'" :options="[...liuyaoTopics]"
               @update:model-value="persist({ ...draft, focus: $event })" />
@@ -269,7 +272,7 @@ function restart() {
       </view>
       <view class="panel stack cast-board">
         <text class="panel-head">六爻记录</text>
-        <LiuyaoBoard :lines="visibleLines" :coins="tossing ? coins?.slice(0, -1) : coins" :editable="draft.method === 'manual' && !draft.reviewing"
+        <LiuyaoBoard :lines="visibleLines" :coins="newestInFlight ? coins?.slice(0, -1) : coins" :editable="draft.method === 'manual' && !draft.reviewing"
           :editing="editing" @edit="revise" />
       </view>
     </view>
@@ -287,22 +290,7 @@ function restart() {
 .cast-clock { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .yao-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .yao-choices .btn { min-height: 46px; gap: 7px; }
-.coins { display: flex; justify-content: center; gap: clamp(9px, 3vw, 21px); padding: 2px 0; }
-.coin {
-  display: grid; place-items: center; width: 50px; height: 50px; border: 2px solid #dfb563; border-radius: 50%;
-  background: radial-gradient(circle at 34% 24%, #fff0bf, #c7944e 59%, #885e38); color: #281526;
-  box-shadow: inset 0 0 0 3px #8e602f5e, 0 6px 9px #0b0519a1; font: 700 22px/1 var(--serif);
-}
-.coin.face-three { background: radial-gradient(circle at 32% 23%, #f4df9c, #c29456 48%, #7c5635); }
-.tossing .coin { animation: toss-coin 440ms ease-out; }
-.tossing .coin:nth-child(2) { animation-delay: 35ms; }
-.tossing .coin:nth-child(3) { animation-delay: 65ms; }
 .round-result { min-height: 23px; text-align: center; color: #f4dcac; }
-@keyframes toss-coin {
-  0% { transform: translateY(0) rotateY(0); }
-  40% { transform: translateY(-12px) rotateY(150deg); }
-  100% { transform: translateY(0) rotateY(360deg); }
-}
 @media (max-width: 767px) {
   .cast-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .cast-layout-result .cast-result { grid-row: 1; }

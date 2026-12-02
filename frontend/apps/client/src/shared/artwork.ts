@@ -5,7 +5,22 @@ interface SceneArtwork {
   mobileMaxWidth: number
 }
 
+function studioScene(name: string, mini: string): SceneArtwork {
+  return {
+    desktop: '/static/h5/studio/' + name + '-pc-v1.webp',
+    mobile: '/static/h5/studio/' + name + '-phone-v1.webp',
+    miniProgram: mini + '/studio/' + name + '-v1.webp',
+    mobileMaxWidth: 767,
+  }
+}
+
 export const scenes = {
+  oracle: studioScene('oracle', '/pages/divination/static'),
+  dice: studioScene('dice', '/pages/divination/static'),
+  book: studioScene('book', '/pages/divination/static'),
+  mansion: studioScene('mansion', '/pages/charts/static'),
+  room: studioScene('room', '/static/mp-weixin'),
+  paper: studioScene('paper', '/static/mp-weixin'),
   today: {
     desktop: '/static/h5/natal/dome.webp',
     mobile: '/static/h5/natal/dome-mobile.webp',
@@ -109,3 +124,21 @@ export let silkTexture = '/static/mp-weixin/silk.jpg'
 // #ifdef H5
 silkTexture = '/static/h5/explore/silk.webp'
 // #endif
+
+export function studioObject(name: 'vessel' | 'die' | 'volume') {
+  let root = '/static/h5/studio/'
+  // #ifdef MP-WEIXIN
+  root = '/pages/divination/static/studio/'
+  // #endif
+  return root + name + '-v1.webp'
+}
+export function seasonArtwork(season: string) {
+  const names: Record<string, string> = { 春:'spring', 夏:'summer', 秋:'autumn', 冬:'winter' }
+  const name = names[season.slice(0, 1)]
+  if (!name) return ''
+  let root = '/static/h5/studio/'
+  // #ifdef MP-WEIXIN
+  root = '/pages/today/static/studio/'
+  // #endif
+  return root + name + '-v1.webp'
+}

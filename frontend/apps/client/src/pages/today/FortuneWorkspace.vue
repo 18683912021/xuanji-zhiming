@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import InterpretationPanel from '../../features/divination/InterpretationPanel.vue'
+import { fortuneReading } from '../../features/calendar/todayInterpretation'
 import { computed, ref } from 'vue'
 import DateField from '../../components/DateField.vue'
 import DetailDialog from '../../components/DetailDialog.vue'
@@ -38,6 +40,8 @@ const anchor = computed(() => date.value || zonedDay(new Date(todayMoment.value)
 const zones = computed(() => zoneOptions.some(zone => zone.value === timezone.value)
   ? zoneOptions : [...zoneOptions, { value: timezone.value, label: timezone.value }])
 void refreshFavorites().catch(() => undefined)
+
+const guide = computed(() => result.value && fortuneReading(result.value))
 
 function localRange() {
   const base = parseDate(anchor.value)
@@ -192,6 +196,7 @@ async function favorite() {
             <button class="link" aria-haspopup="dialog" role="button" tabindex="0" @tap="showSource = true"
               @keydown.enter.prevent="showSource = true" @keydown.space.prevent="showSource = true">查看解读依据</button>
           </view>
+          <InterpretationPanel v-if="guide" :document="guide" button-only label="深入读本期与编辑依据" />
           <view class="actions fortune-navigation">
             <button class="btn" role="button" :tabindex="supportedCalendarDate(adjacent(-1)) ? 0 : -1"
               :disabled="!supportedCalendarDate(adjacent(-1))" @tap="chooseDate(adjacent(-1))"

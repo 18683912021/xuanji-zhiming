@@ -26,6 +26,7 @@ export interface WishSlot {
   source: Omit<CalendarSource, 'url'> & { url?: string }
 }
 export interface WishInput {
+  review_on?: string | null
   body: string
   action: string
   theme: Theme
@@ -36,6 +37,7 @@ export interface WishInput {
   visibility_preference: 'private' | 'review_later'
 }
 export interface Wish extends WishInput {
+  wall_excerpt?: string | null
   id: string
   slot: WishSlot | null
   created_at: string
@@ -112,4 +114,12 @@ export async function joinPrayer(): Promise<Prayer> {
   const value = { ...current, joined_at: new Date().toISOString() }
   if (!localPrayer.write(value)) throw new ApiError(0, 'wish_storage', '暂时无法保存点灯状态，请重试。')
   return value
+}
+
+export function publicWishes(offset = 0) {
+  return live ? api<string[]>('/wish-wall?offset=' + offset) : Promise.resolve<string[]>([])
+}
+export function setWishPublication(id: string, excerpt?: string) {
+  return api<Wish>('/me/wishes/' + id + '/wall', excerpt === undefined ? { method: 'DELETE' }
+    : { method: 'PUT', body: { excerpt, consent: true } })
 }

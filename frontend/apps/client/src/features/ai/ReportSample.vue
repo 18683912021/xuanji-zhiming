@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import InterpretationPanel from '../divination/InterpretationPanel.vue'
+import { reportInterpretation } from '../divination/interpretation'
 import { computed, ref } from 'vue'
 import DetailDialog from '../../components/DetailDialog.vue'
 import { displayDate } from '../../shared/storage'
@@ -25,8 +27,9 @@ const chapters = computed(() => props.example.sections.slice(1).filter(part => p
         <text class="gold small">可以做的一步</text>
         <text>{{ action }}</text>
       </view>
+      <InterpretationPanel :document="reportInterpretation('example:report', example.sections, example.source.version || '', action || '', true)" button-only label="深入读这份公开样例" />
       <view class="actions">
-        <button v-if="opening?.evidence?.length" class="link sample-control" role="button" tabindex="0" aria-haspopup="dialog"
+        <button v-if="opening?.evidence?.length" class="link sample-control" hover-class="brand-text-press" role="button" tabindex="0" aria-haspopup="dialog"
           @tap="evidenceOpen = true" @keydown.enter.prevent="evidenceOpen = true"
           @keydown.space.prevent="evidenceOpen = true">看样例依据</button>
         <button v-if="chapters.length" class="link sample-control" role="button" tabindex="0" :aria-expanded="expanded"

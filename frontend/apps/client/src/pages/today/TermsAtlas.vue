@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { seasonArtwork } from '../../shared/artwork'
 import { computed, ref, shallowRef, watch } from 'vue'
 import NavLink from '../../components/NavLink.vue'
 import DetailDialog from '../../components/DetailDialog.vue'
@@ -57,6 +58,9 @@ function toEvent(event: AstronomicalEvent) {
   return destination('today', 'star', { date: event.date, timezone, event: event.id, from: 'terms', term: event.name, year: year.value })
 }
 
+const featuredSeason = computed(() => season.value !== '全部' ? season.value
+  : groups.find(group => group.terms.some(([name]) => name === featuredTitle.value))?.season || '')
+
 function inspect(name: string) {
   selected.value = name
   inspecting.value = true
@@ -67,6 +71,7 @@ function inspect(name: string) {
   <view class="stack terms-atlas">
     <view class="panel stack">
       <view v-if="featuredTitle" class="notice stack term-feature">
+        <image v-if="featuredSeason" class="season-art" :src="seasonArtwork(featuredSeason)" mode="aspectFill" aria-hidden="true" />
         <text v-if="!current" class="muted small">最近的节气</text>
         <view class="term-feature-line">
           <text class="panel-head">{{ featuredTitle }}</text>
@@ -117,4 +122,10 @@ function inspect(name: string) {
 .term-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .term-tile { align-items: baseline; gap: 4px 8px; flex-wrap: wrap; }
 .term-tile.selected { border-color: var(--gold); color: #f7dc94; }
+</style>
+
+<style scoped>
+.term-feature { position:relative; overflow:hidden; isolation:isolate; background:#251b30; }
+.season-art { position:absolute; right:0; inset-block:0; width:52%; height:100%; z-index:-2; opacity:.8; }
+.term-feature::after { content:''; position:absolute; inset:0; z-index:-1; background:linear-gradient(90deg,#241a2ff2 32%,#241a2fb0 72%,#241a2f35); }
 </style>

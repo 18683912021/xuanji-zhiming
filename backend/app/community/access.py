@@ -31,8 +31,11 @@ def visible_profile(viewer: UUID | None):
 
 def profile_card(row: CommunityProfile, *, visible=True) -> ProfileCard:
     visible = visible and row.enabled and not row.suspended
-    fields = ("nickname", "avatar", "bio", "sign", "birthday", "personality")
-    return ProfileCard(id=row.account_id, **{
+    fields = ("nickname", "bio", "sign", "birthday", "personality", "gender")
+    avatar = None
+    if visible and row.settings.get("show_avatar"):
+        avatar = row.avatar_record.reference() if row.avatar_record else row.settings.get("avatar", "star")
+    return ProfileCard(id=row.account_id, avatar=avatar, **{
         field: row.settings.get(field) or None for field in fields
         if visible and row.settings.get("show_" + field)
     })

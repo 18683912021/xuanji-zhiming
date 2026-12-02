@@ -26,6 +26,8 @@ class ProfileSettings(BaseModel):
     show_sign: bool = False
     show_birthday: bool = False
     show_personality: bool = False
+    gender: Literal["女", "男", "其他"] | None = None
+    show_gender: bool = False
 
     @field_validator("birthday")
     @classmethod
@@ -36,6 +38,7 @@ class ProfileSettings(BaseModel):
 
 
 class OwnProfile(ProfileSettings):
+    avatar: str = "star"
     account_id: UUID
     suspended: bool = False
 
@@ -48,6 +51,7 @@ class ProfileCard(BaseModel):
     sign: str | None = None
     birthday: str | None = None
     personality: str | None = None
+    gender: str | None = None
 
 
 class PublicProfile(ProfileCard):

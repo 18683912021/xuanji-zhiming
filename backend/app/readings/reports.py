@@ -7,13 +7,14 @@ from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Query, Request, Response
-from pydantic import BaseModel, ConfigDict, Field, StrictBool
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 from pydantic_ai import Agent, UsageLimits
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.dialects.mysql import insert
 
 from app.accounts.auth import Member
 from app.accounts.models import Account
+from app.agent.evidence import evidence_excerpt
 from app.benefits.quota import lock_account, reserve, settle
 from app.core.db import DbSession, utc_now
 from app.core.errors import ApiError
@@ -28,6 +29,7 @@ from app.readings.bazi import (
     compare_pillars,
     validate_zone,
 )
+from app.readings.interpretation import resolve
 from app.readings.liuyao import VERSION as LIUYAO_VERSION
 from app.readings.liuyao import build_liuyao
 from app.readings.models import Reading, ReadingReport, ReportFeedback
@@ -91,6 +93,7 @@ class EvidenceItem(BaseModel):
 
 
 class Section(BaseModel):
+    id: str = ""
     title: str
     content: str
     insight_id: str | None = None
@@ -118,6 +121,14 @@ class ReportOut(BaseModel):
     sections: list[Section]
     created_at: datetime
     polish: PolishedReport | None = None
+
+
+    @model_validator(mode="after")
+    def identify_saved_chapters(self):
+        for index, section in enumerate(self.sections, 1):
+            if not section.id:
+                section.id = f"chapter-{index}"
+        return self
 
 
 class ReportVote(BaseModel):
@@ -355,6 +366,7 @@ def render_report(template: Template, reading: Reading) -> list[dict]:
     sources = (reading.snapshot or {}).get("sources") or []
     source_label = "、".join(item["name"] for item in sources[:3]) or TITLES[reading.kind] + "快照"
     for index, part in enumerate(sections):
+        part["id"] = f"chapter-{index + 1}"
         facts = part.get("evidence") or [{
             "label": f"{source_label} · {part['title']}",
             "excerpt": part["content"],
@@ -592,6 +604,25 @@ async def own_report(report_id: UUID, db: DbSession, account: Member, *, lock: b
 @router.get("/{report_id}")
 async def get_report(report_id: UUID, db: DbSession, account: Member) -> ReportOut:
     return ReportOut.model_validate(await own_report(report_id, db, account))
+
+
+@router.get("/{report_id}/chapters/{chapter}/evidence/{evidence_id}")
+async def chapter_evidence(
+    report_id: UUID, chapter: str, evidence_id: str, db: DbSession, account: Member, response: Response,
+) -> dict:
+    report = await own_report(report_id, db, account)
+    response.headers["Cache-Control"] = "private, no-store"
+    part = next((p for i, p in enumerate(report.sections, 1) if (p.get("id") or f"chapter-{i}") == chapter), None)
+    item = next((f for f in (part or {}).get("evidence", []) if f.get("id") == evidence_id), None)
+    if not item:
+        raise ApiError(404, "report_fact_missing", "此报告章节没有这条引用。")
+    reading = await db.scalar(select(Reading).where(
+        Reading.id == report.reading_id, Reading.account_id == account.id,
+    )) if report.reading_id else None
+    raw = resolve(reading.result, item.get("path")) if reading else None
+    return {"chapter": chapter, "title": part["title"], "label": item["label"], "excerpt": item["excerpt"],
+            "reading_id": report.reading_id, "path": item.get("path"), "original": evidence_excerpt(raw) if raw is not None else None,
+            "version": report.source.get("version"), "template_version": report.source.get("template_version")}
 
 
 @router.get("/{report_id}/feedback")

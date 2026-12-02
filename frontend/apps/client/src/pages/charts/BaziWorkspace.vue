@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import AppIcon from '../../components/AppIcon.vue'
+import SelectField from '../../components/SelectField.vue'
 import AppSwitch from '../../components/AppSwitch.vue'
 import NavLink from '../../components/NavLink.vue'
 import { apiMessage, live, requestId } from '../../shared/api'
@@ -20,8 +21,12 @@ import BaziPicker from './BaziPicker.vue'
 const props = defineProps<{ profileId?: string; lateZiDefault: boolean; splitZiDefault: boolean; solarDefault: boolean }>()
 const profileOverride = ref('')
 const sample = ref(false)
-const selected = computed(() => sample.value ? profileExamples[0] : savedProfiles.value.find((item) => item.id === (profileOverride.value || props.profileId))
-  || defaultProfile.value)
+const selected = computed(() => {
+  if (sample.value) return profileExamples[0]
+  const id = profileOverride.value || props.profileId
+  return id ? savedProfiles.value.find(item => item.id === id) : defaultProfile.value
+})
+const temporaryGender = ref('')
 const boundary = ref(props.lateZiDefault ? 'late' : props.splitZiDefault ? 'split' : 'midnight')
 const boundaryLabel = computed(() => baziBoundaryChoices.find((item) => item.value === boundary.value)?.label || '')
 const solarTime = ref(props.solarDefault)
@@ -48,7 +53,7 @@ const input = computed<BaziInput | undefined>(() => {
     timeUnknown: !profile.time,
     timezone,
     occurrence: profile.occurrence,
-    gender: baziGender(profile.gender),
+    gender: baziGender(profile.gender) || baziGender(temporaryGender.value),
     lateZi: boundary.value === 'late',
     splitZi: boundary.value === 'split',
     longitude: solarTime.value ? savedLongitude.value ?? parseLongitude(manualLongitude.value) : undefined,
@@ -61,7 +66,7 @@ const busy = computed(() => pending.value || saving.value)
 const reducedMotion = useReducedMotion()
 
 watch(fingerprint, () => { error.value = '' })
-watch(() => selected.value?.id, () => { manualLongitude.value = '' }, { flush: 'sync' })
+watch(() => selected.value?.id, () => { manualLongitude.value = ''; temporaryGender.value = '' }, { flush: 'sync' })
 watch(needsLongitude, (needed) => { if (needed) showSettings.value = true }, { immediate: true })
 
 function returnToBazi() {
@@ -184,6 +189,10 @@ async function saveChart() {
             </button>
           </view>
 
+          <view v-if="selected && !baziGender(selected.gender)" class="stack">
+            <SelectField label="本次起运口径" v-model="temporaryGender" :options="[{ value: '', label: '跳过，只看可定的柱' }, { value: '男', label: '男命' }, { value: '女', label: '女命' }]" />
+            <text class="muted small">仅用于 {{ selected.name }} 本盘的大运顺逆。档案性别为{{ selected.gender || '未填写' }}。</text>
+          </view>
           <view v-if="showSettings" class="settings-panel">
             <view class="settings-choice">
               <text class="field-label">子时口径</text>

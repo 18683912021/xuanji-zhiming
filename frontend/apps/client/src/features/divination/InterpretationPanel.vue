@@ -1,0 +1,82 @@
+<script setup lang="ts">
+import { computed, ref, shallowRef, watch } from 'vue'
+import DetailDialog from '../../components/DetailDialog.vue'
+import { api, apiMessage, ApiError, identity, live } from '../../shared/api'
+import QuestionSituation from './QuestionSituation.vue'
+import { localInterpretation, readInterpretation, type Interpretation, type Part } from './interpretation'
+import type { Reading } from './records'
+import type { Situation } from './situation'
+
+const props = defineProps<{ reading?: Reading; document?: Interpretation; label?: string; buttonOnly?: boolean; example?: boolean; title?: string }>()
+const base = computed(() => props.document || (props.reading && localInterpretation(props.reading, props.example)))
+const first = computed(() => props.reading?.preview || base.value)
+const opened = ref(false), loading = ref(false), editing = ref(false)
+const loaded = shallowRef<Interpretation>(), inspected = ref<Part>()
+const revision = ref<Situation>({}), error = ref('')
+const facts = computed(() => inspected.value?.evidence_ids.flatMap(id => loaded.value?.facts.find(f => f.id === id) || []) || [])
+let request = 0
+function close() { request++; opened.value = false; loaded.value = undefined; inspected.value = undefined; editing.value = false; error.value = ''; loading.value = false }
+watch([() => props.reading?.id, () => props.document?.reading_id, () => identity.value?.id], close)
+
+async function open(context?: Situation) {
+  if (loading.value) return
+  const seq = ++request
+  opened.value = true; editing.value = false; loading.value = true; error.value = ''
+  try {
+    let value = base.value
+    if (props.example && live && ['example:star','example:liuyao'].includes(props.reading?.id || ''))
+      value = await api<Interpretation>('/readings/examples/' + props.reading!.id.slice(8) + '/interpretation')
+    else if (props.reading?.online) value = await readInterpretation(props.reading, context)
+    if (seq === request) loaded.value = value
+  } catch (cause) {
+    if (seq !== request) return
+    const restricted = cause instanceof ApiError && [401, 403, 404].includes(cause.status)
+    loaded.value = restricted ? undefined : base.value
+    error.value = restricted ? apiMessage(cause) : '在线解读暂不可用，当前可回看已保存的内容。'
+  } finally { if (seq === request) loading.value = false }
+}
+</script>
+<template>
+  <view v-if="first" class="deep-entry stack">
+    <template v-if="!buttonOnly">
+      <text class="gold small">{{ title || '这次怎么看' }}</text><text class="deep-meaning">{{ first.summary }}</text>
+      <text class="deep-step"><text class="gold">可以先做的一步　</text>{{ first.action }}</text>
+    </template>
+    <button class="btn deep-trigger" aria-haspopup="dialog" @tap="open()">{{ label || '结合我的问题深入看' }}</button>
+    <DetailDialog v-if="opened" :title="label || '结合我的问题深入看'" :category="base?.scope" return-label="返回原结果" @close="close">
+      <view class="stack">
+        <text v-if="loading" role="status">正在读取这份解读…</text>
+        <view v-if="error" class="stack"><text class="notice" role="status">{{ error }}</text><button class="link" @tap="open()">重试</button></view>
+        <template v-if="loaded && !loading">
+          <text class="muted small">{{ loaded.scope }} · {{ loaded.rules_version }} · {{ loaded.content_version }}{{ loaded.created_at ? ' · '+loaded.created_at.slice(0, 19).replace('T', ' ') + ' UTC' : '' }}</text>
+          <text v-if="loaded.notice" class="notice">{{ loaded.notice }}</text>
+          <view v-for="part in loaded.sections" :key="part.id" class="deep-section stack">
+            <text class="panel-head">{{ part.title }}</text><text selectable>{{ part.meaning }}</text>
+            <text v-if="part.scene">{{ part.scene }}</text><text v-if="part.action" class="deep-step">{{ part.action }}</text>
+            <button class="link deep-why" aria-haspopup="dialog" @tap="inspected = part">为什么这样读 · {{ part.title }}</button>
+          </view>
+          <template v-if="reading?.online && ['tarot','liuyao'].includes(reading.kind)">
+            <button v-if="!editing" class="link" @tap="revision = { ...loaded.context }; editing = true">换个情境再看</button>
+            <view v-else class="stack"><QuestionSituation v-model="revision" /><button class="btn" @tap="open(revision)">按此情境另存解读</button></view>
+          </template>
+        </template>
+      </view>
+    </DetailDialog>
+    <DetailDialog v-if="inspected" :title="inspected.title" category="为什么这样读" return-label="返回这条解释" @close="inspected = undefined">
+      <view class="stack">
+        <view v-for="f in facts" :key="f.id" class="deep-fact stack"><text class="gold">{{ f.label }} · {{ f.kind }}</text>
+          <text selectable>{{ f.value }}</text><text v-if="f.rule">{{ f.rule }}</text>
+          <text class="muted small" selectable>{{ f.source }} {{ f.path }}</text></view>
+        <text v-for="s in loaded?.sources" :key="s.name" class="muted small">{{ s.name }} · {{ s.scope }}</text>
+      </view>
+    </DetailDialog>
+  </view>
+</template>
+<style scoped>
+.deep-entry { min-width:0; gap:9px; }
+.deep-meaning { font:600 clamp(18px,2vw,24px)/1.55 var(--serif); color:#f6e6c9; }
+.deep-step,.deep-fact { padding:8px 12px; border-left:2px solid #a98555; line-height:1.6; }
+.deep-trigger,.deep-why { justify-self:start; min-height:44px; }
+.deep-section { padding:12px 0; border-bottom:1px solid #ad92613b; line-height:1.65; }
+.deep-fact { overflow-wrap:anywhere; white-space:pre-wrap; }
+</style>

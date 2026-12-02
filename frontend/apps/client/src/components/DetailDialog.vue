@@ -1,17 +1,18 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref } from 'vue'
+import { nextTick, onBeforeUnmount, ref } from 'vue'
 import ModalLayer from './ModalLayer.vue'
 import { useReducedMotion } from '../shared/reducedMotion'
 import { useVisibleViewport } from '../shared/visibleViewport'
 
-const props = defineProps<{ title: string; category?: string; returnLabel?: string; dirty?: boolean; activeField?: string; startExpanded?: boolean; scrollTarget?: string }>()
+const props = defineProps<{ title: string; inline?: boolean; category?: string; returnLabel?: string; dirty?: boolean; activeField?: string; startExpanded?: boolean; scrollTarget?: string }>()
 const emit = defineEmits<{ close: [] }>()
 const visible = ref(true)
 const closing = ref(false)
 const expanded = ref(!!props.startExpanded)
 const confirming = ref(false)
+const panel = ref()
 const reduceMotion = useReducedMotion()
-const { top, height, keyboard } = useVisibleViewport()
+const { top, height, keyboard } = useVisibleViewport(() => !props.inline)
 let nativePortal = false
 let topGap = 16
 // #ifdef MP-WEIXIN
@@ -22,11 +23,25 @@ let closeTimer: ReturnType<typeof setTimeout> | undefined
 onBeforeUnmount(() => clearTimeout(closeTimer))
 
 function requestClose() {
+  if (closing.value) return
+  if (confirming.value) {
+    continueEditing()
+    return
+  }
   if (props.dirty) {
     confirming.value = true
+    // #ifdef H5
+    void nextTick(() => panel.value?.$el?.querySelector('.keep-editing')?.focus())
+    // #endif
     return
   }
   dismiss()
+}
+function continueEditing() {
+  confirming.value = false
+  // #ifdef H5
+  void nextTick(() => panel.value?.$el?.querySelector('textarea, input, .detail-close')?.focus({ preventScroll: true }))
+  // #endif
 }
 
 function dismiss() {
@@ -43,10 +58,12 @@ function dismiss() {
   closeTimer = setTimeout(() => emit('close'), 160)
   // #endif
 }
+defineExpose({ dismiss })
 </script>
 
 <template>
-  <ModalLayer :label="title" :prevent-close="dirty" @close="requestClose">
+  <slot v-if="inline" />
+  <ModalLayer v-else :label="title" :prevent-close="dirty" @close="requestClose">
   <!-- #ifdef H5 -->
     <Transition name="detail" :appear="!reduceMotion" @after-leave="emit('close')">
   <!-- #endif -->
@@ -54,7 +71,7 @@ function dismiss() {
         top: top + 'px', height: height ? height + 'px' : undefined, '--detail-top-gap': topGap + 'px',
       }">
         <view class="detail-scrim" aria-hidden="true" @tap="requestClose" @touchmove.stop.prevent @wheel.prevent />
-        <view class="detail-surface" :role="nativePortal ? 'dialog' : undefined"
+        <view ref="panel" class="detail-surface" :role="nativePortal ? 'dialog' : undefined"
           :aria-modal="nativePortal ? true : undefined" :aria-label="nativePortal ? title : undefined"
           :class="{ expanded, 'detail-opening': !reduceMotion && !closing, 'detail-closing': !reduceMotion && closing }">
           <view class="detail-head">
@@ -63,7 +80,7 @@ function dismiss() {
               <text class="detail-title">{{ title }}</text>
             </view>
             <view class="detail-tools">
-              <button class="detail-expand" role="button" tabindex="0" :aria-expanded="expanded"
+              <button v-if="!confirming" class="detail-expand" role="button" tabindex="0" :aria-expanded="expanded"
                 @tap="expanded = !expanded" @keydown.enter.prevent="expanded = !expanded" @keydown.space.prevent="expanded = !expanded">
                 {{ expanded ? '收起' : '展开' }}
               </button>
@@ -73,15 +90,14 @@ function dismiss() {
               </button>
             </view>
           </view>
-          <scroll-view scroll-y class="detail-scroll" :enhanced="nativePortal" :bounces="false"
+          <scroll-view v-show="!confirming" scroll-y class="detail-scroll" :enhanced="nativePortal" :bounces="false"
             :scroll-into-view="keyboard ? activeField : scrollTarget">
             <view class="detail-content"><slot /></view>
           </scroll-view>
           <view v-if="confirming" class="detail-confirmation" role="group" aria-label="退出编辑">
             <text aria-live="polite">还有未保存的修改</text>
             <view class="detail-confirm-actions">
-              <button class="btn primary" role="button" tabindex="0" @tap="confirming = false"
-                @keydown.enter.prevent="confirming = false" @keydown.space.prevent="confirming = false">继续编辑</button>
+              <button class="btn primary keep-editing" role="button" tabindex="0" @tap="continueEditing">继续编辑</button>
               <button class="btn" role="button" tabindex="0" @tap="dismiss"
                 @keydown.enter.prevent="dismiss" @keydown.space.prevent="dismiss">放弃修改</button>
             </view>
@@ -119,7 +135,7 @@ function dismiss() {
   isolation: isolate;
   display: flex;
   flex-direction: column;
-  width: min(712px, 100%);
+  width: min(640px, 100%);
   max-height: 100%;
   overflow: hidden;
   color: #f4eaf1;
@@ -225,12 +241,11 @@ function dismiss() {
 
 /* #ifdef H5 */
 .detail-enter-active, .detail-leave-active { transition: opacity 160ms ease-out; }
-.detail-enter-active { transition-duration: 240ms; }
-.detail-enter-active .detail-surface { transition: transform 240ms cubic-bezier(.19, 1, .32, 1); }
+.detail-enter-active { transition-duration: 200ms; }
+.detail-enter-active .detail-surface { transition: transform 200ms cubic-bezier(.19, 1, .32, 1); }
 .detail-leave-active .detail-surface { transition: transform 160ms cubic-bezier(.4, 0, .85, .55); }
 .detail-enter-from, .detail-leave-to { opacity: 0; }
-.detail-enter-from .detail-surface { transform: translateY(8px) scale(.94); }
-.detail-leave-to .detail-surface { transform: translateY(4px) scale(.98); }
+.detail-enter-from .detail-surface, .detail-leave-to .detail-surface { transform: scale(.96); }
 .detail-leave-active .detail-surface { pointer-events: none; }
 /* #endif */
 
@@ -251,8 +266,8 @@ function dismiss() {
 
 @media (max-width: 767px) {
   .detail-overlay { padding: 0; align-items: end; }
-  .detail-surface { width: 100%; height: 54%; max-height: calc(100% - var(--detail-top-gap)); border-radius: 18px 18px 0 0; }
-  .detail-surface.expanded { height: 94%; }
+  .detail-surface { width: 100%; max-height: min(88%, calc(100% - var(--detail-top-gap))); border-radius: 18px 18px 0 0; padding-bottom: env(safe-area-inset-bottom, 0px); }
+  .detail-surface.expanded { height: 88%; }
   .detail-overlay.keyboard-open .detail-surface { height: 100%; }
   .detail-expand {
     display: inline-flex;
@@ -271,11 +286,12 @@ function dismiss() {
   .detail-confirmation { background: transparent; }
   .detail-title { font-size: 26px; }
   .detail-content { padding: 12px 18px; }
-  .detail-scroll { flex: 1; height: 0; max-height: none; }
+  .detail-scroll { flex: 0 1 auto; max-height: none; }
+  .expanded .detail-scroll { flex: 1; min-height: 0; }
   .detail-foot {
     display: block;
     flex: none;
-    padding: 10px 18px calc(12px + env(safe-area-inset-bottom, 0px));
+    padding: 10px 18px 12px;
     border-top: 1px solid #a38a5c45;
   }
   .detail-return {

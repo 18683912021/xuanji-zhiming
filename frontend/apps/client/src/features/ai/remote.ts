@@ -26,6 +26,8 @@ interface ApiTurn {
   reply: { text: string; citations: NonNullable<Message['citations']>; follow_up: string | null
     points?: Message['points']; needs_input?: boolean } | null
   error_code: string | null
+  partial_text?: string
+  last_seq?: number
   updated_at?: string
   task: 'general' | 'reading'
 }
@@ -82,7 +84,7 @@ function mapTurn(value: ApiTurn): Message {
   return {
     id: value.client_message_id, question: value.question,
     status: value.status, attempt: value.attempt_id, serverId: value.id, errorCode: value.error_code,
-    answer: value.reply?.text, citations, context, remote: true, task: value.task, updated: value.updated_at,
+    answer: value.reply?.text, partial: value.partial_text, lastSeq: value.last_seq, citations, context, remote: true, task: value.task, updated: value.updated_at,
     points: value.reply?.points, followUp: value.reply?.follow_up, needsInput: value.reply?.needs_input,
   }
 }
@@ -179,17 +181,33 @@ export async function removeRemoteSession(id: string) {
   if (identity.value?.id === owner) sessions.write(sessions.state.value.filter(item => item.id !== id))
 }
 
+interface WireDelta { id: string; client_message_id: string; attempt_id: string; seq: number; text: string }
 export function sendRemoteTurn(
-  session: Session, message: Message, onEvent: (event: string, reply: Message, code: string | null) => void,
+  session: Session, message: Message, onState: (event: string, reply: Message) => void,
+  onDelta?: (text: string) => void, resume?: { attempt: string; seq: number },
 ) {
   const owner = identity.value?.id
-  return streamPost<ApiTurn>('/ai/conversations/' + session.id + '/turns', {
-    client_message_id: message.id,
-    text: message.question,
-    task: message.task || 'general',
+  let attempt = resume?.attempt || '', seq = resume?.seq || 0, ended = false
+  const waiting = new Map<number, string>()
+  return streamPost<ApiTurn | WireDelta>('/ai/conversations/' + session.id + '/turns', {
+    client_message_id: message.id, text: message.question, task: message.task || 'general',
     reference_reading_id: message.task === 'reading' ? session.readingId || null : undefined,
-    retry: Boolean(message.remote),
+    retry: !resume && Boolean(message.remote), stream_version: 1, after_seq: resume?.seq, resume_attempt: resume?.attempt,
   }, (event, wire) => {
-    if (identity.value?.id === owner) onEvent(event, mapTurn(wire), wire.error_code)
+    if (ended || identity.value?.id !== owner || wire.client_message_id !== message.id
+      || (attempt && wire.attempt_id !== attempt)) return
+    if (event === 'delta' && 'seq' in wire) {
+      if (!attempt || !Number.isInteger(wire.seq) || wire.seq <= seq || wire.seq > 3000 || typeof wire.text !== 'string') return
+      waiting.set(wire.seq, wire.text)
+      while (waiting.has(seq + 1)) {
+        const text = waiting.get(++seq)!
+        waiting.delete(seq)
+        onDelta?.(text)
+      }
+    } else if ((event === 'status' || event === 'result') && 'status' in wire) {
+      attempt = wire.attempt_id
+      ended = event === 'result'
+      onState(event, mapTurn(wire))
+    }
   })
 }

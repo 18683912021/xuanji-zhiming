@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CopyButton from '../../components/CopyButton.vue'
 import { computed, onMounted, ref, shallowRef, watch } from 'vue'
 import DateField from '../../components/DateField.vue'
 import DetailDialog from '../../components/DetailDialog.vue'
@@ -236,7 +237,6 @@ function saveDate() {
   void toggleFavorite({ id: props.mode + ':' + date.value, title: '历法 · ' + displayDate(date.value), to: favorite.value })
 }
 
-function copySource(url: string) { uni.setClipboardData({ data: url }) }
 </script>
 
 <template>
@@ -278,7 +278,8 @@ function copySource(url: string) { uni.setClipboardData({ data: url }) }
         <text class="gold">农历 {{ detail?.lunar.label || local.lunar }}</text>
       </view>
       <view v-if="mode === 'star' && dayHighlight" class="star-highlight">
-        <SceneImage scene="natal" class="star-thumbnail" />
+        <SceneImage scene="today" class="star-thumbnail" />
+        <view class="star-scale" aria-hidden="true" />
         <view class="stack">
           <text class="gold">{{ groups[dayHighlight.kind].label }} · {{ dayHighlight.local.slice(11, 16) }}</text>
           <text class="panel-head">{{ dayHighlight.name }}</text>
@@ -386,7 +387,7 @@ function copySource(url: string) { uni.setClipboardData({ data: url }) }
         <a class="link" :href="lunarSource.url" target="_blank" rel="noopener noreferrer">查看农历数据来源</a>
         <!-- #endif -->
         <!-- #ifdef MP-WEIXIN -->
-        <button class="link" @tap="copySource(lunarSource.url)">复制农历来源</button>
+        <CopyButton :value="lunarSource.url" label="复制农历来源" />
         <!-- #endif -->
       </view>
     </DetailDialog>
@@ -400,7 +401,7 @@ function copySource(url: string) { uni.setClipboardData({ data: url }) }
           <a class="link" :href="item.url" target="_blank" rel="noopener noreferrer">{{ item.name }}</a>
           <!-- #endif -->
           <!-- #ifdef MP-WEIXIN -->
-          <button class="link" @tap="copySource(item.url)">复制 {{ item.name }} 链接</button>
+          <CopyButton :value="item.url" :label="'复制 ' + item.name + ' 链接'" />
           <!-- #endif -->
         </view>
       </view>
@@ -410,14 +411,14 @@ function copySource(url: string) { uni.setClipboardData({ data: url }) }
       return-label="返回当天" @close="opened = undefined">
       <view class="stack">
         <text>当地时刻 {{ opened.local.slice(0, 19).replace('T', ' ') }} · {{ timezone }}（UTC{{ opened.local.slice(-6) }}）</text>
-        <text>{{ groups[opened.kind].meaning }}</text>
+        <text>编辑说明 · {{ groups[opened.kind].meaning }}</text>
         <text>UTC {{ opened.utc.slice(0, 19).replace('T', ' ') }}</text>
         <text class="muted small">{{ opened.source.name }} · {{ opened.source.version }} · 显示计算时刻</text>
         <!-- #ifdef H5 -->
         <a class="link" :href="opened.source.reference || opened.source.url" target="_blank" rel="noopener noreferrer">查阅天文参考</a>
         <!-- #endif -->
         <!-- #ifdef MP-WEIXIN -->
-        <button class="link" @tap="copySource(opened.source.reference || opened.source.url)">复制天文参考链接</button>
+        <CopyButton :value="opened.source.reference || opened.source.url" label="复制天文参考链接" />
         <!-- #endif -->
         <NavLink v-if="opened.kind === 'term'" class="btn" :to="dateLink('terms', opened)" @click="opened = undefined" @tap="opened = undefined">打开节气图鉴</NavLink>
         <NavLink class="link" :to="destination('charts', 'transit', { date, timezone, event: opened.id, instant: opened.utc, from: 'today-sky' })"
@@ -486,4 +487,9 @@ function copySource(url: string) { uni.setClipboardData({ data: url }) }
 @media (max-height: 520px) and (orientation: landscape) {
   .calendar-two-columns { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 }
+</style>
+
+<style scoped>
+.star-highlight { position:relative; }
+.star-scale { position:absolute; bottom:3px; inset-inline:12px; height:4px; opacity:.52; background:repeating-linear-gradient(90deg,#cbaa79 0 1px,transparent 1px 10px); }
 </style>

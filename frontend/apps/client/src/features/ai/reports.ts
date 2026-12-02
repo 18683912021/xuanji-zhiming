@@ -63,10 +63,20 @@ export function allowsReport(template: ReportTemplate, item: Reading) {
   return source === 'review' ? item.saved : templateForReading(item) === source
 }
 
-export function reportEvidenceTarget(source: Context, reportId?: string, evidence?: ReportEvidence, insight?: string) {
+export function reportEvidenceTarget(source: Context, reportId?: string, evidence?: ReportEvidence, insight?: string, chapter?: string) {
+  const section = chapter || (evidence && 'chapter-' + evidence.id.split('.')[0])
+  const back = { report: reportId, reportChapter: section }
   const insightId = evidence?.insight_id || insight
-  if (insightId) return destination('charts', 'bazi', { snapshot: source.id, insight: insightId })
-  return destination('account', 'result', { id: source.id, report: reportId, fact: evidence?.path || undefined })
+  if (insightId) return destination('charts', 'bazi', { snapshot: source.id, insight: insightId, ...back })
+  return destination('account', 'result', { id: source.id, ...back, fact: evidence?.path || undefined, citation: evidence?.id })
+}
+
+export interface ChapterFact {
+  title: string; label: string; excerpt: string; original: string | null; path: string | null; reading_id: string | null
+}
+export function getChapterFact(report: string, chapter: string, citation: string) {
+  return api<ChapterFact>('/reports/' + encodeURIComponent(report) + '/chapters/' + encodeURIComponent(chapter)
+    + '/evidence/' + encodeURIComponent(citation))
 }
 
 export const loadReportTemplates = () => api<ReportTemplate[]>('/reports/templates')

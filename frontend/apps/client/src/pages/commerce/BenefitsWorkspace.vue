@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CopyButton from '../../components/CopyButton.vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import AppIcon from '../../components/AppIcon.vue'
 import DetailDialog from '../../components/DetailDialog.vue'
@@ -117,14 +118,9 @@ function signup(code: string) {
   return destination('register', undefined, { invite:code })
 }
 
-function copyCode() {
-  const code = benefits.value?.referral.code
-  if (code) uni.setClipboardData({ data:code })
-}
 // #ifdef H5
-function copyLink() {
-  const code = benefits.value?.referral.code
-  if (code) uni.setClipboardData({ data:location.origin + location.pathname + '#' + urlFor(signup(code)) })
+function signupUrl(code?: string | null) {
+  return code ? location.origin + location.pathname + '#' + urlFor(signup(code)) : ''
 }
 // #endif
 
@@ -294,9 +290,9 @@ defineExpose({ refresh:load, sharePath })
             <text class="field-label">我的邀请码</text>
             <text class="referral-code" selectable>{{ benefits.referral.code }}</text>
             <view class="actions">
-              <button class="btn" @tap="copyCode">复制邀请码</button>
+              <CopyButton variant="btn" :value="benefits?.referral.code" label="复制邀请码" />
               <!-- #ifdef H5 -->
-              <button class="btn primary" @tap="copyLink">复制注册链接</button>
+              <CopyButton variant="btn primary" :value="signupUrl(benefits?.referral.code)" label="复制注册链接" />
               <!-- #endif -->
               <!-- #ifdef MP-WEIXIN -->
               <button class="btn primary" open-type="share">分享注册入口</button>

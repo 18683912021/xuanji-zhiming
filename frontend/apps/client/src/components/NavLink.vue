@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import { go, miniTabUrl, urlFor, type Destination } from '../shared/navigation'
 defineOptions({ options: { virtualHost: true } })
 
-const props = defineProps<{ to: Destination; mode?: 'navigate' | 'redirect' | 'reLaunch'; noHover?: boolean }>()
+const props = defineProps<{ to: Destination; mode?: 'navigate' | 'redirect' | 'reLaunch' }>()
 const url = computed(() => urlFor(props.to))
 const mode = computed(() => props.mode || (getCurrentPages().length >= 9 ? 'redirect' : 'navigate'))
 
@@ -26,6 +26,6 @@ const tab = computed(() => miniTabUrl(props.to, props.mode === 'reLaunch'))
   <a class="nav-link" :href="'#' + url" @click="follow"><slot /></a>
   <!-- #endif -->
   <!-- #ifndef H5 -->
-  <navigator :url="tab || url" :open-type="tab ? 'switchTab' : mode" :hover-class="noHover ? 'none' : 'pressed'"><slot /></navigator>
+  <navigator class="nav-link" :url="tab || url" :open-type="tab ? 'switchTab' : mode" hover-class="pressed"><slot /></navigator>
   <!-- #endif -->
 </template>

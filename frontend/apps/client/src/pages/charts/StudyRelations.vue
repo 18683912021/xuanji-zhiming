@@ -1,11 +1,13 @@
 <script setup lang="ts">
+import InterpretationPanel from '../../features/divination/InterpretationPanel.vue'
+import { studyInterpretation } from '../../features/charts/studyInterpretation'
 import { computed, ref } from 'vue'
 import StudyCard from './StudyCard.vue'
 import BaziPairColumns from '../../features/charts/BaziPairColumns.vue'
 import { pillarKeys, projectBazi } from '../../features/charts/bazi'
 import type { Insight, Pair, Study } from '../../features/charts/study'
 
-const props = defineProps<{ result: Study; filter: string; detailed: boolean; direction?: string; inPair?: boolean }>()
+const props = defineProps<{ result: Study; original?: Study; readingId?: string; sample?: boolean; filter: string; detailed: boolean; direction?: string; inPair?: boolean }>()
 defineEmits<{ inspect: [Insight]; pair: [Pair]; member: [string]; filter: [string]; direction: [string] }>()
 const morePatterns = ref(false)
 const group = computed(() => props.result.members.length > 2)
@@ -21,11 +23,18 @@ const coverage = computed(() => props.result.members.map((m) => {
   return { id: m.id, name: m.name, known: pillarKeys.length - missing.length, missing: missing.join('、') }
 }))
 const boards = computed(() => group.value ? [] : props.result.members.map((m) => ({ name: m.name, chart: projectBazi(m.chart) })))
+const guide = computed(() => {
+  const r = props.result
+  const items = group.value ? (groupPatterns.value.length ? groupPatterns.value.map(g=>g.insight) : r.pairs[0]?.overview || []) :
+    [overview.value[0], directionCard.value, overview.value.find(c=>c.id === 'ask')]
+  return studyInterpretation(r,items,props.readingId || '',props.sample,props.original || r)
+})
 </script>
 <template>
   <view class="relations-result">
     <text class="overline">{{ result.scene }} · {{ result.members.length }} 人<text v-if="group"> · {{ result.pairs.length }} 组对照</text></text>
     <text v-if="!inPair" class="rel-title">{{ group ? '整组关系' : result.members.map((m) => m.name).join(' 与 ') }}</text>
+    <InterpretationPanel v-if="guide" :document="guide" :label="group ? '看哪些配对支持这条观察' : '看这两个人可以怎样配合'" />
     <view v-if="group" class="group-content">
       <view class="relation-points">
         <view v-for="item in morePatterns ? groupPatterns : groupPatterns.slice(0, 1)" :key="item.label" class="relation-point">

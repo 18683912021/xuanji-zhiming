@@ -1,0 +1,709 @@
+{
+  "astro-timed": {
+    "title": "本命中的日常习惯",
+    "summary": "从{星体}所在的{星座}观察一次主动表达。",
+    "action": "回想最近一次说出自己想法的场合，写下当时先做了什么。",
+    "fields": [
+      [
+        "星体",
+        "/planets/@planet/name"
+      ],
+      [
+        "星座",
+        "/planets/@planet/sign"
+      ],
+      [
+        "黄经",
+        "/planets/@planet/longitude"
+      ],
+      [
+        "宫位",
+        "/planets/@planet/house"
+      ],
+      [
+        "上升点",
+        "/ascendant"
+      ],
+      [
+        "宫制",
+        "/house_system"
+      ],
+      [
+        "星历时刻",
+        "/utc"
+      ],
+      [
+        "时区",
+        "/timezone"
+      ]
+    ]
+  },
+  "astro-date": {
+    "title": "只知生日时能看什么",
+    "summary": "在所选出生日期内，{星体}的黄经从{起始黄经}°到{结束黄经}°。",
+    "action": "比较这段范围对应的星座。若要看当天的宫位，可回档案补充时刻与地点。",
+    "fields": [
+      [
+        "星体",
+        "/planets/@planet/name"
+      ],
+      [
+        "起始黄经",
+        "/planets/@planet/range/from"
+      ],
+      [
+        "结束黄经",
+        "/planets/@planet/range/to"
+      ],
+      [
+        "覆盖星座",
+        "/planets/@planet/range/signs"
+      ],
+      [
+        "起点 UTC",
+        "/utc_start"
+      ],
+      [
+        "终点 UTC",
+        "/utc_end"
+      ],
+      [
+        "时区",
+        "/timezone"
+      ]
+    ]
+  },
+  "transit-active": {
+    "title": "这段时间可以观察什么",
+    "summary": "在所选时刻，{过境星体}和本命{本命星体}形成{相位}。",
+    "action": "挑同一件日常安排，在有效窗内外各记一次实际体验。",
+    "fields": [
+      [
+        "过境星体",
+        "/active/@event/transit_name"
+      ],
+      [
+        "本命星体",
+        "/active/@event/natal_name"
+      ],
+      [
+        "相位",
+        "/active/@event/name"
+      ],
+      [
+        "实测角距",
+        "/active/@event/separation"
+      ],
+      [
+        "容许度",
+        "/orb"
+      ],
+      [
+        "有效窗起点",
+        "/active/@event/window/start"
+      ],
+      [
+        "有效窗终点",
+        "/active/@event/window/end"
+      ],
+      [
+        "时刻",
+        "/local"
+      ],
+      [
+        "时区",
+        "/timezone"
+      ]
+    ]
+  },
+  "transit-sky": {
+    "title": "这个时刻的天空",
+    "summary": "从{星体}在{星座}的位置开始，比较同一时刻的星历。",
+    "action": "把日期向前或向后移动一天，再核对同一颗星的黄经变化。",
+    "fields": [
+      [
+        "星体",
+        "/moving/@planet/name"
+      ],
+      [
+        "星座",
+        "/moving/@planet/sign"
+      ],
+      [
+        "黄经",
+        "/moving/@planet/longitude"
+      ],
+      [
+        "时刻",
+        "/local"
+      ],
+      [
+        "搜索至",
+        "/window_end"
+      ],
+      [
+        "时区",
+        "/timezone"
+      ]
+    ]
+  },
+  "transit-empty": {
+    "title": "当前检查范围",
+    "summary": "在{时刻}，保存的当前相位列表为空。",
+    "action": "可查看搜索窗内下一次精确相位，或保留这次没有事件的记录。",
+    "fields": [
+      [
+        "时刻",
+        "/local"
+      ],
+      [
+        "时区",
+        "/timezone"
+      ],
+      [
+        "搜索至",
+        "/window_end"
+      ],
+      [
+        "容许度",
+        "/orb"
+      ]
+    ]
+  },
+  "transit-upcoming": {
+    "title": "接下来何时核对",
+    "summary": "{过境星体}和本命{本命星体}在{精确时刻}达到{相位}。",
+    "action": "在该时间前后记录同一件事，比较实际情况。",
+    "fields": [
+      [
+        "过境星体",
+        "/upcoming/@event/transit_name"
+      ],
+      [
+        "本命星体",
+        "/upcoming/@event/natal_name"
+      ],
+      [
+        "精确时刻",
+        "/upcoming/@event/exact_at"
+      ],
+      [
+        "相位",
+        "/upcoming/@event/name"
+      ],
+      [
+        "容许度",
+        "/orb"
+      ],
+      [
+        "时区",
+        "/timezone"
+      ]
+    ]
+  },
+  "synastry": {
+    "title": "两个人怎样核对同一件事",
+    "summary": "在{甲方}与{乙方}的比较中，先围绕「{议题}」核对一次真实交流。",
+    "action": "每个人先说自己的期待，再请对方复述听到的意思。",
+    "fields": [
+      [
+        "甲方",
+        "/members/0/name"
+      ],
+      [
+        "乙方",
+        "/members/1/name"
+      ],
+      [
+        "议题",
+        "/topic/label"
+      ],
+      [
+        "本次提问",
+        "/topic/prompt"
+      ],
+      [
+        "甲方星体",
+        "/aspects/@event/first"
+      ],
+      [
+        "乙方星体",
+        "/aspects/@event/second"
+      ],
+      [
+        "相位",
+        "/aspects/@event/name"
+      ],
+      [
+        "角距范围",
+        "/aspects/@event/separation"
+      ],
+      [
+        "容许度",
+        "/settings/orb"
+      ],
+      [
+        "来自",
+        "/overlays/@overlay/from"
+      ],
+      [
+        "落入谁的盘",
+        "/overlays/@overlay/to"
+      ],
+      [
+        "所落宫位",
+        "/overlays/@overlay/house"
+      ],
+      [
+        "甲方缺项",
+        "/members/0/missing_houses"
+      ],
+      [
+        "乙方缺项",
+        "/members/1/missing_houses"
+      ]
+    ]
+  },
+  "ziwei": {
+    "title": "本宫怎样用来观察",
+    "summary": "在{宫名}，先核对这次采用的层级和相应星曜。",
+    "action": "选一件和这个宫位主题有关的日常小事，记录自己的实际做法。",
+    "fields": [
+      [
+        "宫名",
+        "/palaces/@palace/name"
+      ],
+      [
+        "宫支",
+        "/palaces/@palace/branch"
+      ],
+      [
+        "主星",
+        "/palaces/@palace/major/0/name"
+      ],
+      [
+        "本命四化",
+        "/transformations/@transform/kind"
+      ],
+      [
+        "所化星曜",
+        "/transformations/@transform/star"
+      ],
+      [
+        "流派",
+        "/rules/school"
+      ],
+      [
+        "换年规则",
+        "/rules/year_start"
+      ],
+      [
+        "出生时区",
+        "/input/timezone"
+      ],
+      [
+        "所读年",
+        "/period/year"
+      ],
+      [
+        "年段起点",
+        "/period/year_start"
+      ],
+      [
+        "年段终点",
+        "/period/year_end"
+      ]
+    ]
+  },
+  "composite": {
+    "title": "共同氛围",
+    "summary": "把两人的{方法}作为一次共同安排的观察角度。",
+    "action": "一起回想一次合作，分别说哪一步需要协调。",
+    "fields": [
+      [
+        "方法",
+        "/title"
+      ],
+      [
+        "计算口径",
+        "/convention"
+      ],
+      [
+        "查询日期",
+        "/settings/target_date"
+      ],
+      [
+        "本命时刻",
+        "/members/0/chart/utc"
+      ],
+      [
+        "甲方",
+        "/members/0/name"
+      ],
+      [
+        "乙方",
+        "/members/1/name"
+      ],
+      [
+        "中点星体",
+        "/chart/planets/0/name"
+      ],
+      [
+        "中点黄经",
+        "/chart/planets/0/longitude"
+      ],
+      [
+        "是否有共同宫位",
+        "/details/houses_defined"
+      ],
+      [
+        "对冲等距点",
+        "/details/tie_points"
+      ]
+    ]
+  },
+  "solar-return": {
+    "title": "生日附近的一年",
+    "summary": "从本次太阳返照时刻观察新一年的起点。",
+    "action": "写下一项希望维持一年的习惯，到下次生日再对照。",
+    "fields": [
+      [
+        "方法",
+        "/title"
+      ],
+      [
+        "计算口径",
+        "/convention"
+      ],
+      [
+        "查询日期",
+        "/settings/target_date"
+      ],
+      [
+        "本命时刻",
+        "/members/0/chart/utc"
+      ],
+      [
+        "所选地点",
+        "/settings/location/place"
+      ],
+      [
+        "搜索起点",
+        "/details/window_start"
+      ],
+      [
+        "搜索终点",
+        "/details/window_end"
+      ],
+      [
+        "返照时刻",
+        "/chart/utc"
+      ],
+      [
+        "本命黄经",
+        "/details/birth_degree"
+      ],
+      [
+        "返照黄经",
+        "/details/return_degree"
+      ]
+    ]
+  },
+  "lunar-return": {
+    "title": "月度周期",
+    "summary": "把本次月亮返照当作月度回顾的起点。",
+    "action": "记下这个月一次情绪或日常节奏的变化，下次回看。",
+    "fields": [
+      [
+        "方法",
+        "/title"
+      ],
+      [
+        "计算口径",
+        "/convention"
+      ],
+      [
+        "查询日期",
+        "/settings/target_date"
+      ],
+      [
+        "本命时刻",
+        "/members/0/chart/utc"
+      ],
+      [
+        "所选地点",
+        "/settings/location/place"
+      ],
+      [
+        "搜索起点",
+        "/details/window_start"
+      ],
+      [
+        "搜索终点",
+        "/details/window_end"
+      ],
+      [
+        "返照时刻",
+        "/chart/utc"
+      ],
+      [
+        "本命黄经",
+        "/details/birth_degree"
+      ],
+      [
+        "返照黄经",
+        "/details/return_degree"
+      ]
+    ]
+  },
+  "tertiary": {
+    "title": "近期阶段",
+    "summary": "三限盘把本次已经过去的{经过天数}天映射为{映射天数}个星历日。",
+    "action": "挑一件近期反复遇到的小事，在同一时间尺度下回顾两次。",
+    "fields": [
+      [
+        "方法",
+        "/title"
+      ],
+      [
+        "计算口径",
+        "/convention"
+      ],
+      [
+        "查询日期",
+        "/settings/target_date"
+      ],
+      [
+        "本命时刻",
+        "/members/0/chart/utc"
+      ],
+      [
+        "经过天数",
+        "/details/elapsed_days"
+      ],
+      [
+        "映射天数",
+        "/details/mapped_days"
+      ],
+      [
+        "星历时刻",
+        "/details/ephemeris_utc"
+      ],
+      [
+        "宫头口径",
+        "/details/houses_basis"
+      ]
+    ]
+  },
+  "secondary": {
+    "title": "长期阶段的次限",
+    "summary": "次限盘以{映射天数}个星历日描述当前所选日期对应的阶段。",
+    "action": "选一项较长时间养成的习惯，对照上一阶段的记录。",
+    "fields": [
+      [
+        "方法",
+        "/title"
+      ],
+      [
+        "计算口径",
+        "/convention"
+      ],
+      [
+        "查询日期",
+        "/settings/target_date"
+      ],
+      [
+        "本命时刻",
+        "/members/0/chart/utc"
+      ],
+      [
+        "经过天数",
+        "/details/elapsed_days"
+      ],
+      [
+        "映射天数",
+        "/details/mapped_days"
+      ],
+      [
+        "星历时刻",
+        "/details/ephemeris_utc"
+      ],
+      [
+        "宫头口径",
+        "/details/houses_basis"
+      ]
+    ]
+  },
+  "solar-arc": {
+    "title": "日弧推移",
+    "summary": "本次日弧为{日弧}°，盘面按同一弧度推移。",
+    "action": "对照原盘和推移盘的同一颗星，再选一个阶段改变作记录。",
+    "fields": [
+      [
+        "方法",
+        "/title"
+      ],
+      [
+        "计算口径",
+        "/convention"
+      ],
+      [
+        "查询日期",
+        "/settings/target_date"
+      ],
+      [
+        "本命时刻",
+        "/members/0/chart/utc"
+      ],
+      [
+        "日弧",
+        "/details/solar_arc"
+      ],
+      [
+        "星历时刻",
+        "/details/ephemeris_utc"
+      ],
+      [
+        "目标日期",
+        "/settings/target_date"
+      ]
+    ]
+  },
+  "firdaria": {
+    "title": "长期阶段",
+    "summary": "按本命昼夜划分，当前长期阶段由{主星}标记。",
+    "action": "在本段起止之间挑一件持续投入的事，记录已发生的进展。",
+    "fields": [
+      [
+        "方法",
+        "/title"
+      ],
+      [
+        "计算口径",
+        "/convention"
+      ],
+      [
+        "查询日期",
+        "/settings/target_date"
+      ],
+      [
+        "本命时刻",
+        "/members/0/chart/utc"
+      ],
+      [
+        "昼夜",
+        "/details/sect"
+      ],
+      [
+        "太阳高度",
+        "/details/solar_altitude"
+      ],
+      [
+        "主星",
+        "/details/periods/@period/ruler"
+      ],
+      [
+        "起点",
+        "/details/periods/@period/start"
+      ],
+      [
+        "终点",
+        "/details/periods/@period/end"
+      ]
+    ]
+  },
+  "profection": {
+    "title": "生日到下次生日",
+    "summary": "从本次生日到下次生日，第{年度宫位}宫作为这一岁的观察位置。",
+    "action": "给这一岁选一个想在下次生日回顾的问题。",
+    "fields": [
+      [
+        "方法",
+        "/title"
+      ],
+      [
+        "计算口径",
+        "/convention"
+      ],
+      [
+        "查询日期",
+        "/settings/target_date"
+      ],
+      [
+        "本命时刻",
+        "/members/0/chart/utc"
+      ],
+      [
+        "周岁",
+        "/details/age"
+      ],
+      [
+        "上升星座",
+        "/details/ascendant_sign"
+      ],
+      [
+        "年度宫位",
+        "/details/periods/@period/house"
+      ],
+      [
+        "起点",
+        "/details/periods/@period/start"
+      ],
+      [
+        "终点",
+        "/details/periods/@period/end"
+      ]
+    ]
+  },
+  "relocation": {
+    "title": "地点怎样影响同一张盘",
+    "summary": "沿用原本的出生瞬间，把地点换到{地点}，可比较两地宫位和四轴。",
+    "action": "对照两地同一颗星的位置，列出一项想亲自观察的环境差异。",
+    "fields": [
+      [
+        "方法",
+        "/title"
+      ],
+      [
+        "计算口径",
+        "/convention"
+      ],
+      [
+        "查询日期",
+        "/settings/target_date"
+      ],
+      [
+        "本命时刻",
+        "/members/0/chart/utc"
+      ],
+      [
+        "地点",
+        "/settings/location/place"
+      ],
+      [
+        "迁移纬度",
+        "/settings/location/latitude"
+      ],
+      [
+        "迁移经度",
+        "/settings/location/longitude"
+      ],
+      [
+        "出生地点",
+        "/members/0/chart/place"
+      ],
+      [
+        "原本上升",
+        "/members/0/chart/ascendant"
+      ],
+      [
+        "迁移上升",
+        "/chart/ascendant"
+      ],
+      [
+        "同一瞬间",
+        "/chart/utc"
+      ]
+    ]
+  }
+}

@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import ResultQuestion from '../../features/ai/ResultQuestion.vue'
+import InterpretationPanel from '../../features/divination/InterpretationPanel.vue'
+import { chartGuide } from '../../features/charts/chartInterpretation'
 import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import DateField from '../../components/DateField.vue'
 import DetailDialog from '../../components/DetailDialog.vue'
@@ -304,6 +307,15 @@ async function save() {
   } catch (cause) { error.value = apiMessage(cause) }
   finally { saving.value = false }
 }
+const guide = computed(() => {
+  const c = chart.value
+  if (!c) return
+  const upcoming = view.value === 'upcoming' && c.upcoming.length > 0
+  const list = upcoming ? c.upcoming : c.active
+  const event = Math.max(0,list.findIndex(item=>item===activeSelection.value))
+  return chartGuide(upcoming ? 'transit-upcoming' : c.active.length ? 'transit-active' : c.natal ? 'transit-empty' : 'transit-sky', c,
+    { id:saved.value?.id, scope:c.local.slice(0,16)+' · '+c.timezone,indices:{event} })
+})
 </script>
 
 <template>
@@ -369,6 +381,7 @@ async function save() {
       <text v-if="error" role="alert" class="notice error">{{ error }}</text>
       <text v-if="pending" role="status" class="notice">正在计算星体位置与相位…</text>
       <template v-if="chart">
+        <InterpretationPanel :document="guide" label="与这段时间有什么关系" />
         <text v-if="settingsChanged" class="notice">待重算 · 当前展示上一次计算结果。</text>
         <view class="transit-layout" :class="{ 'wheel-first': chartShown }">
           <view id="transit-wheel" class="panel stack transit-panel transit-visual">
@@ -378,7 +391,7 @@ async function save() {
               :transit="chart.natal ? chart.moving : undefined" :midheaven="chart.natal?.midheaven" :highlight="mark" :selection="wheelSelection" @planet="selectPlanet" />
             <view class="actions">
               <button v-if="submitted || saved" class="btn" :disabled="saving || pending || saved?.saved" @tap="save">{{ saved?.saved ? '已保存' : '保存快照' }}</button>
-              <NavLink v-if="saved" class="btn" :to="destination('ai', 'new', { role: 'astrologer', source: saved.id })">用这份行运追问</NavLink>
+              <ResultQuestion v-if="saved" :reading-id="saved.id" role-id="astrologer" scope="本次保存的个人行运" />
               <button v-if="chart.natal && !chart.natal_id && basis && lastSource === sourceKey" class="link" @tap="emit('natal')">查看源本命盘</button>
               <NavLink v-else-if="chart.natal_id" class="link" :to="destination('charts', 'astro', { snapshot: chart.natal_id })">查看源本命盘</NavLink>
               <button v-else-if="chart.natal" class="link" @tap="natalSource = true">查看源本命盘</button>

@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import DetailDialog from '../../components/DetailDialog.vue'
 import TarotCardArt from './TarotCardArt.vue'
-import { cards, dailyTarotText, tarotFamilies, tarotFamily, tarotVersion, type DrawnCard } from './tarot'
+import { cardPractice, cards, tarotFamilies, tarotFamily, tarotVersion, type DrawnCard } from './tarot'
 
 const props = defineProps<{
   index: number; orientation?: string; returnLabel: string; localDeck?: boolean
@@ -17,7 +17,7 @@ watch(() => [props.index, props.orientation], () => {
 const reversed = computed(() => selected.value === 'reversed')
 const fromRecord = computed(() => !!props.drawn && reversed.value === props.drawn.reversed)
 const meaning = computed(() => (fromRecord.value && props.drawn?.meaning) || cards[props.index]?.[reversed.value ? 2 : 1])
-const application = computed(() => cards[props.index] && dailyTarotText({ index: props.index, reversed: reversed.value, position: '' }).action)
+const application = computed(() => cardPractice(props.index, reversed.value))
 </script>
 
 <template>
@@ -34,8 +34,9 @@ const application = computed(() => cards[props.index] && dailyTarotText({ index:
         <view class="meaning-row" :class="{ 'drawn-direction': fromRecord }">
           <text v-if="fromRecord && drawn?.position_note" class="meaning-label">{{ drawn.position_note }}</text>
           <text>{{ meaning }}</text>
-          <text v-if="!fromRecord" class="muted small">可试的小行动 · {{ application }}</text>
+          <text v-if="!fromRecord" class="muted small">{{ application?.theme }} · {{ application?.action }}</text>
         </view>
+        <text v-if="application" class="muted small">{{ application.limit }}</text>
         <text class="meaning-version">{{ fromRecord ? '本次抽取' : '玄机知命牌义库' }} · {{ fromRecord ? version || tarotVersion : tarotVersion }}</text>
       </view>
     </view>

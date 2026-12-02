@@ -1,0 +1,1637 @@
+{
+  "version": "v1",
+  "portraits": [
+    {
+      "id": "P01",
+      "name": "松庭",
+      "description": "男性，36岁，深棕肤色、紧密短卷发，轮廓方正、墨绿翻领。",
+      "version": "v1",
+      "focus": [
+        0.5,
+        0.42
+      ],
+      "source": "ImageGen · P01",
+      "master": {
+        "file": "originals/P01.webp",
+        "width": 1254,
+        "height": 1254,
+        "bytes": 1488454
+      },
+      "exports": {
+        "96": {
+          "path": "/api/v1/avatars/system/v1/96/P01.jpg",
+          "bytes": 2535,
+          "sha256": "87d725fa38c86882fc8cd267ea8eec29db31e78ade6cc7785a0b202ba47c9427"
+        },
+        "192": {
+          "path": "/api/v1/avatars/system/v1/192/P01.jpg",
+          "bytes": 7261,
+          "sha256": "8c9da72c7085e2484b0634f42f6adc313cc6310f4791c2fd4fd09afdacb5de6f"
+        }
+      },
+      "review": {
+        "reviewer": "Codex",
+        "masks": [
+          "方形",
+          "圆角",
+          "圆形"
+        ],
+        "css_px": [
+          32,
+          40,
+          64,
+          96
+        ],
+        "pixel_density": [
+          1,
+          2
+        ],
+        "visual": "核对人物简报、头部轮廓和小尺寸圆裁"
+      }
+    },
+    {
+      "id": "P02",
+      "name": "江帆",
+      "description": "男性，27岁，侧分黑发、清秀窄脸、海蓝衬衫。",
+      "version": "v1",
+      "focus": [
+        0.5,
+        0.42
+      ],
+      "source": "ImageGen · P02",
+      "master": {
+        "file": "originals/P02.webp",
+        "width": 1254,
+        "height": 1254,
+        "bytes": 1550798
+      },
+      "exports": {
+        "96": {
+          "path": "/api/v1/avatars/system/v1/96/P02.jpg",
+          "bytes": 2807,
+          "sha256": "821e732f460032dc47db7ce7c872d0c93a55bd4d39dfe7aac292579b4deff9a6"
+        },
+        "192": {
+          "path": "/api/v1/avatars/system/v1/192/P02.jpg",
+          "bytes": 7764,
+          "sha256": "5178dfc77c56901661d9147b8bc65af6b452dd45499ec879ebba6e8d6b467da6"
+        }
+      },
+      "review": {
+        "reviewer": "Codex",
+        "masks": [
+          "方形",
+          "圆角",
+          "圆形"
+        ],
+        "css_px": [
+          32,
+          40,
+          64,
+          96
+        ],
+        "pixel_density": [
+          1,
+          2
+        ],
+        "visual": "核对人物简报、头部轮廓和小尺寸圆裁"
+      }
+    },
+    {
+      "id": "P03",
+      "name": "砚秋",
+      "description": "男性，42岁，细框圆眼镜、长脸、暖棕针织。",
+      "version": "v1",
+      "focus": [
+        0.5,
+        0.42
+      ],
+      "source": "ImageGen · P03",
+      "master": {
+        "file": "originals/P03.webp",
+        "width": 1254,
+        "height": 1254,
+        "bytes": 1653560
+      },
+      "exports": {
+        "96": {
+          "path": "/api/v1/avatars/system/v1/96/P03.jpg",
+          "bytes": 2784,
+          "sha256": "482239cda5b6e11c0dd88720f6825b5ed0e9d5f66f1424ab35647409a01bdfee"
+        },
+        "192": {
+          "path": "/api/v1/avatars/system/v1/192/P03.jpg",
+          "bytes": 8561,
+          "sha256": "7916b2716a47655e02b71ac27a696d690bc3f91fe315d37337e1a54e100970e1"
+        }
+      },
+      "review": {
+        "reviewer": "Codex",
+        "masks": [
+          "方形",
+          "圆角",
+          "圆形"
+        ],
+        "css_px": [
+          32,
+          40,
+          64,
+          96
+        ],
+        "pixel_density": [
+          1,
+          2
+        ],
+        "visual": "核对人物简报、头部轮廓和小尺寸圆裁"
+      }
+    },
+    {
+      "id": "P04",
+      "name": "浩川",
+      "description": "男性，32岁，浅棕肤、干净寸头、灰蓝工装。",
+      "version": "v1",
+      "focus": [
+        0.5,
+        0.42
+      ],
+      "source": "ImageGen · P04",
+      "master": {
+        "file": "originals/P04.webp",
+        "width": 1254,
+        "height": 1254,
+        "bytes": 1610774
+      },
+      "exports": {
+        "96": {
+          "path": "/api/v1/avatars/system/v1/96/P04.jpg",
+          "bytes": 2853,
+          "sha256": "12404ce32ebf36067eeaca73716f26c4a2a534722639d1376334c7f1aaef6076"
+        },
+        "192": {
+          "path": "/api/v1/avatars/system/v1/192/P04.jpg",
+          "bytes": 8047,
+          "sha256": "5a828dc3f7cd5f8acad0e910b54cd1ef57d79f65d88465b247de16be7abdb84b"
+        }
+      },
+      "review": {
+        "reviewer": "Codex",
+        "masks": [
+          "方形",
+          "圆角",
+          "圆形"
+        ],
+        "css_px": [
+          32,
+          40,
+          64,
+          96
+        ],
+        "pixel_density": [
+          1,
+          2
+        ],
+        "visual": "核对人物简报、头部轮廓和小尺寸圆裁"
+      }
+    },
+    {
+      "id": "P05",
+      "name": "朔风",
+      "description": "男性，29岁，乌黑齐耳长发、锐利下颌、深蓝高领。",
+      "version": "v1",
+      "focus": [
+        0.5,
+        0.42
+      ],
+      "source": "ImageGen · P05",
+      "master": {
+        "file": "originals/P05.webp",
+        "width": 1254,
+        "height": 1254,
+        "bytes": 1593436
+      },
+      "exports": {
+        "96": {
+          "path": "/api/v1/avatars/system/v1/96/P05.jpg",
+          "bytes": 2583,
+          "sha256": "f3dc9201d944e557245656360a88550b82dc3f7b3174d0fde9659b486e60ddf6"
+        },
+        "192": {
+          "path": "/api/v1/avatars/system/v1/192/P05.jpg",
+          "bytes": 7552,
+          "sha256": "afa450482295dca938f22819d2d4fc44c4255534f034c22ea1368ab2a259507a"
+        }
+      },
+      "review": {
+        "reviewer": "Codex",
+        "masks": [
+          "方形",
+          "圆角",
+          "圆形"
+        ],
+        "css_px": [
+          32,
+          40,
+          64,
+          96
+        ],
+        "pixel_density": [
+          1,
+          2
+        ],
+        "visual": "核对人物简报、头部轮廓和小尺寸圆裁"
+      }
+    },
+    {
+      "id": "P06",
+      "name": "柏原",
+      "description": "男性，35岁，微卷黑发、微宽鼻梁、琥珀夹克。",
+      "version": "v1",
+      "focus": [
+        0.5,
+        0.42
+      ],
+      "source": "ImageGen · P06",
+      "master": {
+        "file": "originals/P06.webp",
+        "width": 1254,
+        "height": 1254,
+        "bytes": 1683880
+      },
+      "exports": {
+        "96": {
+          "path": "/api/v1/avatars/system/v1/96/P06.jpg",
+          "bytes": 3107,
+          "sha256": "135a335e5f0235157d3fd071dcbc39d25ea92f31330f59fe311576ec10150a78"
+        },
+        "192": {
+          "path": "/api/v1/avatars/system/v1/192/P06.jpg",
+          "bytes": 9112,
+          "sha256": "2894f69de2f26dcfc655a08ece8d824bd21e3250f9b3260e3f88a79dd47e8e87"
+        }
+      },
+      "review": {
+        "reviewer": "Codex",
+        "masks": [
+          "方形",
+          "圆角",
+          "圆形"
+        ],
+        "css_px": [
+          32,
+          40,
+          64,
+          96
+        ],
+        "pixel_density": [
+          1,
+          2
+        ],
+        "visual": "核对人物简报、头部轮廓和小尺寸圆裁"
+      }
+    },
+    {
+      "id": "P07",
+      "name": "容谦",
+      "description": "男性，56岁，灰白鬓角、沉静圆长脸、黑色立领。",
+      "version": "v1",
+      "focus": [
+        0.5,
+        0.42
+      ],
+      "source": "ImageGen · P07",
+      "master": {
+        "file": "originals/P07.webp",
+        "width": 1254,
+        "height": 1254,
+        "bytes": 1624270
+      },
+      "exports": {
+        "96": {
+          "path": "/api/v1/avatars/system/v1/96/P07.jpg",
+          "bytes": 2775,
+          "sha256": "5ebf98dc809a0c016cc57bb91ab5ae91e977dd2a57634d2e4c2937736f830760"
+        },
+        "192": {
+          "path": "/api/v1/avatars/system/v1/192/P07.jpg",
+          "bytes": 7847,
+          "sha256": "accad7cb79dab74297d076b220fccdf135f8614d26049789b04c8df1a7355d34"
+        }
+      },
+      "review": {
+        "reviewer": "Codex",
+        "masks": [
+          "方形",
+          "圆角",
+          "圆形"
+        ],
+        "css_px": [
+          32,
+          40,
+          64,
+          96
+        ],
+        "pixel_density": [
+          1,
+          2
+        ],
+        "visual": "核对人物简报、头部轮廓和小尺寸圆裁"
+      }
+    },
+    {
+      "id": "P08",
+      "name": "海岳",
+      "description": "男性，45岁，浓眉短须、结实宽脸、深靛粗布。",
+      "version": "v1",
+      "focus": [
+        0.5,
+        0.42
+      ],
+      "source": "ImageGen · P08",
+      "master": {
+        "file": "originals/P08.webp",
+        "width": 1254,
+        "height": 1254,
+        "bytes": 1676872
+      },
+      "exports": {
+        "96": {
+          "path": "/api/v1/avatars/system/v1/96/P08.jpg",
+          "bytes": 2819,
+          "sha256": "168a642b3df63c680f1da25116210538b72c5fa163b95748dd21931b941f5985"
+        },
+        "192": {
+          "path": "/api/v1/avatars/system/v1/192/P08.jpg",
+          "bytes": 8203,
+          "sha256": "d3314874357e761f985c0c73ae369fccaeed2ed42f706c8f8dda19b204e6c7a3"
+        }
+      },
+      "review": {
+        "reviewer": "Codex",
+        "masks": [
+          "方形",
+          "圆角",
+          "圆形"
+        ],
+        "css_px": [
+          32,
+          40,
+          64,
+          96
+        ],
+        "pixel_density": [
+          1,
+          2
+        ],
+        "visual": "核对人物简报、头部轮廓和小尺寸圆裁"
+      }
+    },
+    {
+      "id": "P09",
+      "name": "岩清",
+      "description": "男性，28岁，剃短两侧、银色小耳饰、烟灰领。",
+      "version": "v1",
+      "focus": [
+        0.5,
+        0.42
+      ],
+      "source": "ImageGen · P09",
+      "master": {
+        "file": "originals/P09.webp",
+        "width": 1254,
+        "height": 1254,
+        "bytes": 1511530
+      },
+      "exports": {
+        "96": {
+          "path": "/api/v1/avatars/system/v1/96/P09.jpg",
+          "bytes": 2634,
+          "sha256": "2a627385a6bb974f32066c36a51c72f0d1bed7e3412406a9cd242610c5bef81f"
+        },
+        "192": {
+          "path": "/api/v1/avatars/system/v1/192/P09.jpg",
+          "bytes": 7272,
+          "sha256": "0636ca2eea110715ac70ef89b5b44ae11259a96b088439fb05954a964b62b336"
+        }
+      },
+      "review": {
+        "reviewer": "Codex",
+        "masks": [
+          "方形",
+          "圆角",
+          "圆形"
+        ],
+        "css_px": [
+          32,
+          40,
+          64,
+          96
+        ],
+        "pixel_density": [
+          1,
+          2
+        ],
+        "visual": "核对人物简报、头部轮廓和小尺寸圆裁"
+      }
+    },
+    {
+      "id": "P10",
+      "name": "煦阳",
+      "description": "男性，26岁，微笑、蓬松棕发、浅米开衫。",
+      "version": "v1",
+      "focus": [
+        0.5,
+        0.42
+      ],
+      "source": "ImageGen · P10",
+      "master": {
+        "file": "originals/P10.webp",
+        "width": 1254,
+        "height": 1254,
+        "bytes": 1677726
+      },
+      "exports": {
+        "96": {
+          "path": "/api/v1/avatars/system/v1/96/P10.jpg",
+          "bytes": 3009,
+          "sha256": "db3178a7588d70bd53e483eec220fd4cae7ed7215a8c3708398d09dc3ab2d2d3"
+        },
+        "192": {
+          "path": "/api/v1/avatars/system/v1/192/P10.jpg",
+          "bytes": 8727,
+          "sha256": "37fd85930cb2ef99d4a5f6deb153e60cfc32700332743885dd1d7060d51cd9cb"
+        }
+      },
+      "review": {
+        "reviewer": "Codex",
+        "masks": [
+          "方形",
+          "圆角",
+          "圆形"
+        ],
+        "css_px": [
+          32,
+          40,
+          64,
+          96
+        ],
+        "pixel_density": [
+          1,
+          2
+        ],
+        "visual": "核对人物简报、头部轮廓和小尺寸圆裁"
+      }
+    },
+    {
+      "id": "P11",
+      "name": "宇衡",
+      "description": "男性，40岁，宽脸、黑发高束髻、黛青衣领。",
+      "version": "v1",
+      "focus": [
+        0.5,
+        0.42
+      ],
+      "source": "ImageGen · P11",
+      "master": {
+        "file": "originals/P11.webp",
+        "width": 1254,
+        "height": 1254,
+        "bytes": 1585908
+      },
+      "exports": {
+        "96": {
+          "path": "/api/v1/avatars/system/v1/96/P11.jpg",
+          "bytes": 2711,
+          "sha256": "5c881f5d8896c32611a853aa890a0fec330479d6c46bd5013e025ab2ad3a756a"
+        },
+        "192": {
+          "path": "/api/v1/avatars/system/v1/192/P11.jpg",
+          "bytes": 7692,
+          "sha256": "1494c5471347c7d48fe3d776448bb6aef35f6a7f54014a7c9585c2c8afc61634"
+        }
+      },
+      "review": {
+        "reviewer": "Codex",
+        "masks": [
+          "方形",
+          "圆角",
+          "圆形"
+        ],
+        "css_px": [
+          32,
+          40,
+          64,
+          96
+        ],
+        "pixel_density": [
+          1,
+          2
+        ],
+        "visual": "核对人物简报、头部轮廓和小尺寸圆裁"
+      }
+    },
+    {
+      "id": "P12",
+      "name": "霁松",
+      "description": "男性，31岁，厚卷短发、清亮单眼皮、浅灰圆领。",
+      "version": "v1",
+      "focus": [
+        0.5,
+        0.42
+      ],
+      "source": "ImageGen · P12",
+      "master": {
+        "file": "originals/P12.webp",
+        "width": 1254,
+        "height": 1254,
+        "bytes": 1632078
+      },
+      "exports": {
+        "96": {
+          "path": "/api/v1/avatars/system/v1/96/P12.jpg",
+          "bytes": 2930,
+          "sha256": "1aefe74f55e40ad22bf3735a5001db117d337f213e6a10547e85bfa837f537b7"
+        },
+        "192": {
+          "path": "/api/v1/avatars/system/v1/192/P12.jpg",
+          "bytes": 8299,
+          "sha256": "c76977aded62b7b25d181b03e68adc9973045128ef0483e666981b2ff1b46ffc"
+        }
+      },
+      "review": {
+        "reviewer": "Codex",
+        "masks": [
+          "方形",
+          "圆角",
+          "圆形"
+        ],
+        "css_px": [
+          32,
+          40,
+          64,
+          96
+        ],
+        "pixel_density": [
+          1,
+          2
+        ],
+        "visual": "核对人物简报、头部轮廓和小尺寸圆裁"
+      }
+    },
+    {
+      "id": "P13",
+      "name": "泽远",
+      "description": "男性，37岁，中长发束低马尾，略侧身使低马尾可辨，砖红外套。",
+      "version": "v1",
+      "focus": [
+        0.5,
+        0.42
+      ],
+      "source": "ImageGen · P13",
+      "master": {
+        "file": "originals/P13.webp",
+        "width": 1254,
+        "height": 1254,
+        "bytes": 1603364
+      },
+      "exports": {
+        "96": {
+          "path": "/api/v1/avatars/system/v1/96/P13.jpg",
+          "bytes": 2735,
+          "sha256": "8468935f3f445d11d05bfe63d7108e57ea0980368edb4e16f21365a573de44e0"
+        },
+        "192": {
+          "path": "/api/v1/avatars/system/v1/192/P13.jpg",
+          "bytes": 7934,
+          "sha256": "8be8d35227131e90f1e449bb3f1c503ee39e7c8d3c967bc5f36aa6781c79945a"
+        }
+      },
+      "review": {
+        "reviewer": "Codex",
+        "masks": [
+          "方形",
+          "圆角",
+          "圆形"
+        ],
+        "css_px": [
+          32,
+          40,
+          64,
+          96
+        ],
+        "pixel_density": [
+          1,
+          2
+        ],
+        "visual": "核对人物简报、头部轮廓和小尺寸圆裁"
+      }
+    },
+    {
+      "id": "P14",
+      "name": "庭安",
+      "description": "男性，43岁，深肤、细胡须、卡其立领。",
+      "version": "v1",
+      "focus": [
+        0.5,
+        0.42
+      ],
+      "source": "ImageGen · P14",
+      "master": {
+        "file": "originals/P14.webp",
+        "width": 1254,
+        "height": 1254,
+        "bytes": 1528532
+      },
+      "exports": {
+        "96": {
+          "path": "/api/v1/avatars/system/v1/96/P14.jpg",
+          "bytes": 2706,
+          "sha256": "8ee0bd1cdfe018cd511570048cddd0f0d21202309a31ccb1f1deaa285ef42e9b"
+        },
+        "192": {
+          "path": "/api/v1/avatars/system/v1/192/P14.jpg",
+          "bytes": 7857,
+          "sha256": "9917d1ef8e2a92271fa05f6122df19bd3501082f523354d396a81a5bce8d57c0"
+        }
+      },
+      "review": {
+        "reviewer": "Codex",
+        "masks": [
+          "方形",
+          "圆角",
+          "圆形"
+        ],
+        "css_px": [
+          32,
+          40,
+          64,
+          96
+        ],
+        "pixel_density": [
+          1,
+          2
+        ],
+        "visual": "核对人物简报、头部轮廓和小尺寸圆裁"
+      }
+    },
+    {
+      "id": "P15",
+      "name": "望舒",
+      "description": "男性，61岁，成熟眼角、银黑发、藏青围巾。",
+      "version": "v1",
+      "focus": [
+        0.5,
+        0.42
+      ],
+      "source": "ImageGen · P15",
+      "master": {
+        "file": "originals/P15.webp",
+        "width": 1254,
+        "height": 1254,
+        "bytes": 1670100
+      },
+      "exports": {
+        "96": {
+          "path": "/api/v1/avatars/system/v1/96/P15.jpg",
+          "bytes": 3006,
+          "sha256": "4268cbd40f8dd400bcc27dfc6c4d425e8bf214997b797177ca9573598c183667"
+        },
+        "192": {
+          "path": "/api/v1/avatars/system/v1/192/P15.jpg",
+          "bytes": 8783,
+          "sha256": "0124e6a3dc66846c4892df16ef000caef786c9719da22ac2b2ac4ef7da3618b6"
+        }
+      },
+      "review": {
+        "reviewer": "Codex",
+        "masks": [
+          "方形",
+          "圆角",
+          "圆形"
+        ],
+        "css_px": [
+          32,
+          40,
+          64,
+          96
+        ],
+        "pixel_density": [
+          1,
+          2
+        ],
+        "visual": "核对人物简报、头部轮廓和小尺寸圆裁"
+      }
+    },
+    {
+      "id": "P16",
+      "name": "青梧",
+      "description": "女性，28岁，短卷发、青绿色方领。",
+      "version": "v1",
+      "focus": [
+        0.5,
+        0.42
+      ],
+      "source": "ImageGen · P16",
+      "master": {
+        "file": "originals/P16.webp",
+        "width": 1254,
+        "height": 1254,
+        "bytes": 1628016
+      },
+      "exports": {
+        "96": {
+          "path": "/api/v1/avatars/system/v1/96/P16.jpg",
+          "bytes": 3070,
+          "sha256": "4e7c21096bb7b801e6027a02860057b34f8105bde80a3ab82268deb9de3e92b4"
+        },
+        "192": {
+          "path": "/api/v1/avatars/system/v1/192/P16.jpg",
+          "bytes": 8729,
+          "sha256": "d2e3baa96c0413fff531a1b5a2608d49c045a99915f9ad95bf359db9d24f8fe5"
+        }
+      },
+      "review": {
+        "reviewer": "Codex",
+        "masks": [
+          "方形",
+          "圆角",
+          "圆形"
+        ],
+        "css_px": [
+          32,
+          40,
+          64,
+          96
+        ],
+        "pixel_density": [
+          1,
+          2
+        ],
+        "visual": "核对人物简报、头部轮廓和小尺寸圆裁"
+      }
+    },
+    {
+      "id": "P17",
+      "name": "云岚",
+      "description": "女性，54岁，银灰耳际发、雾紫围巾。",
+      "version": "v1",
+      "focus": [
+        0.5,
+        0.42
+      ],
+      "source": "ImageGen · P17",
+      "master": {
+        "file": "originals/P17.webp",
+        "width": 1254,
+        "height": 1254,
+        "bytes": 1657374
+      },
+      "exports": {
+        "96": {
+          "path": "/api/v1/avatars/system/v1/96/P17.jpg",
+          "bytes": 3054,
+          "sha256": "a0ae5b470e77e91cb42a0452a3ee3263bc43e50d2e54acabd6f172e215c37957"
+        },
+        "192": {
+          "path": "/api/v1/avatars/system/v1/192/P17.jpg",
+          "bytes": 8938,
+          "sha256": "541bfb52349cfb029eabc0d7640cf8c2f8231af449af79d8ec791910d9fa5c32"
+        }
+      },
+      "review": {
+        "reviewer": "Codex",
+        "masks": [
+          "方形",
+          "圆角",
+          "圆形"
+        ],
+        "css_px": [
+          32,
+          40,
+          64,
+          96
+        ],
+        "pixel_density": [
+          1,
+          2
+        ],
+        "visual": "核对人物简报、头部轮廓和小尺寸圆裁"
+      }
+    },
+    {
+      "id": "P18",
+      "name": "南栀",
+      "description": "女性，35岁，深棕肤、盘发、白色亚麻。",
+      "version": "v1",
+      "focus": [
+        0.5,
+        0.42
+      ],
+      "source": "ImageGen · P18",
+      "master": {
+        "file": "originals/P18.webp",
+        "width": 1254,
+        "height": 1254,
+        "bytes": 1586524
+      },
+      "exports": {
+        "96": {
+          "path": "/api/v1/avatars/system/v1/96/P18.jpg",
+          "bytes": 2855,
+          "sha256": "de7dddbe2849dc722e97933bb1769f6173783b71790c3b7a140595d128a2a93b"
+        },
+        "192": {
+          "path": "/api/v1/avatars/system/v1/192/P18.jpg",
+          "bytes": 8084,
+          "sha256": "43f05d8a6d80c836afe5cca50a631249530907748f65d69ee0dcbda67c2c9370"
+        }
+      },
+      "review": {
+        "reviewer": "Codex",
+        "masks": [
+          "方形",
+          "圆角",
+          "圆形"
+        ],
+        "css_px": [
+          32,
+          40,
+          64,
+          96
+        ],
+        "pixel_density": [
+          1,
+          2
+        ],
+        "visual": "核对人物简报、头部轮廓和小尺寸圆裁"
+      }
+    },
+    {
+      "id": "P19",
+      "name": "朝汐",
+      "description": "女性，29岁，编辫侧垂、靛蓝上衣。",
+      "version": "v1",
+      "focus": [
+        0.5,
+        0.42
+      ],
+      "source": "ImageGen · P19",
+      "master": {
+        "file": "originals/P19.webp",
+        "width": 1254,
+        "height": 1254,
+        "bytes": 1764752
+      },
+      "exports": {
+        "96": {
+          "path": "/api/v1/avatars/system/v1/96/P19.jpg",
+          "bytes": 2985,
+          "sha256": "731fc35c56ccb9eb7d3d64c41f2c209d358cb879058bc0648209954a8c8001aa"
+        },
+        "192": {
+          "path": "/api/v1/avatars/system/v1/192/P19.jpg",
+          "bytes": 8613,
+          "sha256": "a6343291ec85b893e1a24579be8136345de03fa3368a60e9bbdbcbd4a56eccda"
+        }
+      },
+      "review": {
+        "reviewer": "Codex",
+        "masks": [
+          "方形",
+          "圆角",
+          "圆形"
+        ],
+        "css_px": [
+          32,
+          40,
+          64,
+          96
+        ],
+        "pixel_density": [
+          1,
+          2
+        ],
+        "visual": "核对人物简报、头部轮廓和小尺寸圆裁"
+      }
+    },
+    {
+      "id": "P20",
+      "name": "霁月",
+      "description": "女性，39岁，细框眼镜、灰绿长衫。",
+      "version": "v1",
+      "focus": [
+        0.5,
+        0.42
+      ],
+      "source": "ImageGen · P20",
+      "master": {
+        "file": "originals/P20.webp",
+        "width": 1254,
+        "height": 1254,
+        "bytes": 1670378
+      },
+      "exports": {
+        "96": {
+          "path": "/api/v1/avatars/system/v1/96/P20.jpg",
+          "bytes": 2965,
+          "sha256": "284cd1f5c18efd78bbf292fba4cc5a1c57c730aa05732db5aacbfacf9460f388"
+        },
+        "192": {
+          "path": "/api/v1/avatars/system/v1/192/P20.jpg",
+          "bytes": 8740,
+          "sha256": "06e962d07d52e6ae950a3e73b5c23b81540a9a9114f0ff01dd7f61ba4a77ff34"
+        }
+      },
+      "review": {
+        "reviewer": "Codex",
+        "masks": [
+          "方形",
+          "圆角",
+          "圆形"
+        ],
+        "css_px": [
+          32,
+          40,
+          64,
+          96
+        ],
+        "pixel_density": [
+          1,
+          2
+        ],
+        "visual": "核对人物简报、头部轮廓和小尺寸圆裁"
+      }
+    },
+    {
+      "id": "P21",
+      "name": "夏竹",
+      "description": "女性，27岁，黑色齐耳直发、竹青短领。",
+      "version": "v1",
+      "focus": [
+        0.5,
+        0.42
+      ],
+      "source": "ImageGen · P21",
+      "master": {
+        "file": "originals/P21.webp",
+        "width": 1254,
+        "height": 1254,
+        "bytes": 1576688
+      },
+      "exports": {
+        "96": {
+          "path": "/api/v1/avatars/system/v1/96/P21.jpg",
+          "bytes": 3061,
+          "sha256": "7ffe085a924f5681508bb9e22cea39f162e6f50eb4f9e235ea1c1ffd20d7937d"
+        },
+        "192": {
+          "path": "/api/v1/avatars/system/v1/192/P21.jpg",
+          "bytes": 8609,
+          "sha256": "4cf064f7946dc24361dde7fc9475435393ad0d566bee408225873f84af49709f"
+        }
+      },
+      "review": {
+        "reviewer": "Codex",
+        "masks": [
+          "方形",
+          "圆角",
+          "圆形"
+        ],
+        "css_px": [
+          32,
+          40,
+          64,
+          96
+        ],
+        "pixel_density": [
+          1,
+          2
+        ],
+        "visual": "核对人物简报、头部轮廓和小尺寸圆裁"
+      }
+    },
+    {
+      "id": "P22",
+      "name": "明棠",
+      "description": "女性，34岁，深栗色长卷发、赭红衣领。",
+      "version": "v1",
+      "focus": [
+        0.5,
+        0.42
+      ],
+      "source": "ImageGen · P22",
+      "master": {
+        "file": "originals/P22.webp",
+        "width": 1254,
+        "height": 1254,
+        "bytes": 1702218
+      },
+      "exports": {
+        "96": {
+          "path": "/api/v1/avatars/system/v1/96/P22.jpg",
+          "bytes": 3247,
+          "sha256": "89a4c3bd445bad446a559650223c8c6a5e31685c837d9d6312934a7ea194169b"
+        },
+        "192": {
+          "path": "/api/v1/avatars/system/v1/192/P22.jpg",
+          "bytes": 9469,
+          "sha256": "f437ff55c7926a0bb2f6b0ceb3c145eda6aefe740055cbb4d26c0503a0554f7a"
+        }
+      },
+      "review": {
+        "reviewer": "Codex",
+        "masks": [
+          "方形",
+          "圆角",
+          "圆形"
+        ],
+        "css_px": [
+          32,
+          40,
+          64,
+          96
+        ],
+        "pixel_density": [
+          1,
+          2
+        ],
+        "visual": "核对人物简报、头部轮廓和小尺寸圆裁"
+      }
+    },
+    {
+      "id": "P23",
+      "name": "书禾",
+      "description": "女性，32岁，肤色温暖、长麻花辫、米灰针织。",
+      "version": "v1",
+      "focus": [
+        0.5,
+        0.42
+      ],
+      "source": "ImageGen · P23",
+      "master": {
+        "file": "originals/P23.webp",
+        "width": 1254,
+        "height": 1254,
+        "bytes": 1806848
+      },
+      "exports": {
+        "96": {
+          "path": "/api/v1/avatars/system/v1/96/P23.jpg",
+          "bytes": 3167,
+          "sha256": "e1b27fbf01e1f82bddc17f88d8778c48cd61acc716f9fbaef59ffe281b5b1406"
+        },
+        "192": {
+          "path": "/api/v1/avatars/system/v1/192/P23.jpg",
+          "bytes": 10078,
+          "sha256": "fbd923263a41b3e29aa8ec0db611b15c718523fb1685dd14fec89e072ab1f222"
+        }
+      },
+      "review": {
+        "reviewer": "Codex",
+        "masks": [
+          "方形",
+          "圆角",
+          "圆形"
+        ],
+        "css_px": [
+          32,
+          40,
+          64,
+          96
+        ],
+        "pixel_density": [
+          1,
+          2
+        ],
+        "visual": "核对人物简报、头部轮廓和小尺寸圆裁"
+      }
+    },
+    {
+      "id": "P24",
+      "name": "舒影",
+      "description": "女性，30岁，利落寸发、铜色小耳环。",
+      "version": "v1",
+      "focus": [
+        0.5,
+        0.42
+      ],
+      "source": "ImageGen · P24",
+      "master": {
+        "file": "originals/P24.webp",
+        "width": 1254,
+        "height": 1254,
+        "bytes": 1541676
+      },
+      "exports": {
+        "96": {
+          "path": "/api/v1/avatars/system/v1/96/P24.jpg",
+          "bytes": 2855,
+          "sha256": "d4fa98912ccbc51da31d3668680fa5f702654d97acd9a4e189d2548a8618e5d5"
+        },
+        "192": {
+          "path": "/api/v1/avatars/system/v1/192/P24.jpg",
+          "bytes": 7883,
+          "sha256": "599ca517a316ddc3c98048654f857ff8d8e716fe6af6d0222398ed32bdcc8c19"
+        }
+      },
+      "review": {
+        "reviewer": "Codex",
+        "masks": [
+          "方形",
+          "圆角",
+          "圆形"
+        ],
+        "css_px": [
+          32,
+          40,
+          64,
+          96
+        ],
+        "pixel_density": [
+          1,
+          2
+        ],
+        "visual": "核对人物简报、头部轮廓和小尺寸圆裁"
+      }
+    },
+    {
+      "id": "P25",
+      "name": "怀瑾",
+      "description": "女性，42岁，深棕肤、浓密自然卷、琥珀色围领。",
+      "version": "v1",
+      "focus": [
+        0.5,
+        0.42
+      ],
+      "source": "ImageGen · P25",
+      "master": {
+        "file": "originals/P25.webp",
+        "width": 1254,
+        "height": 1254,
+        "bytes": 1726778
+      },
+      "exports": {
+        "96": {
+          "path": "/api/v1/avatars/system/v1/96/P25.jpg",
+          "bytes": 3459,
+          "sha256": "2684e3e2a22acf4f39fb44261c52a955d7acdc18abe2bb6cc17ba70a68ea6a7a"
+        },
+        "192": {
+          "path": "/api/v1/avatars/system/v1/192/P25.jpg",
+          "bytes": 10261,
+          "sha256": "24b4d4da42aa0ece4aaa23d27d7d0dc25822b9d3c6931c58d522c266e777a0f6"
+        }
+      },
+      "review": {
+        "reviewer": "Codex",
+        "masks": [
+          "方形",
+          "圆角",
+          "圆形"
+        ],
+        "css_px": [
+          32,
+          40,
+          64,
+          96
+        ],
+        "pixel_density": [
+          1,
+          2
+        ],
+        "visual": "核对人物简报、头部轮廓和小尺寸圆裁"
+      }
+    },
+    {
+      "id": "P26",
+      "name": "芷遥",
+      "description": "女性，33岁，低马尾略侧向使发型可辨、淡金发夹、深青衫。",
+      "version": "v1",
+      "focus": [
+        0.5,
+        0.42
+      ],
+      "source": "ImageGen · P26",
+      "master": {
+        "file": "originals/P26.webp",
+        "width": 1254,
+        "height": 1254,
+        "bytes": 1671582
+      },
+      "exports": {
+        "96": {
+          "path": "/api/v1/avatars/system/v1/96/P26.jpg",
+          "bytes": 2982,
+          "sha256": "3ba78531c8211dec0be4db93bb286baa763b96f1695c624f0891d8563d9d4a98"
+        },
+        "192": {
+          "path": "/api/v1/avatars/system/v1/192/P26.jpg",
+          "bytes": 8635,
+          "sha256": "b4f7f834a85507c9d3ba1485774cbcdddc158dde2b5cbeb58ef0b0759729b8a1"
+        }
+      },
+      "review": {
+        "reviewer": "Codex",
+        "masks": [
+          "方形",
+          "圆角",
+          "圆形"
+        ],
+        "css_px": [
+          32,
+          40,
+          64,
+          96
+        ],
+        "pixel_density": [
+          1,
+          2
+        ],
+        "visual": "核对人物简报、头部轮廓和小尺寸圆裁"
+      }
+    },
+    {
+      "id": "P27",
+      "name": "秋澄",
+      "description": "女性，66岁，灰白盘发、柔和笑纹、藕灰领。",
+      "version": "v1",
+      "focus": [
+        0.5,
+        0.42
+      ],
+      "source": "ImageGen · P27",
+      "master": {
+        "file": "originals/P27.webp",
+        "width": 1254,
+        "height": 1254,
+        "bytes": 1614078
+      },
+      "exports": {
+        "96": {
+          "path": "/api/v1/avatars/system/v1/96/P27.jpg",
+          "bytes": 2876,
+          "sha256": "8d629a549a6407a8e642bc110107cec0212a082ee5d132aea8c3935ab0f718c1"
+        },
+        "192": {
+          "path": "/api/v1/avatars/system/v1/192/P27.jpg",
+          "bytes": 8614,
+          "sha256": "f234413250817b83645fd5f9990985e089b145130cc95daf2f9831638772659a"
+        }
+      },
+      "review": {
+        "reviewer": "Codex",
+        "masks": [
+          "方形",
+          "圆角",
+          "圆形"
+        ],
+        "css_px": [
+          32,
+          40,
+          64,
+          96
+        ],
+        "pixel_density": [
+          1,
+          2
+        ],
+        "visual": "核对人物简报、头部轮廓和小尺寸圆裁"
+      }
+    },
+    {
+      "id": "P28",
+      "name": "绮安",
+      "description": "女性，38岁，蓬松波浪发、墨色小翻领。",
+      "version": "v1",
+      "focus": [
+        0.5,
+        0.42
+      ],
+      "source": "ImageGen · P28",
+      "master": {
+        "file": "originals/P28.webp",
+        "width": 1254,
+        "height": 1254,
+        "bytes": 1720468
+      },
+      "exports": {
+        "96": {
+          "path": "/api/v1/avatars/system/v1/96/P28.jpg",
+          "bytes": 3207,
+          "sha256": "aaf2eb32e6e180bfe852e266db54bd7fcb2067bbfa4f4838fa2c241f67490f0f"
+        },
+        "192": {
+          "path": "/api/v1/avatars/system/v1/192/P28.jpg",
+          "bytes": 9192,
+          "sha256": "6155f0ac29c96a185f945b49a1745ab8fefd102b5729e0a946eb79acb0315695"
+        }
+      },
+      "review": {
+        "reviewer": "Codex",
+        "masks": [
+          "方形",
+          "圆角",
+          "圆形"
+        ],
+        "css_px": [
+          32,
+          40,
+          64,
+          96
+        ],
+        "pixel_density": [
+          1,
+          2
+        ],
+        "visual": "核对人物简报、头部轮廓和小尺寸圆裁"
+      }
+    },
+    {
+      "id": "P29",
+      "name": "令仪",
+      "description": "女性，51岁，短直银发、深蓝立领。",
+      "version": "v1",
+      "focus": [
+        0.5,
+        0.42
+      ],
+      "source": "ImageGen · P29",
+      "master": {
+        "file": "originals/P29.webp",
+        "width": 1254,
+        "height": 1254,
+        "bytes": 1619810
+      },
+      "exports": {
+        "96": {
+          "path": "/api/v1/avatars/system/v1/96/P29.jpg",
+          "bytes": 2906,
+          "sha256": "3e9efcd58d0258bb1345ebc08ba40409cf611511f85eda96b5a57b56ec7596e7"
+        },
+        "192": {
+          "path": "/api/v1/avatars/system/v1/192/P29.jpg",
+          "bytes": 8429,
+          "sha256": "e4a24f818f17c5ae1911e61d073e1cfe38ed57196fc2eb18f74230aed1451ea4"
+        }
+      },
+      "review": {
+        "reviewer": "Codex",
+        "masks": [
+          "方形",
+          "圆角",
+          "圆形"
+        ],
+        "css_px": [
+          32,
+          40,
+          64,
+          96
+        ],
+        "pixel_density": [
+          1,
+          2
+        ],
+        "visual": "核对人物简报、头部轮廓和小尺寸圆裁"
+      }
+    },
+    {
+      "id": "P30",
+      "name": "星芮",
+      "description": "女性，26岁，圆脸黑色短发、酒红围巾。",
+      "version": "v1",
+      "focus": [
+        0.5,
+        0.42
+      ],
+      "source": "ImageGen · P30",
+      "master": {
+        "file": "originals/P30.webp",
+        "width": 1254,
+        "height": 1254,
+        "bytes": 1541732
+      },
+      "exports": {
+        "96": {
+          "path": "/api/v1/avatars/system/v1/96/P30.jpg",
+          "bytes": 2764,
+          "sha256": "585a680218bcafffa8c142178b668878afb77d6178fd31ec2538f07377fdf2a2"
+        },
+        "192": {
+          "path": "/api/v1/avatars/system/v1/192/P30.jpg",
+          "bytes": 7763,
+          "sha256": "bf88847c71089f0c3b7276d11a0c20df439f5939bb0d97b0b7ad6d626d0aa26b"
+        }
+      },
+      "review": {
+        "reviewer": "Codex",
+        "masks": [
+          "方形",
+          "圆角",
+          "圆形"
+        ],
+        "css_px": [
+          32,
+          40,
+          64,
+          96
+        ],
+        "pixel_density": [
+          1,
+          2
+        ],
+        "visual": "核对人物简报、头部轮廓和小尺寸圆裁"
+      }
+    },
+    {
+      "id": "P31",
+      "name": "凌锋",
+      "description": "22岁男性，深棕肤色，棱角鲜明的眉弓与宽下颌，向一侧卷起的黑色短发，深孔雀蓝机车短领与古铜色不规则搭扣，眉眼沉稳。",
+      "version": "v1",
+      "focus": [
+        0.5,
+        0.42
+      ],
+      "source": "ImageGen · P31",
+      "master": {
+        "file": "originals/P31.webp",
+        "width": 1254,
+        "height": 1254,
+        "bytes": 1589778
+      },
+      "exports": {
+        "96": {
+          "path": "/api/v1/avatars/system/v1/96/P31.jpg",
+          "bytes": 4536,
+          "sha256": "8e4cccefaee27f86630b263628bbb9569672d9b96b6a5166b528b125bcb4d07f"
+        },
+        "192": {
+          "path": "/api/v1/avatars/system/v1/192/P31.jpg",
+          "bytes": 13835,
+          "sha256": "0c6d172bb44d29c480e5f238427b656b84366ab0a91d3c099a78104f4ef7c10e"
+        }
+      },
+      "review": {
+        "reviewer": "Codex",
+        "masks": [
+          "方形",
+          "圆角",
+          "圆形"
+        ],
+        "css_px": [
+          32,
+          40,
+          64,
+          96
+        ],
+        "pixel_density": [
+          1,
+          2
+        ],
+        "visual": "核对人物简报、头部轮廓和小尺寸圆裁"
+      }
+    },
+    {
+      "id": "P32",
+      "name": "曜辰",
+      "description": "24岁男性，偏长脸、浅肤、铂金短碎发向上翘起，紫红条纹高领和暗紫短肩衫，绿色眼睛，桀骜挑眉。",
+      "version": "v1",
+      "focus": [
+        0.5,
+        0.42
+      ],
+      "source": "ImageGen · P32",
+      "master": {
+        "file": "originals/P32.webp",
+        "width": 1254,
+        "height": 1254,
+        "bytes": 1714148
+      },
+      "exports": {
+        "96": {
+          "path": "/api/v1/avatars/system/v1/96/P32.jpg",
+          "bytes": 4555,
+          "sha256": "6cef8a147176a1312ebe1b2fe15d1bc1689a61172de4731b97e1e09fbc118cb6"
+        },
+        "192": {
+          "path": "/api/v1/avatars/system/v1/192/P32.jpg",
+          "bytes": 14332,
+          "sha256": "2b514af28ef8cd55537832ed5560f42bb9474b9ac20b8ee8bddc4d1f8ca33bf5"
+        }
+      },
+      "review": {
+        "reviewer": "Codex",
+        "masks": [
+          "方形",
+          "圆角",
+          "圆形"
+        ],
+        "css_px": [
+          32,
+          40,
+          64,
+          96
+        ],
+        "pixel_density": [
+          1,
+          2
+        ],
+        "visual": "核对人物简报、头部轮廓和小尺寸圆裁"
+      }
+    },
+    {
+      "id": "P33",
+      "name": "绛羽",
+      "description": "23岁女性，暖棕肤色，黑紫发编成两束向后盘起的粗辫，锐利的眼线、玫红斜翻领、圆环耳饰，直视前方、有从容笑意。",
+      "version": "v1",
+      "focus": [
+        0.5,
+        0.42
+      ],
+      "source": "ImageGen · P33",
+      "master": {
+        "file": "originals/P33.webp",
+        "width": 1254,
+        "height": 1254,
+        "bytes": 1747130
+      },
+      "exports": {
+        "96": {
+          "path": "/api/v1/avatars/system/v1/96/P33.jpg",
+          "bytes": 5412,
+          "sha256": "0183d8e1981dac8edbe98fc0bd90d05f9d11064b771a3f1473071301038213d2"
+        },
+        "192": {
+          "path": "/api/v1/avatars/system/v1/192/P33.jpg",
+          "bytes": 16222,
+          "sha256": "461945f9462ad50abd42d3d77b6501ee07526e9ff27abb8efa15087ac95d6fbd"
+        }
+      },
+      "review": {
+        "reviewer": "Codex",
+        "masks": [
+          "方形",
+          "圆角",
+          "圆形"
+        ],
+        "css_px": [
+          32,
+          40,
+          64,
+          96
+        ],
+        "pixel_density": [
+          1,
+          2
+        ],
+        "visual": "核对人物简报、头部轮廓和小尺寸圆裁"
+      }
+    },
+    {
+      "id": "P34",
+      "name": "澄音",
+      "description": "25岁女性，圆润高颧骨、深橄榄肤色，短青绿色几何发型，琥珀橙高领、深靛外套与银色三角耳钉，坚定挑眉。",
+      "version": "v1",
+      "focus": [
+        0.5,
+        0.42
+      ],
+      "source": "ImageGen · P34",
+      "master": {
+        "file": "originals/P34.webp",
+        "width": 1254,
+        "height": 1254,
+        "bytes": 1627260
+      },
+      "exports": {
+        "96": {
+          "path": "/api/v1/avatars/system/v1/96/P34.jpg",
+          "bytes": 4811,
+          "sha256": "2e9e417c2bfe7a1ec397e656cfc20f26334eb86682b6afdbf88895887644c738"
+        },
+        "192": {
+          "path": "/api/v1/avatars/system/v1/192/P34.jpg",
+          "bytes": 14780,
+          "sha256": "dde03f9bb2e014619fbdbed31ca8f4c23613cc9f31a6746e9f94fe76c1d96a78"
+        }
+      },
+      "review": {
+        "reviewer": "Codex",
+        "masks": [
+          "方形",
+          "圆角",
+          "圆形"
+        ],
+        "css_px": [
+          32,
+          40,
+          64,
+          96
+        ],
+        "pixel_density": [
+          1,
+          2
+        ],
+        "visual": "核对人物简报、头部轮廓和小尺寸圆裁"
+      }
+    }
+  ]
+}

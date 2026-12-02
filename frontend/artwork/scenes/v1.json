@@ -1,0 +1,469 @@
+{
+  "version": "v1",
+  "source": "内置 ImageGen 为本项目原创生成",
+  "usage": "本项目 PC、手机 H5 和微信小程序",
+  "fallback": "#1c1426",
+  "scenes": {
+    "oracle": {
+      "use": "问签案面，左侧或下方读签，中间摇筒",
+      "fallback": "#1c1426",
+      "exports": {
+        "pc": {
+          "path": "/static/h5/studio/oracle-pc-v1.webp",
+          "pixels": [
+            1504,
+            846
+          ],
+          "bytes": 67722
+        },
+        "phone": {
+          "path": "/static/h5/studio/oracle-phone-v1.webp",
+          "pixels": [
+            750,
+            1100
+          ],
+          "bytes": 30554
+        },
+        "wechat": {
+          "path": "/pages/divination/static/studio/oracle-v1.webp",
+          "pixels": [
+            390,
+            572
+          ],
+          "bytes": 8064
+        }
+      },
+      "prompt": {
+        "pc": "An entirely EMPTY aubergine lacquered bamboo work surface in a quiet Chinese study at night. The entire broad tabletop is bare. Side light on interwoven reed grain and one small thread of folded plum fabric at the extreme right edge. No objects, no containers, no sticks, no cups, no brushes, no lanterns on the tabletop. Clean landscape 16:9 illustration-still-life background plate composed for a separate animated object. Left half dark and quiet, several warm brass highlights only on the far edge. Original realistic materials, no text.",
+        "phone": "Use case: stylized-concept. Original premium editorial still life environment, realistic materials with restrained painterly East Asian light, antique brass edges and deep night-plum/charcoal colors. 用于中文应用的装饰场景，美术中没有按钮、文字、数值、图标、人物、品牌、水印或界面。重点物件从不遮挡正文。竹签案面，黛紫漆木案上一层细哑竹纹，远角的一小段织带和几片素竹叶。前部留出平整着地点和放置单个签筒的空间。 独立手机竖向构图，竖幅2:3，约750×1100。主体细节在上半部三分之一和右侧边缘，纵向中央留出净空，下面逐渐为深紫暗面，纵构图专为手机另画。"
+      },
+      "focus": {
+        "pc": [
+          0.72,
+          0.55
+        ],
+        "phone": [
+          0.65,
+          0.32
+        ],
+        "wechat": [
+          0.65,
+          0.32
+        ]
+      }
+    },
+    "dice": {
+      "use": "星骰工具与记录，三骰停在绒面，释义在独立面板",
+      "fallback": "#1c1426",
+      "exports": {
+        "pc": {
+          "path": "/static/h5/studio/dice-pc-v1.webp",
+          "pixels": [
+            1504,
+            846
+          ],
+          "bytes": 51382
+        },
+        "phone": {
+          "path": "/static/h5/studio/dice-phone-v1.webp",
+          "pixels": [
+            750,
+            1100
+          ],
+          "bytes": 35228
+        },
+        "wechat": {
+          "path": "/pages/divination/static/studio/dice-v1.webp",
+          "pixels": [
+            390,
+            572
+          ],
+          "bytes": 8774
+        }
+      },
+      "prompt": {
+        "pc": "Use case: stylized-concept. Original premium editorial still life environment, realistic materials with restrained painterly East Asian light, antique brass edges and deep night-plum/charcoal colors. 用于中文应用的装饰场景，美术中没有按钮、文字、数值、图标、人物、品牌、水印或界面。重点物件从不遮挡正文。深茄紫天鹅绒十二面骰盘，暗金滚边，浅有压痕的软绒，边沿只在边角露出。中央留空为实时骰子。 独立桌面横向构图，16:9 landscape, wide 1600×900 quality. 视觉焦点在画面右方约72%、下方55%，左侧近一半是深色干净读字区。",
+        "phone": "Use case: stylized-concept. Original premium editorial still life environment, realistic materials with restrained painterly East Asian light, antique brass edges and deep night-plum/charcoal colors. 用于中文应用的装饰场景，美术中没有按钮、文字、数值、图标、人物、品牌、水印或界面。重点物件从不遮挡正文。深茄紫天鹅绒十二面骰盘，暗金滚边，浅有压痕的软绒，边沿只在边角露出。中央留空为实时骰子。 独立手机竖向构图，竖幅2:3，约750×1100。主体细节在上半部三分之一和右侧边缘，纵向中央留出净空，下面逐渐为深紫暗面，纵构图专为手机另画。"
+      },
+      "focus": {
+        "pc": [
+          0.72,
+          0.55
+        ],
+        "phone": [
+          0.65,
+          0.32
+        ],
+        "wechat": [
+          0.65,
+          0.32
+        ]
+      }
+    },
+    "book": {
+      "use": "答案之书与历史原句，书脊居中，文字在纸面",
+      "fallback": "#1c1426",
+      "exports": {
+        "pc": {
+          "path": "/static/h5/studio/book-pc-v1.webp",
+          "pixels": [
+            1504,
+            846
+          ],
+          "bytes": 79064
+        },
+        "phone": {
+          "path": "/static/h5/studio/book-phone-v1.webp",
+          "pixels": [
+            750,
+            1100
+          ],
+          "bytes": 53320
+        },
+        "wechat": {
+          "path": "/pages/divination/static/studio/book-v1.webp",
+          "pixels": [
+            390,
+            572
+          ],
+          "bytes": 9316
+        }
+      },
+      "prompt": {
+        "pc": "An empty antique walnut writing table in a quiet Chinese study, a small loose ribbon of dark purple cloth at the outer right edge, tactile wood and paper fiber details in dark tea browns. Broad, completely EMPTY tabletop with a clear area for later digital placement, no books of any kind, no pages, no pens or upright objects, no text. Wide landscape 16:9, original painterly realistic premium still-life background plate, left half deeply shaded, subtle purple and gold side light from right.",
+        "phone": "Use case: stylized-concept. Original premium editorial still life environment, realistic materials with restrained painterly East Asian light, antique brass edges and deep night-plum/charcoal colors. 用于中文应用的装饰场景，美术中没有按钮、文字、数值、图标、人物、品牌、水印或界面。重点物件从不遮挡正文。纸纤维与胡桃色书桌，远处是古纸叠页、仿古暗铜镇纸和暗紫布，中央平整留给应用的真实书页。 独立手机竖向构图，竖幅2:3，约750×1100。主体细节在上半部三分之一和右侧边缘，纵向中央留出净空，下面逐渐为深紫暗面，纵构图专为手机另画。"
+      },
+      "focus": {
+        "pc": [
+          0.72,
+          0.55
+        ],
+        "phone": [
+          0.65,
+          0.32
+        ],
+        "wechat": [
+          0.65,
+          0.32
+        ]
+      }
+    },
+    "mansion": {
+      "use": "星宿工作台，宿位淡纹位于互动圆盘和图例后",
+      "fallback": "#1c1426",
+      "exports": {
+        "pc": {
+          "path": "/static/h5/studio/mansion-pc-v1.webp",
+          "pixels": [
+            1504,
+            846
+          ],
+          "bytes": 88504
+        },
+        "phone": {
+          "path": "/static/h5/studio/mansion-phone-v1.webp",
+          "pixels": [
+            750,
+            1100
+          ],
+          "bytes": 42044
+        },
+        "wechat": {
+          "path": "/pages/charts/static/studio/mansion-v1.webp",
+          "pixels": [
+            390,
+            572
+          ],
+          "bytes": 8472
+        }
+      },
+      "prompt": {
+        "pc": "Use case: stylized-concept. Original premium editorial still life environment, realistic materials with restrained painterly East Asian light, antique brass edges and deep night-plum/charcoal colors. 用于中文应用的装饰场景，美术中没有按钮、文字、数值、图标、人物、品牌、水印或界面。重点物件从不遮挡正文。低饱和青墨与夜紫的中国古星图帛画，细微金粉的星点群分属不同星区，边缘淡淡地弯曲为宿位经纬，净空容纳交互圆盘；没有真实标签或文字。 独立桌面横向构图，16:9 landscape, wide 1600×900 quality. 视觉焦点在画面右方约72%、下方55%，左侧近一半是深色干净读字区。",
+        "phone": "Use case: stylized-concept. Original premium editorial still life environment, realistic materials with restrained painterly East Asian light, antique brass edges and deep night-plum/charcoal colors. 用于中文应用的装饰场景，美术中没有按钮、文字、数值、图标、人物、品牌、水印或界面。重点物件从不遮挡正文。低饱和青墨与夜紫的中国古星图帛画，细微金粉的星点群分属不同星区，边缘淡淡地弯曲为宿位经纬，净空容纳交互圆盘；没有真实标签或文字。 独立手机竖向构图，竖幅2:3，约750×1100。主体细节在上半部三分之一和右侧边缘，纵向中央留出净空，下面逐渐为深紫暗面，纵构图专为手机另画。"
+      },
+      "focus": {
+        "pc": [
+          0.72,
+          0.55
+        ],
+        "phone": [
+          0.65,
+          0.32
+        ],
+        "wechat": [
+          0.65,
+          0.32
+        ]
+      }
+    },
+    "room": {
+      "use": "AI 角色标题和开场，正文与键盘在实色区",
+      "fallback": "#1c1426",
+      "exports": {
+        "pc": {
+          "path": "/static/h5/studio/room-pc-v1.webp",
+          "pixels": [
+            1504,
+            846
+          ],
+          "bytes": 73482
+        },
+        "phone": {
+          "path": "/static/h5/studio/room-phone-v1.webp",
+          "pixels": [
+            750,
+            1100
+          ],
+          "bytes": 34516
+        },
+        "wechat": {
+          "path": "/static/mp-weixin/studio/room-v1.webp",
+          "pixels": [
+            390,
+            572
+          ],
+          "bytes": 8704
+        }
+      },
+      "prompt": {
+        "pc": "Use case: stylized-concept. Original premium editorial still life environment, realistic materials with restrained painterly East Asian light, antique brass edges and deep night-plum/charcoal colors. 用于中文应用的装饰场景，美术中没有按钮、文字、数值、图标、人物、品牌、水印或界面。重点物件从不遮挡正文。安静的中式夜间会谈书房，窗边一盏低亮度暖黄油灯，书桌上放一张无字的素笺和黛紫织物，细微的光斑，不画人。 独立桌面横向构图，16:9 landscape, wide 1600×900 quality. 视觉焦点在画面右方约72%、下方55%，左侧近一半是深色干净读字区。",
+        "phone": "Use case: stylized-concept. Original premium editorial still life environment, realistic materials with restrained painterly East Asian light, antique brass edges and deep night-plum/charcoal colors. 用于中文应用的装饰场景，美术中没有按钮、文字、数值、图标、人物、品牌、水印或界面。重点物件从不遮挡正文。安静的中式夜间会谈书房，窗边一盏低亮度暖黄油灯，书桌上放一张无字的素笺和黛紫织物，细微的光斑，不画人。 独立手机竖向构图，竖幅2:3，约750×1100。主体细节在上半部三分之一和右侧边缘，纵向中央留出净空，下面逐渐为深紫暗面，纵构图专为手机另画。"
+      },
+      "focus": {
+        "pc": [
+          0.72,
+          0.55
+        ],
+        "phone": [
+          0.65,
+          0.32
+        ],
+        "wechat": [
+          0.65,
+          0.32
+        ]
+      }
+    },
+    "paper": {
+      "use": "本人资料、手记和记录标题，正文在标题下方",
+      "fallback": "#1c1426",
+      "exports": {
+        "pc": {
+          "path": "/static/h5/studio/paper-pc-v1.webp",
+          "pixels": [
+            1504,
+            846
+          ],
+          "bytes": 64082
+        },
+        "phone": {
+          "path": "/static/h5/studio/paper-phone-v1.webp",
+          "pixels": [
+            750,
+            1100
+          ],
+          "bytes": 32828
+        },
+        "wechat": {
+          "path": "/static/mp-weixin/studio/paper-v1.webp",
+          "pixels": [
+            390,
+            572
+          ],
+          "bytes": 6906
+        }
+      },
+      "prompt": {
+        "pc": "Use case: stylized-concept. Original premium editorial still life environment, realistic materials with restrained painterly East Asian light, antique brass edges and deep night-plum/charcoal colors. 用于中文应用的装饰场景，美术中没有按钮、文字、数值、图标、人物、品牌、水印或界面。重点物件从不遮挡正文。古籍深紫手工纸近景，哑光的纤维、淡淡铜金压印的半个藏书印边框与千层纸缘，用在账户和手记的小幅软件页眉。没有文字或印章字样。 独立桌面横向构图，16:9 landscape, wide 1600×900 quality. 视觉焦点在画面右方约72%、下方55%，左侧近一半是深色干净读字区。",
+        "phone": "Use case: stylized-concept. Original premium editorial still life environment, realistic materials with restrained painterly East Asian light, antique brass edges and deep night-plum/charcoal colors. 用于中文应用的装饰场景，美术中没有按钮、文字、数值、图标、人物、品牌、水印或界面。重点物件从不遮挡正文。古籍深紫手工纸近景，哑光的纤维、淡淡铜金压印的半个藏书印边框与千层纸缘，用在账户和手记的小幅软件页眉。没有文字或印章字样。 独立手机竖向构图，竖幅2:3，约750×1100。主体细节在上半部三分之一和右侧边缘，纵向中央留出净空，下面逐渐为深紫暗面，纵构图专为手机另画。"
+      },
+      "focus": {
+        "pc": [
+          0.72,
+          0.55
+        ],
+        "phone": [
+          0.65,
+          0.32
+        ],
+        "wechat": [
+          0.65,
+          0.32
+        ]
+      }
+    }
+  },
+  "objects": {
+    "vessel": {
+      "prompt": "Use case: product-mockup. A single empty short, broad bamboo divination stick cylinder, honey bamboo slats, aged brass bands and subtle plum wood burnishing. ORIGINAL photoreal product illustration cutout RGBA transparent, square view, centered symmetrically, full silhouette. Near-frontal orthographic elevation slightly looking down so the elliptical opening is visible at the top. Cylinder low and wide, width 72% of its height. Dark hollow opening clearly defined. Smooth rim, open and utterly EMPTY, no sticks, no handles, no pedestal, no cast shadow, no decoration containing text, no hands, no ground. For layered animation.",
+      "web": {
+        "path": "/static/h5/studio/vessel-v1.webp",
+        "pixels": [
+          596,
+          700
+        ],
+        "bytes": 109486
+      },
+      "wechat": {
+        "path": "/pages/divination/static/studio/vessel-v1.webp",
+        "pixels": [
+          283,
+          332
+        ],
+        "bytes": 25342
+      }
+    },
+    "die": {
+      "prompt": "Use case: product-mockup. A single faceted twelve-faced dodecahedron astrology die, deep garnet-purple enamel and lightly worn antique brass bevels, product cutout isolated on true transparent background. One large pentagonal front/top face almost facing viewer, completely BLANK so software can put a symbol there. Small surrounding shaded facets, natural edge shine gives weight. Frontal isometric, whole object centered filling 84% square with air, no letters, glyphs, numbers, markings, shadow, logo or ground.",
+      "web": {
+        "path": "/static/h5/studio/die-v1.webp",
+        "pixels": [
+          681,
+          700
+        ],
+        "bytes": 84318
+      },
+      "wechat": {
+        "path": "/pages/divination/static/studio/die-v1.webp",
+        "pixels": [
+          323,
+          332
+        ],
+        "bytes": 23212
+      }
+    },
+    "volume": {
+      "prompt": "Use case: product-mockup. Isolated fully OPEN hardcover book with two blank ivory mellow parchment pages, visible layered gilt paper edges, antique plum leather cover, a subtle centre vertical dark binding behind the fold. Viewed from directly overhead, spine exactly vertical in the middle and nearly parallel page edges, all four corners visible, 3:2 horizontal. An original tactile editorial object for animated turning pages. True transparent background, no hands, words, symbols, buttons or cast shadow.",
+      "web": {
+        "path": "/static/h5/studio/volume-v1.webp",
+        "pixels": [
+          700,
+          473
+        ],
+        "bytes": 46034
+      },
+      "wechat": {
+        "path": "/pages/divination/static/studio/volume-v1.webp",
+        "pixels": [
+          332,
+          224
+        ],
+        "bytes": 11938
+      }
+    }
+  },
+  "season_headers": {
+    "spring": {
+      "prompt": "Use case: stylized-concept. Original premium editorial still life environment, realistic materials with restrained painterly East Asian light, antique brass edges and deep night-plum/charcoal colors. 用于中文应用的装饰场景，美术中没有按钮、文字、数值、图标、人物、品牌、水印或界面。重点物件从不遮挡正文。春季新生的青竹细叶与初开的玉兰，用于真实节气内容的窄幅页眉小插画。宽幅3:2横向小景，柔和绢本设色，主体集中右半，左半深紫暗部，适合缩到160像素，无文字。",
+      "web": {
+        "path": "/static/h5/studio/spring-v1.webp",
+        "pixels": [
+          460,
+          216
+        ],
+        "bytes": 8996
+      },
+      "wechat": {
+        "path": "/pages/today/static/studio/spring-v1.webp",
+        "pixels": [
+          260,
+          122
+        ],
+        "bytes": 3124
+      }
+    },
+    "summer": {
+      "prompt": "Use case: stylized-concept. Original premium editorial still life environment, realistic materials with restrained painterly East Asian light, antique brass edges and deep night-plum/charcoal colors. 用于中文应用的装饰场景，美术中没有按钮、文字、数值、图标、人物、品牌、水印或界面。重点物件从不遮挡正文。夏日荷塘一隅，深绿荷叶与一朵含苞莲花，用于真实节气内容的窄幅页眉小插画。宽幅3:2横向小景，柔和绢本设色，主体集中右半，左半深紫暗部，适合缩到160像素，无文字。",
+      "web": {
+        "path": "/static/h5/studio/summer-v1.webp",
+        "pixels": [
+          460,
+          216
+        ],
+        "bytes": 5402
+      },
+      "wechat": {
+        "path": "/pages/today/static/studio/summer-v1.webp",
+        "pixels": [
+          260,
+          122
+        ],
+        "bytes": 1812
+      }
+    },
+    "autumn": {
+      "prompt": "Use case: stylized-concept. Original premium editorial still life environment, realistic materials with restrained painterly East Asian light, antique brass edges and deep night-plum/charcoal colors. 用于中文应用的装饰场景，美术中没有按钮、文字、数值、图标、人物、品牌、水印或界面。重点物件从不遮挡正文。秋日暖金色的银杏叶与三两枚落籽，用于真实节气内容的窄幅页眉小插画。宽幅3:2横向小景，柔和绢本设色，主体集中右半，左半深紫暗部，适合缩到160像素，无文字。",
+      "web": {
+        "path": "/static/h5/studio/autumn-v1.webp",
+        "pixels": [
+          460,
+          216
+        ],
+        "bytes": 8032
+      },
+      "wechat": {
+        "path": "/pages/today/static/studio/autumn-v1.webp",
+        "pixels": [
+          260,
+          122
+        ],
+        "bytes": 2836
+      }
+    },
+    "winter": {
+      "prompt": "Use case: stylized-concept. Original premium editorial still life environment, realistic materials with restrained painterly East Asian light, antique brass edges and deep night-plum/charcoal colors. 用于中文应用的装饰场景，美术中没有按钮、文字、数值、图标、人物、品牌、水印或界面。重点物件从不遮挡正文。冬日薄雪压在梅花细枝上，少许暗红花苞，用于真实节气内容的窄幅页眉小插画。宽幅3:2横向小景，柔和绢本设色，主体集中右半，左半深紫暗部，适合缩到160像素，无文字。",
+      "web": {
+        "path": "/static/h5/studio/winter-v1.webp",
+        "pixels": [
+          460,
+          216
+        ],
+        "bytes": 6896
+      },
+      "wechat": {
+        "path": "/pages/today/static/studio/winter-v1.webp",
+        "pixels": [
+          260,
+          122
+        ],
+        "bytes": 2386
+      }
+    }
+  },
+  "retained": {
+    "首页/探索/认证": "原有独立横竖主图",
+    "塔罗/六爻/八字/紫微/西洋星盘": "原有场景及读字实底",
+    "梦境/性格/许愿": "原有专题场景",
+    "手相/面相": "原有独立人体示意与可操作的位置标签",
+    "报告/社区/权益": "原有主题封面、绸纹、雾纹与商品图"
+  },
+  "package_bytes": {
+    "before_15_1": {
+      "主包": 1656261,
+      "pages/today": 122222,
+      "pages/security": 18403,
+      "pages/charts": 630153,
+      "pages/divination": 1128252,
+      "pages/social": 155623,
+      "pages/commerce": 342427
+    },
+    "after_15_1": {
+      "主包": 1683208,
+      "pages/today": 133438,
+      "pages/security": 18403,
+      "pages/charts": 638909,
+      "pages/divination": 1215970,
+      "pages/social": 155623,
+      "pages/commerce": 342427
+    },
+    "final_15_3": {
+      "主包": 1693950,
+      "pages/today": 133752,
+      "pages/security": 18403,
+      "pages/charts": 638909,
+      "pages/divination": 1222358,
+      "pages/social": 155623,
+      "pages/commerce": 342567
+    }
+  }
+}

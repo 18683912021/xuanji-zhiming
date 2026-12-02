@@ -2,9 +2,12 @@
 import { computed, toRef } from 'vue'
 import { readings } from '../../features/divination/records'
 import TarotBackdrop from '../../features/divination/TarotBackdrop.vue'
+import SceneImage from '../../components/SceneImage.vue'
 import AppShell from '../../components/AppShell.vue'
 import { findConcern } from '../../features/catalog/concerns'
 import AccountPanel from '../../features/account/AccountPanel.vue'
+import { account } from '../../features/account/state'
+import { identity } from '../../shared/api'
 import RecordsPanel from '../../features/account/RecordsPanel.vue'
 import JournalPanel from '../../features/account/JournalPanel.vue'
 import SharePanel from '../../features/account/SharePanel.vue'
@@ -14,7 +17,7 @@ import { chartAfterProfile } from '../../features/account/profileFlow'
 import { destination, type Query } from '../../shared/navigation'
 import { resultExample, resultReturn } from '../../features/divination/resultSummary'
 
-const props = withDefaults(defineProps<{ query?: Query; entering?: boolean; scrollTop?: number }>(), { query: () => ({}), entering: true })
+const props = withDefaults(defineProps<{ query?: Query; entering?: boolean; scrollTop?: number; appearance?: number }>(), { query: () => ({}), entering: true })
 const query = toRef(props, 'query')
 const accountPages: Record<string, string> = {
   index: '我的',
@@ -67,21 +70,32 @@ const returnLabel = computed(() => {
 const tarotResult = computed(() => view.value === 'result' && (example.value === 'tarot' || readings.state.value.some(
   item => item.id === query.value.id && (item.kind === 'tarot' || item.kind === 'daily'),
 )))
+const resultScene = computed(() => {
+  if (view.value !== 'result') return
+  const kind = readings.state.value.find(item => item.id === query.value.id)?.kind
+  if (kind === 'oracle' || kind === 'book' || kind === 'dice' || kind === 'liuyao' || kind === 'bazi' || kind === 'ziwei') return kind
+  if (kind === 'astro') return 'natal'
+})
 </script>
 <template>
   <AppShell
     section="account"
     :back-label="returnLabel"
     :back-to="chartReturn || eventReturn || resultParent || (view === 'share' ? destination('home') : destination('account', parentView))"
+    :heading-scene="['index','profiles','public-edit','records','favorites','journal','journal-entry','journal-edit'].includes(view) ? 'paper' : undefined"
     :entering="entering"
     :title="view === 'records' && query.kind === 'bazi-study' && query.chapter === 'relations' ? '八字合盘记录' : view === 'result' && example ? '公开示例' : tarotResult ? '塔罗解读' : view === 'profile-edit' && !query.id ? '新增出生档案' : accountPages[view] || recordsPages[view]"
     :detail="view !== 'index'"
   >
-    <template v-if="tarotResult" #backdrop><TarotBackdrop /></template>
-    <AccountPanel v-if="Object.prototype.hasOwnProperty.call(accountPages, view)" :key="view + (query.id || '')" :view="view" :query="query" />
+    <template v-if="tarotResult || resultScene" #backdrop><TarotBackdrop v-if="tarotResult" /><view v-else-if="resultScene" class="saved-scene"><SceneImage :scene="resultScene" /></view></template>
+    <AccountPanel v-if="Object.prototype.hasOwnProperty.call(accountPages, view)" :key="[view, query.id, identity?.id || account.state.value?.identity].join('/')" :view="view" :query="query" :entering="entering" :appearance="appearance" />
     <JournalPanel v-else-if="view.startsWith('journal')" :key="view + (query.id || '')" :view="view" :query="query" />
-    <SharePanel v-else-if="['shares', 'share', 'share-preview'].includes(view)" :key="view + (query.id || query.report || '')" :view="view" :query="query" />
+    <SharePanel :appearance="appearance" v-else-if="['shares', 'share', 'share-preview'].includes(view)" :key="view + (query.id || query.report || '')" :view="view" :query="query" />
     <CalendarEventsPanel v-else-if="view === 'events' || view === 'event-edit'" :key="view + (query.id || '')" :view="view" :query="query" />
     <RecordsPanel v-else :key="[view, query.id, example, query.evidence, query.chapter, query.fact].join(':')" :view="view" :query="query" :scroll-top="scrollTop" />
   </AppShell>
 </template>
+
+<style scoped>
+.saved-scene { height:100%; background:#160f20; opacity:.42; }
+</style>

@@ -1,3 +1,4 @@
+import type { Situation } from './situation'
 import { localStore } from '../../shared/storage'
 import { accountStore, live } from '../../shared/api'
 import type { CastMethod, CoinRound, Yao } from './liuyao'
@@ -14,7 +15,10 @@ export const divinationDrafts = accountStore<Partial<Record<DivinationKind, {
 
 export const tarotDraft = accountStore<{
   drawId: string; spread: string; topic: string; question: string; choices?: [string, string]; started?: boolean
+  situation?: Situation
   criterion?: string
+  localDeck?: Pick<DrawnCard, 'index' | 'reversed'>[]
+  localResultId?: string
   picks: { slot: number; card: DrawnCard }[]; updatedAt?: string
 } | null>('tarot-draft', null)
 
@@ -25,6 +29,7 @@ export const liuyaoDraft = localStore('liuyao-draft', {
 })
 
 export interface LiuyaoDraft {
+  situation?: Situation
   question: string
   method: CastMethod
   rounds: { value: Yao; coins?: CoinRound }[]
@@ -75,6 +80,7 @@ export function continuableDrafts(day = dailyTarotDay.value) {
     if (kind === 'bazi-study' || kind === 'daily' || kind === 'match-astro') return []
     if (kind === 'tarot') {
       const draft = tarotDraft.state.value
+      if (draft?.localResultId) return []
       if (!draft?.started && !draft?.picks.length && !draft?.question.trim() && !draft?.choices?.some(Boolean) && !draft?.criterion) return []
       return [{ ...base, status: draft.picks.length ? '已选 ' + draft.picks.length + ' 张牌' : '未完成草稿', time: draft.updatedAt || '', submitted: false }]
     }

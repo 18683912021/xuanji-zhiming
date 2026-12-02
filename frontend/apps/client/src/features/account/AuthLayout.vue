@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import AppIcon from '../../components/AppIcon.vue'
 import NavLink from '../../components/NavLink.vue'
+import ActionConfirmation from '../../components/ActionConfirmation.vue'
 import SceneImage from '../../components/SceneImage.vue'
 import { scenes } from '../../shared/artwork'
 import { destination } from '../../shared/navigation'
@@ -54,6 +55,7 @@ if (capsule.top > 0) {
         <slot />
       </view>
     </view>
+    <ActionConfirmation />
   </view>
 </template>
 

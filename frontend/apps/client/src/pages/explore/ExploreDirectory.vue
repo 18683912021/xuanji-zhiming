@@ -76,6 +76,14 @@ const hasTopics = computed(() => showTopics.value && matchingTopics(search.value
 const suggestions = ['跳槽', '生日', '今天']
 const counts = computed(() => Object.fromEntries(collections.value.map(category => [category.id, allMatches.value.filter(item => item.collection === category.id).length])))
 
+const examples = [
+  { category: 'bazi', label: '看例盘里的 2027 年交运', to: destination('charts', 'bazi', { sample: '1', chapter: 'annual', year: '2027' }) },
+  { category: 'tarot', label: '读星星正位的朋友关系例牌', to: destination('account', 'result', { sample: 'tarot' }) },
+  { category: 'divination', label: '读家人之贲的财物例卦', to: destination('divination', 'liuyao', { example: '1' }) },
+  { category: 'astrology', label: '试读公开本命盘', to: destination('charts', 'astro', { sample: '1' }) },
+  { category: 'eastern', label: '试读紫微子时例盘', to: destination('charts', 'ziwei', { sample: 'rat' }) },
+]
+const activeExample = computed(() => !words.value.length && examples.find(item => item.category === activeCollection.value))
 const sampleTemplate = ref<ReportTemplate>()
 const reportDirectory = computed(() => activeCollection.value === 'reports')
 watch(reportDirectory, async (active, _old, onCleanup) => {
@@ -237,6 +245,8 @@ function suggest(value: string) {
           </view>
           <view class="explore-body stack">
             <text v-if="!matchingAvailable && (view === 'relationships' || (collection?.id || filter) === 'connections')" class="notice">心动和同生日匹配当前暂停开放。</text>
+            <NavLink v-if="activeExample" class="link" :to="activeExample.to"
+              @tap="remember('#' + urlFor(activeExample.to))">{{ activeExample.label }}</NavLink>
             <NavLink v-if="reportDirectory && !words.length && sampleTemplate" class="panel stack explore-report" :to="destination('ai', 'preview', { id: sampleTemplate.id, source: reportSource?.id, topic: sampleTemplate.topic || undefined })">
               <text class="explore-tool-name">{{ sampleTemplate.name }}</text>
               <text>样例 · {{ sampleTemplate.sample_summary }}</text>

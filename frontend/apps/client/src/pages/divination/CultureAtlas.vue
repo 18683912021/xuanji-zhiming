@@ -1,9 +1,12 @@
 <script setup lang="ts">
+import CopyButton from '../../components/CopyButton.vue'
 import { computed, getCurrentInstance, nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue'
+import InterpretationPanel from '../../features/divination/InterpretationPanel.vue'
+import { atlasInterpretation } from '../../features/divination/privateInterpretation'
 import DetailDialog from '../../components/DetailDialog.vue'
 import NavLink from '../../components/NavLink.vue'
 import { destination } from '../../shared/navigation'
-import { cultureAtlas, type AtlasKind } from './cultureCatalog'
+import { cultureAtlas, type AtlasKind } from '../../features/divination/cultureCatalog'
 import type { LocalPhoto } from './photoInput'
 // #ifdef H5
 import { browserPhoto, selectBrowserPhoto, takeBrowserPhoto } from './photoInput'
@@ -91,9 +94,6 @@ function placeMark(event: Event) {
   }).exec()
 }
 
-function copySource(url: string) {
-  uni.setClipboardData({ data: url })
-}
 
 function discard() {
   photo.value?.release()
@@ -349,11 +349,11 @@ onMounted(() => {
         <view class="atlas-map">
           <image class="atlas-art" :src="art" mode="aspectFit" role="img" :alt="atlas.subject + '位置示意'"
             :aria-label="atlas.subject + '位置示意，下方可按部位名称查看'" lazy-load />
-          <button v-for="entry in atlas.entries" :key="entry.id" class="atlas-marker"
+          <button v-for="(entry, index) in atlas.entries" :key="entry.id" class="atlas-marker"
             :class="{ selected: selected?.id === entry.id }" :style="{ left: entry.x + '%', top: entry.y + '%' }"
             :aria-label="entry.name" :aria-pressed="selected?.id === entry.id" aria-haspopup="dialog"
             @tap="openPart(entry.id)" @keydown.enter.prevent="openPart(entry.id)" @keydown.space.prevent="openPart(entry.id)">
-            <view class="atlas-dot" aria-hidden="true" />
+            <text class="atlas-dot atlas-number" aria-hidden="true">{{ index + 1 }}</text>
           </button>
         </view>
         <text class="muted small">原创位置示意 · 点选标记查看术语</text>
@@ -362,10 +362,10 @@ onMounted(() => {
       <view class="panel stack atlas-reading">
         <text class="panel-head">按部位查术语</text>
         <view class="atlas-parts" aria-label="可见位置">
-          <button v-for="entry in atlas.entries" :key="entry.id" class="row-link atlas-part"
+          <button v-for="(entry, index) in atlas.entries" :key="entry.id" class="row-link atlas-part"
             :class="{ selected: selected?.id === entry.id }" :aria-pressed="selected?.id === entry.id"
             aria-haspopup="dialog" @tap="openPart(entry.id)" @keydown.enter.prevent="openPart(entry.id)" @keydown.space.prevent="openPart(entry.id)">
-            <text>{{ entry.name }}</text><text class="gold small">{{ entry.term }}</text>
+            <text>{{ index + 1 }} · {{ entry.name }}</text><text class="gold small">{{ entry.term }}</text>
           </button>
         </view>
       </view>
@@ -377,12 +377,13 @@ onMounted(() => {
         <text class="atlas-term">{{ selected.term }}</text>
         <text>{{ selected.place }}</text>
         <text class="muted">{{ selected.detail }}</text>
+        <InterpretationPanel :document="atlasInterpretation(kind, selected.id)" button-only label="对照部位与出处" />
         <!-- #ifdef H5 -->
         <a class="link" :href="selected.source.url" target="_blank" rel="noopener noreferrer">{{ selected.source.title }}</a>
         <!-- #endif -->
         <!-- #ifdef MP-WEIXIN -->
         <text class="muted small">{{ selected.source.title }}</text>
-        <button class="link" @tap="copySource(selected.source.url)">复制出处链接</button>
+        <CopyButton :value="selected.source.url" label="复制出处链接" />
         <!-- #endif -->
       </view>
     </DetailDialog>
@@ -413,7 +414,7 @@ onMounted(() => {
       <text v-if="status" class="notice photo-status" role="status">{{ status }}</text>
       <view v-if="sample" class="photo-grid photo-example">
         <view class="photo-frame">
-          <image :src="art" mode="aspectFit" :aria-label="atlas.subject + '构图示例'" />
+          <image class="photo-preview" :src="art" mode="aspectFit" :aria-label="atlas.subject + '构图示例'" />
           <view class="photo-guide" aria-hidden="true" />
         </view>
         <view class="stack">
@@ -436,7 +437,7 @@ onMounted(() => {
       <view v-if="photo && !cameraOpen" class="photo-grid photo-result">
         <view class="stack">
           <view id="culture-photo-frame" class="photo-frame" :class="{ 'is-marking': marking }" @tap="placeMark">
-            <image class="private-photo" :src="photo.src" :style="previewStyle" mode="aspectFit" aria-label="本机照片预览" />
+            <image class="photo-preview private-photo" :src="photo.src" :style="previewStyle" mode="aspectFit" aria-label="本机照片预览" />
             <view class="photo-guide" aria-hidden="true" />
             <text v-for="mark in visibleMarks" :key="mark.id" class="photo-mark" :style="mark.style">{{ mark.name }}</text>
           </view>
@@ -469,7 +470,7 @@ onMounted(() => {
         <button class="btn zoom-toggle" :aria-pressed="enlarged" @tap="enlarged = !enlarged">{{ enlarged ? '恢复原比例' : '继续放大' }}</button>
         <scroll-view scroll-x scroll-y class="photo-zoom" :show-scrollbar="false">
           <view class="photo-frame zoom-frame" :class="{ enlarged }">
-            <image :src="photo.src" :style="previewStyle" mode="aspectFit" aria-label="本机照片放大预览" />
+            <image class="photo-preview" :src="photo.src" :style="previewStyle" mode="aspectFit" aria-label="本机照片放大预览" />
             <text v-for="mark in visibleMarks" :key="mark.id" class="photo-mark" :style="mark.style">{{ mark.name }}</text>
           </view>
         </scroll-view>
@@ -499,8 +500,10 @@ onMounted(() => {
 .photo-intro { max-width:570px; gap:7px; }
 .photo-grid { display:grid; grid-template-columns:minmax(180px,340px) minmax(0,1fr); gap:14px; align-items:start; }
 .photo-frame { position:relative; aspect-ratio:1; max-width:340px; overflow:hidden; background:#160e22; border:1px solid #8a6a5380; border-radius:8px; }
-.photo-frame image,.camera-host { width:100%; height:100%; display:block; }
+.photo-preview,.camera-host { width:100%; height:100%; display:block; }
+/* #ifdef H5 */
 .camera-host :deep(video) { display:block; width:100%; height:100%; object-fit:contain; }
+/* #endif */
 .photo-guide { position:absolute; inset:11%; border:1px dashed #ffe0a4bb; border-radius:14px; pointer-events:none; }
 .photo-frame.is-marking { cursor:crosshair; border-color:#ffe0a0; }
 .photo-mark { position:absolute; transform:translate(-50%,-50%); padding:3px 6px; font-size:12px; color:#ffedbc; background:#271a30ed; border:1px solid #f6d487; border-radius:5px; pointer-events:none; white-space:nowrap; }
@@ -519,4 +522,8 @@ onMounted(() => {
   .photo-frame { width:100%; }
   .photo-actions { width:100%; }
 }
+</style>
+
+<style scoped>
+.atlas-marker .atlas-number { display:grid; place-items:center; width:18px; height:18px; color:#211528; background:#e3c48d; font:700 11px/1 sans-serif; }
 </style>

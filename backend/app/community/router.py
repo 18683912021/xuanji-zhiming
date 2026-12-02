@@ -8,6 +8,7 @@ from sqlalchemy.dialects.mysql import insert
 from sqlalchemy.orm import aliased
 
 from app.accounts.auth import Member, OptionalIdentity
+from app.accounts.avatars import avatar_row
 from app.community.access import lock_accounts, profile_card, public_row, viewer_id, visible_profile
 from app.community.models import (
     CommunityPost,
@@ -45,9 +46,10 @@ def no_store(response: Response) -> None:
 
 async def profile_owner(db: DbSession, account: Member) -> OwnProfile:
     row = await db.get(CommunityProfile, account.id)
+    avatar = (await avatar_row(db, account.id)).reference(private=True)
     if not row:
-        return OwnProfile(account_id=account.id)
-    return OwnProfile(account_id=account.id, suspended=row.suspended, **row.settings)
+        return OwnProfile(account_id=account.id, avatar=avatar)
+    return OwnProfile(account_id=account.id, suspended=row.suspended, **{**row.settings, "avatar": avatar})
 
 
 @router.get("/me/profile")
@@ -63,7 +65,17 @@ async def put_settings(payload: ProfileSettings, db: DbSession, account: Member)
     if row is None:
         row = CommunityProfile(account_id=account.id, settings={})
         db.add(row)
-    row.settings = payload.model_dump()
+    settings = payload.model_dump()
+    for field in ("gender", "show_gender"):
+        if field not in payload.model_fields_set and field in row.settings:
+            settings[field] = row.settings[field]
+    # Earlier clients edit the legacy symbol here. A modern avatar is versioned independently.
+    avatar = await avatar_row(db, account.id)
+    if avatar.version == 0 and "avatar" in payload.model_fields_set:
+        avatar.asset = avatar.legacy_id = payload.avatar
+        db.add(avatar)
+    settings["avatar"] = avatar.legacy_id
+    row.settings = settings
     row.enabled = payload.enabled
     row.birthday = payload.birthday if payload.show_birthday else None
     row.sign = payload.sign if payload.show_sign else None

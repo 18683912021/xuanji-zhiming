@@ -1,75 +1,71 @@
 // #ifdef H5
-let active: { release: () => Promise<void>; dismiss: () => boolean } | undefined
-let nextId = 0
-let pendingRelease: Promise<void> | undefined
+interface ModalEntry {
+  id: number
+  url: string
+  dismiss: () => boolean
+  removed?: boolean
+  finish?: () => void
+  unwinding?: Promise<void>
+}
+const stack: ModalEntry[] = []
+let sequence = 0
 
-export function trackModalHistory(dismiss: () => boolean) {
-  const parent = location.href
-  const id = ++nextId
-  let below: typeof active
-  let unwind: Promise<void> | undefined
-  let finish: (() => void) | undefined
-  let closed = false
-
-  function unregister() {
+function pushMarker(entry: ModalEntry) {
+  history.pushState({ ...history.state, xuanjiModal: entry.id }, '', entry.url)
+}
+function popEntry(entry: ModalEntry) {
+  stack.pop()
+  entry.finish?.()
+  const parent = stack.at(-1)
+  if (parent?.removed) void release(parent)
+  if (!parent) window.removeEventListener('popstate', onPop, true)
+}
+function onPop(event: PopStateEvent) {
+  const top = stack.at(-1)
+  if (!top) return
+  if (location.href !== top.url) {
+    while (stack.length) stack.pop()?.finish?.()
     window.removeEventListener('popstate', onPop, true)
-    if (active === modal) active = below
+    return
   }
-
-  function onPop(event: PopStateEvent) {
-    if (active !== modal) return
-    // A modal history entry shares the underlying route's URL.
-    if (location.href === parent) event.stopImmediatePropagation()
-    unregister()
-    if (finish) {
-      finish()
-    } else if (!dismiss() && location.href === parent) {
-      register()
-    }
-  }
-
-  const modal = {
-    dismiss,
-    release() {
-      if (unwind) return unwind
-      if (history.state?.xuanjiModal !== id) {
-        unregister()
-        return Promise.resolve()
-      }
-      unwind = new Promise<void>(resolve => { finish = resolve })
-      pendingRelease = unwind
-      void unwind.then(() => {
-        if (pendingRelease === unwind) pendingRelease = undefined
-      })
-      history.back()
-      return unwind
-    },
-  }
-
-  function register() {
-    if (closed || location.href !== parent) return
-    below = active
-    history.pushState({ ...history.state, xuanjiModal: id }, '', parent)
-    active = modal
-    window.addEventListener('popstate', onPop, true)
-  }
-
-  if (pendingRelease) void pendingRelease.then(register)
-  else register()
-
-  return () => {
-    closed = true
-    return modal.release()
+  event.stopImmediatePropagation()
+  if (top.unwinding) popEntry(top)
+  else {
+    // Keep the route guarded through a dirty-form prompt and the exit animation.
+    pushMarker(top)
+    top.dismiss()
   }
 }
-
+function release(entry: ModalEntry): Promise<void> {
+  entry.removed = true
+  if (stack.at(-1) !== entry) return Promise.resolve()
+  if (entry.unwinding) return entry.unwinding
+  if (history.state?.xuanjiModal !== entry.id) {
+    popEntry(entry)
+    return Promise.resolve()
+  }
+  entry.unwinding = new Promise<void>(resolve => { entry.finish = resolve })
+  history.back()
+  return entry.unwinding
+}
+export function trackModalHistory(dismiss: () => boolean) {
+  const entry: ModalEntry = { id: ++sequence, url: location.href, dismiss }
+  async function register() {
+    while (stack.at(-1)?.unwinding) await stack.at(-1)!.unwinding
+    if (entry.removed || location.href !== entry.url) return
+    if (!stack.length) window.addEventListener('popstate', onPop, true)
+    stack.push(entry)
+    pushMarker(entry)
+  }
+  void register()
+  return () => release(entry)
+}
 export async function releaseModalHistory() {
-  while (active) await active.release()
+  while (stack.length) await release(stack.at(-1)!)
 }
-
 export function dismissCurrentModal() {
-  if (!active) return false
-  active.dismiss()
-  return true
+  const top = stack.at(-1)
+  if (top) top.dismiss()
+  return Boolean(top)
 }
 // #endif

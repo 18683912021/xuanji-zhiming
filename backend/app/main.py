@@ -10,11 +10,13 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
 from app.accounts.auth import provision_development_admin
+from app.accounts.avatars import router as avatar_router
 from app.accounts.calendar_events import router as events_router
 from app.accounts.favorites import router as favorites_router
 from app.accounts.router import private
 from app.accounts.router import router as auth_router
 from app.accounts.wishes import router as wish_router
+from app.accounts.wishes import wall_router
 from app.agent.router import router as agent_router
 from app.agent.workflow import build_agent, make_client
 from app.benefits.router import router as benefits_router
@@ -95,11 +97,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     for router in (
         auth_router,
+        avatar_router,
         commerce_router,
         private,
         favorites_router,
         events_router,
         wish_router,
+        wall_router,
         benefits_router,
         social_router,
         community_router,

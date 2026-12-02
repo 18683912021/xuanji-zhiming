@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import InterpretationPanel from '../../features/divination/InterpretationPanel.vue'
+import { studyInterpretation } from '../../features/charts/studyInterpretation'
 import { computed, ref } from 'vue'
 import BaziBoard from '../../features/charts/BaziBoard.vue'
 import BaziPicker from './BaziPicker.vue'
@@ -7,7 +9,7 @@ import { pillarKeys, projectBazi } from '../../features/charts/bazi'
 import { placePrecision } from '../../features/charts/chartBirth'
 import { topics, type Insight, type Study } from '../../features/charts/study'
 
-const props = defineProps<{ result: Study; topic: string; detailed: boolean; sample?: boolean; editable?: boolean }>()
+const props = defineProps<{ result: Study; readingId?: string; topic: string; detailed: boolean; sample?: boolean; editable?: boolean }>()
 defineEmits<{ inspect: [Insight]; topic: [string]; year: [number]; cycle: [string]; edit: []; 'toggle-detail': [] }>()
 const fullTimeline = ref(false)
 const member = computed(() => props.result.members[0]!)
@@ -53,6 +55,23 @@ const yearOptions = computed(() => {
       })).reverse()
     : []
 })
+const draftYear = ref('')
+const decadeOf = (year: string) => year.slice(0, -1) + '0'
+const yearColumns = computed(() => {
+  const decade = decadeOf(draftYear.value)
+  const decades = [...new Set(yearOptions.value.map(option => decadeOf(option.value)))]
+  return [
+    { label: '年代', value: decade, options: decades.map(value => ({ value, label: value + ' 年代' })) },
+    { label: '年份', value: draftYear.value, options: yearOptions.value.filter(option => decadeOf(option.value) === decade) },
+  ]
+})
+function pickYear(column: number, value: string) {
+  if (column === 1) draftYear.value = value
+  else if (decadeOf(draftYear.value) !== value) {
+    const choices = yearOptions.value.filter(option => decadeOf(option.value) === value)
+    draftYear.value = (choices.find(option => option.value.endsWith(draftYear.value.slice(-1))) || choices[0])!.value
+  }
+}
 function relevant(cards: Insight[]) {
   if (!props.topic) return cards
   const selected = cards.filter((c) => c.id === props.topic || c.id.endsWith('-' + props.topic))
@@ -77,7 +96,7 @@ const precisionNotice = computed(() => {
     return '时辰待补，' + (known.value ? '目前可看 ' + known.value + ' 柱。' : '需要确认出生时段后才能定柱。')
   }
   if (missing.value) return missing.value + '跨越计算边界，目前可看 ' + known.value + ' 柱。'
-  if (props.result.chapter === 'decade' && chart.value.major_cycles?.status === 'need_gender') return '补充性别后可确定大运顺逆。'
+  if (props.result.chapter === 'decade' && chart.value.major_cycles?.status === 'need_gender') return '可在「档案与设置 → 计算口径」选择本次男命或女命以确定大运顺逆，也可先看已确定的柱。'
   return ''
 })
 const candidates = computed(() =>
@@ -90,8 +109,15 @@ const candidates = computed(() =>
       .join(' · '),
   })),
 )
+const guide = computed(() => {
+  const r = props.result
+  const featured = r.chapter === 'annual' ? r.segments.flatMap(s => relevant(s.cards).slice(0,1)) :
+    r.chapter === 'decade' ? [...r.cards, ...(r.next_period?.start !== r.period?.start ? [r.next_insight] : [])] : relevant(r.cards)
+  return studyInterpretation(r, [featured[0] || mainInsight.value, ...featured.slice(1)], props.readingId || '', props.sample)
+})
 </script>
 <template>
+  <text v-if="member.gender_source === 'this_reading'" class="notice">{{ member.name }} 本盘采用{{ chart.birth_gender === 'female' ? '女命' : '男命' }}起运。保存时档案性别为{{ member.profile_gender }}。</text>
   <view class="personal-result" :class="{ 'with-detail': detailed }">
     <view class="section-head">
       <text class="kicker">{{ sample ? '公开示例 · ' : '' }}{{ member.name }}</text>
@@ -102,6 +128,7 @@ const candidates = computed(() =>
         <text class="brief-title">{{ mainInsight.title }}</text>
         <text>{{ mainInsight.text }}</text>
         <text class="brief-advice">{{ mainInsight.advice }}</text>
+        <InterpretationPanel v-if="guide" :document="guide" button-only :label="result.chapter === 'annual' ? '按这一年的交运分段深入看' : result.chapter === 'decade' ? '对照当前与下一步大运' : '结合原局深入看'" />
         <view class="brief-actions">
           <button class="minor" role="button" tabindex="0" aria-haspopup="dialog" @tap="$emit('inspect', mainInsight)"
             @keydown.enter.prevent="$emit('inspect', mainInsight)" @keydown.space.prevent="$emit('inspect', mainInsight)">查看本段依据</button>
@@ -188,9 +215,8 @@ const candidates = computed(() =>
       <BaziPicker
         label="选择流年"
         :display="result.year + ' 年'"
-        :options="yearOptions"
-        :value="String(result.year)"
-        @update:model-value="$emit('year', Number($event))"
+        :columns="yearColumns" @open="draftYear = String(result.year)" @pick="pickYear"
+        @confirm="$emit('year', Number(draftYear))"
       />
       <button
         class="minor next-year"

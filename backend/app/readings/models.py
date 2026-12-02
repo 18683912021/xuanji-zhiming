@@ -28,6 +28,14 @@ class Reading(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
 
 
+class ReadingInterpretation(Base):
+    __tablename__ = "reading_interpretations"
+
+    reading_id: Mapped[UUID] = mapped_column(ForeignKey("readings.id", ondelete="CASCADE"), primary_key=True)
+    cache_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    document: Mapped[dict] = mapped_column(JSON)
+
+
 class ReadingShare(Base):
     __tablename__ = "reading_shares"
 

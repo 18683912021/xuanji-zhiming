@@ -6,7 +6,8 @@ import { apiMessage, identity } from '../../shared/api'
 import { back, destination, go, toast, type Destination } from '../../shared/navigation'
 import { signById, signs } from '../../features/catalog/zodiac'
 import CommunityAvatar from '../../features/social/CommunityAvatar.vue'
-import { avatarOptions, publicPreview, putCommunity, type OwnProfile } from '../../features/social/community'
+import AvatarPicker from '../../features/account/AvatarPicker.vue'
+import { publicPreview, putCommunity, type OwnProfile } from '../../features/social/community'
 
 const props = defineProps<{ original: OwnProfile; birthdaySetup?: boolean; returnTo?: Destination }>()
 const emit = defineEmits<{ saved: []; cancel: [] }>()
@@ -48,6 +49,7 @@ async function save() {
     error.value = '请选择要公开的生日月日，或关闭此字段。'
     return
   }
+  if (draft.value.show_gender && !draft.value.gender) { error.value = '请选择本人性别，或关闭公开。'; return }
   error.value = ''
   saving.value = true
   try {
@@ -75,6 +77,7 @@ async function save() {
         <view class="chips">
           <text v-if="preview.sign" class="gold">{{ signById(preview.sign).name }}</text>
           <text v-if="preview.birthday" class="gold">生日 {{ preview.birthday }}</text>
+          <text v-if="preview.gender" class="gold">性别 {{ preview.gender }}</text>
           <text v-if="preview.personality" class="gold">{{ preview.personality }}</text>
         </view>
       </template>
@@ -96,10 +99,7 @@ async function save() {
       <view class="profile-field stack">
         <view class="switch-row"><text class="field-label">公开头像</text>
           <AppSwitch label="公开头像" :checked="draft.show_avatar" @change="draft.show_avatar = $event" /></view>
-        <view class="chips avatar-options">
-          <button v-for="option in avatarOptions" :key="option.id" class="chip" :class="{selected:draft.avatar === option.id}"
-            :aria-pressed="draft.avatar === option.id" @tap="draft.avatar = option.id">{{ option.title }}</button>
-        </view>
+        <AvatarPicker compact @saved="draft.avatar = $event" />
       </view>
       <view class="profile-field stack">
         <view class="switch-row"><text class="field-label">公开签名</text>
@@ -119,6 +119,13 @@ async function save() {
           <SelectField v-model="month" label="月份" :options="dateOptions(12, ' 月')" />
           <SelectField v-model="day" label="日期" :options="dateOptions(dayCount, ' 日')" />
         </view>
+      </view>
+      <view v-if="!birthdaySetup" class="profile-field stack">
+        <view class="switch-row"><text class="field-label">公开本人性别</text>
+          <AppSwitch label="公开本人性别" :checked="!!draft.show_gender" @change="draft.show_gender = $event" /></view>
+        <SelectField v-if="draft.show_gender" label="在社区显示的本人性别" :model-value="draft.gender || ''"
+          :options="['', '女', '男', '其他'].map(value => ({ value, label: value || '请选择' }))" @update:model-value="draft.gender = $event || null" />
+        <text class="muted small">自行选择要公开的值。更换默认出生档案只影响本人账户页。</text>
       </view>
       <view v-if="!birthdaySetup" class="profile-field stack">
         <view class="switch-row"><text class="field-label">公开四维类型</text>

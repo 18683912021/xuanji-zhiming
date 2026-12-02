@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ResultQuestion from '../../features/ai/ResultQuestion.vue'
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import DetailDialog from '../../components/DetailDialog.vue'
 import NavLink from '../../components/NavLink.vue'
@@ -6,7 +7,8 @@ import BaziBoard from '../../features/charts/BaziBoard.vue'
 import { displayDate } from '../../shared/storage'
 import AppIcon from '../../components/AppIcon.vue'
 import BirthProfilePicker from '../../features/account/BirthProfilePicker.vue'
-import { refreshBirthProfiles, saveChartBirth, savedProfiles, type BirthProfile } from '../../features/account/state'
+import { defaultProfile, profileGender, refreshBirthProfiles, saveChartBirth, savedProfiles, type BirthProfile } from '../../features/account/state'
+import SelectField from '../../components/SelectField.vue'
 import { openChartProfileEditor } from '../../features/account/profileFlow'
 import { reportPreviewContext, reportReturn } from '../../features/ai/reportThemes'
 import ChartPlaceField from '../../features/charts/ChartPlaceField.vue'
@@ -16,7 +18,7 @@ import { destination, go, toast, type Query } from '../../shared/navigation'
 import { fetchReading, performReading, readings, updateReading } from '../../features/divination/records'
 import { prepareAttempt, readingAttempts, submitAttempt } from '../../features/divination/readingAttempts'
 import ReadingEvidence from '../../features/divination/ReadingEvidence.vue'
-import { baziBoundaryChoices, projectBazi } from '../../features/charts/bazi'
+import { baziBoundaryChoices, baziGender, projectBazi } from '../../features/charts/bazi'
 import BaziPicker from './BaziPicker.vue'
 import StudyPersonal from './StudyPersonal.vue'
 import StudyRelations from './StudyRelations.vue'
@@ -67,6 +69,13 @@ const rulesOpen = ref(false)
 const boundary = ref(props.boundaryDefault)
 const solar = ref(props.solarDefault)
 const rulesDraft = ref({ boundary: boundary.value, solar: solar.value })
+const calculationGenders = ref<Record<string, string>>({})
+const draftGenders = ref<Record<string, string>>({})
+function openRules() {
+  rulesDraft.value = { boundary: boundary.value, solar: solar.value }
+  draftGenders.value = { ...calculationGenders.value }
+  rulesOpen.value = true
+}
 const placeDrafts = ref<Record<string, ChartSite>>({})
 const savingPlace = ref('')
 const placeError = ref('')
@@ -169,6 +178,9 @@ async function read() {
   loading.value = true
   const opts = {
     members: [...selectedIds.value],
+    calculation_genders: demo.value || snapshot.value ? undefined : Object.fromEntries(
+      activeProfiles.value.filter(p => !baziGender(p.gender) && calculationGenders.value[p.id])
+        .map(p => [p.id, calculationGenders.value[p.id]])),
     chapter: chapter.value,
     scene: scene.value,
     boundary: boundary.value,
@@ -224,6 +236,7 @@ async function init(useSample = demo.value, fromLink = true, retain?: string[]) 
     relationSelection = []
   }
   demo.value = useSample
+  calculationGenders.value = {}
   filter.value = ''
   placeDrafts.value = {}
   placeError.value = ''
@@ -285,7 +298,7 @@ async function init(useSample = demo.value, fromLink = true, retain?: string[]) 
       seen.add(id)
       return id
     })
-    const preferred = profiles.value[0]?.id || ''
+    const preferred = (demo.value ? profiles.value[0]?.id : defaultProfile.value?.id) || ''
     members.value = relationMode.value
       ? [chosen[0] || (requested.some(Boolean) ? '' : preferred), chosen[1] || '', ...chosen.slice(2).filter(Boolean)].slice(0, maxRelationMembers)
       : [chosen[0] || (requested.some(Boolean) ? '' : preferred)].filter(Boolean)
@@ -324,7 +337,7 @@ function setMode(value: 'natal' | 'relations') {
   if (relationMode.value) relationSelection = [...members.value]
   else personalSelection = members.value[0] || personalSelection
   const valid = (id: string) => id && profiles.value.some(profile => profile.id === id)
-  const start = members.value.find(valid) || profiles.value[0]?.id || ''
+  const start = members.value.find(valid) || profiles.value.find(profile => profile.isDefault)?.id || ''
   resetResult()
   snapshot.value = ''
   filter.value = ''
@@ -425,6 +438,7 @@ function goToSelection() {
   void nextTick(() => uni.pageScrollTo({ selector: '#study-selection', duration: 0 }))
 }
 function applyRules() {
+  calculationGenders.value = { ...draftGenders.value }
   boundary.value = rulesDraft.value.boundary
   solar.value = rulesDraft.value.solar
   rulesOpen.value = false
@@ -454,6 +468,7 @@ function resetForMode() {
     <view class="study-layout" :class="{ 'relations-ready': relationMode && study && !loading }">
       <view id="study-selection" class="study-rail"
         :class="{ 'mobile-rail-collapsed': study && study.chapter !== 'relations' && !mobileRailOpen }">
+        <DetailDialog :key="String(mobileRailOpen)" :inline="!mobileRailOpen" title="档案与设置" @close="mobileRailOpen = false">
         <view v-if="relationMode && study && !relationSetupOpen && !isLocked" class="relation-selection">
           <text class="snapshot-names">{{ pageTitle }}</text>
           <text class="rail-caption">{{ scene }}</text>
@@ -528,9 +543,17 @@ function resetForMode() {
               {{ selectedIds.length > 2 ? '查看整组关系' : '查看双人对照' }}
             </button>
           </template>
-          <button class="link-action" @tap="rulesOpen = !rulesOpen">计算口径</button>
-          <view v-if="rulesOpen || pendingLongitude" class="rules-box"
-            ><text class="rail-caption">子时和真太阳时影响日柱、时柱。年月柱依交节时刻。</text>
+          <text v-if="!demo && !relationMode && activeProfiles[0]" class="rail-caption">本次采用 {{ activeProfiles[0].name }} · 档案性别 {{ profileGender(activeProfiles[0]) }}{{ activeProfiles[0].approximateTime ? ' · 约时按日期排盘' : '' }}</text>
+          <button class="link-action" @tap="openRules">计算口径</button>
+          <text v-if="pendingLongitude && !rulesOpen" class="notice">请在计算口径中补充出生地或改用民用时间。</text>
+          <DetailDialog v-if="rulesOpen" title="计算口径" @close="rulesOpen = false">
+            <view class="rules-box"><text class="rail-caption">子时和真太阳时影响日柱、时柱。年月柱依交节时刻。</text>
+            <view v-for="p in activeProfiles.filter(item => !baziGender(item.gender))" :key="p.id" class="stack">
+              <SelectField :label="p.name + ' · 本次起运口径'" :model-value="draftGenders[p.id] || ''"
+                :options="[{ value: '', label: '跳过，只看可定的柱' }, { value: 'female', label: '女命' }, { value: 'male', label: '男命' }]"
+                @update:model-value="draftGenders[p.id] = $event" />
+              <text class="muted small">用于确定大运顺逆，仅随这一份盘保存。档案性别为{{ profileGender(p) }}。</text>
+            </view>
             <BaziPicker
               label="子时规则"
               :display="ruleLabel"
@@ -551,9 +574,11 @@ function resetForMode() {
               <text v-if="placeError" class="error" role="alert">{{ placeError }}</text>
             </view>
             <button class="rail-btn" :disabled="rulesDraft.solar && missingLongitude" @tap="applyRules">按此口径重排</button>
-          </view>
+            </view>
+          </DetailDialog>
         </template>
         </template>
+        </DetailDialog>
       </view>
       <view class="study-paper">
         <view v-if="!relationMode && (profiles.length || isLocked)" class="chapter-tabs">
@@ -588,7 +613,7 @@ function resetForMode() {
           }}</text></view
         >
         <template v-else>
-          <StudyPersonal
+          <StudyPersonal :reading-id="reportId"
             v-if="study.chapter !== 'relations'"
             :key="[study.members[0]?.id, study.chapter, study.year].join(':')"
             :result="study"
@@ -604,7 +629,7 @@ function resetForMode() {
             @edit="edit(members[0])"
           />
           <text v-if="study.chapter === 'relations'" class="relation-version">{{ relationStatus }}<text v-if="savedRecord"> · {{ displayDate(savedRecord.date) }}</text> · {{ study.version }}</text>
-          <StudyRelations
+          <StudyRelations :reading-id="reportId" :sample="demo"
             v-if="study.chapter === 'relations'"
             :key="members.join(',')"
             :result="study"
@@ -628,13 +653,7 @@ function resetForMode() {
           </view>
           <view v-if="reportId" class="record-actions"
             ><button class="rail-btn" @tap="bookmark">{{ saved ? '已收藏' : '收藏这份解读' }}</button
-            ><button
-              v-if="members.length <= 2"
-              class="rail-btn"
-              @tap="go(destination('ai', 'new', { role: 'report', source: reportId }))"
-            >
-              带着这份盘追问
-            </button>
+            ><ResultQuestion v-if="members.length <= 2" :reading-id="reportId" role-id="report" scope="本次保存的八字解读" />
             <NavLink v-if="reportTarget" class="btn" :to="reportTarget" mode="redirect">用这份记录看报告</NavLink>
             <ReadingEvidence v-if="savedRecord" :reading="savedRecord" />
           </view
@@ -642,9 +661,9 @@ function resetForMode() {
         </template>
       </view>
     </view>
-    <DetailDialog v-if="selectedPair && !inspect && !member" :title="selectedPair.members.map(item => item.name).join(' × ')"
+    <DetailDialog v-if="selectedPair" :title="selectedPair.members.map(item => item.name).join(' × ')"
       category="组内双人对照" return-label="返回整组" start-expanded :scroll-target="pairAnchor" @close="closePair">
-      <StudyRelations :result="selectedPair" :direction="pairDirection" filter="" :detailed="false" in-pair
+      <StudyRelations :reading-id="reportId" :sample="demo" :original="study" :result="selectedPair" :direction="pairDirection" filter="" :detailed="false" in-pair
         @inspect="openPairEvidence" @member="openMember" @direction="pairDirection = $event" />
     </DetailDialog>
     <DetailDialog v-if="member && memberBoard" :title="member.name + '的原盘'" category="本次对照所用四柱" start-expanded

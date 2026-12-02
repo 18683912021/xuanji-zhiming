@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import { sseFrames, utf8Lines } from './sse'
 
 import { shallowRef, watch, type ShallowRef } from 'vue'
 import { localStore, readStorage } from './storage'
@@ -129,6 +130,53 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
   // #endif
 }
 
+export async function putImageBytes<T>(path: string, data: ArrayBuffer): Promise<T> {
+  const url = endpoint(path)
+  const revision = sessionRevision
+  const header = { ...headers({}), 'Content-Type': 'application/octet-stream' }
+  // #ifdef H5
+  {
+    const res = await fetch(url, { method: 'PUT', credentials: 'include', headers: header, body: data })
+    if (!res.ok) throw checkSession(failure(res.status, await res.json().catch(() => null)), revision)
+    return res.json()
+  }
+  // #endif
+  // #ifdef MP-WEIXIN
+  return new Promise<T>((resolve, reject) => uni.request({
+    url, method: 'PUT', data, header, timeout: 60000,
+    success: r => r.statusCode >= 200 && r.statusCode < 300 ? resolve(r.data as T)
+      : reject(checkSession(failure(r.statusCode, r.data), revision)),
+    fail: () => reject(failure(0, null)),
+  }))
+  // #endif
+}
+
+export async function accountImageData(path: string): Promise<string> {
+  const url = endpoint(path)
+  // #ifdef H5
+  {
+    const res = await fetch(url, { credentials: 'include', cache: 'no-store', headers: headers({}) })
+    if (!res.ok) throw failure(res.status, null)
+    const blob = await res.blob()
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(String(reader.result))
+      reader.onerror = reject
+      reader.readAsDataURL(blob)
+    })
+  }
+  // #endif
+  // #ifdef MP-WEIXIN
+  return new Promise((resolve, reject) => uni.request({
+    url, header: headers({}), responseType: 'arraybuffer',
+    success: r => r.statusCode === 200
+      ? resolve('data:image/jpeg;base64,' + uni.arrayBufferToBase64(r.data as ArrayBuffer))
+      : reject(failure(r.statusCode, null)),
+    fail: () => reject(failure(0, null)),
+  }))
+  // #endif
+}
+
 export interface StreamHandle {
   done: Promise<void>
   abort: () => void
@@ -136,23 +184,12 @@ export interface StreamHandle {
 export function streamPost<T>(path: string, body: object, onEvent: (name: string, data: T) => void): StreamHandle {
   const url = endpoint(path)
   const options: RequestOptions = { method: 'POST', body }
-  let buffer = ''
   let gotResult = false
-  function consume(chunk: string) {
-    buffer += chunk
-    for (;;) {
-      const boundary = /\r?\n\r?\n/.exec(buffer)
-      if (!boundary) return
-      const frame = buffer.slice(0, boundary.index)
-      buffer = buffer.slice(boundary.index + boundary[0].length)
-      const event = frame.split(/\r?\n/).find((line) => line.startsWith('event:'))?.slice(6).trim()
-      const data = frame.split(/\r?\n/).filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trimStart())
-      if (data.length) {
-        if (event === 'result') gotResult = true
-        onEvent(event || 'message', JSON.parse(data.join('\n')) as T)
-      }
-    }
-  }
+  const consume = sseFrames((event, data) => {
+    if (gotResult) return
+    onEvent(event, data as T)
+    if (event === 'result') gotResult = true
+  })
   function expectResult() {
     if (!gotResult) throw new ApiError(0, 'stream_interrupted', '消息连接已中断，稍后可重试。')
   }
@@ -191,7 +228,7 @@ export function streamPost<T>(path: string, body: object, onEvent: (name: string
   }
   let task: ChunkedTask
   let sawChunks = false
-  let encodedLine = ''
+  const decoder = utf8Lines(consume)
   const done = new Promise<void>((resolve, reject) => {
     task = uni.request({
       url, method: 'POST', data: body, header: headers(options, true), dataType: 'text', timeout: 110000,
@@ -206,7 +243,9 @@ export function streamPost<T>(path: string, body: object, onEvent: (name: string
           return
         }
         try {
-          if (!sawChunks) consume(String(data))
+          if (sawChunks) decoder.flush()
+          else if (data instanceof ArrayBuffer) { decoder.write(data); decoder.flush() }
+          else if (typeof data === 'string') consume(data)
           expectResult()
           resolve()
         } catch (error) {
@@ -218,13 +257,7 @@ export function streamPost<T>(path: string, body: object, onEvent: (name: string
     task.onChunkReceived?.(({ data }: { data: ArrayBuffer }) => {
       sawChunks = true
       try {
-        for (const byte of new Uint8Array(data)) {
-          encodedLine += '%' + byte.toString(16).padStart(2, '0')
-          if (byte === 10) {
-            consume(decodeURIComponent(encodedLine))
-            encodedLine = ''
-          }
-        }
+        decoder.write(data)
       } catch (error) {
         reject(error)
         task.abort()

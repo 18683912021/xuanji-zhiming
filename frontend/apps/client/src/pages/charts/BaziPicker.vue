@@ -4,7 +4,7 @@ export type PickerColumn = { label: string; value: string; options: PickerOption
 </script>
 
 <script setup lang="ts">
-import ModalLayer from '../../components/ModalLayer.vue'
+import DetailDialog from '../../components/DetailDialog.vue'
 import { computed, nextTick, ref } from 'vue'
 
 const props = defineProps<{
@@ -22,32 +22,40 @@ const emit = defineEmits<{
   'update:modelValue': [value: string]
 }>()
 const opened = ref(false)
+let commit: (() => void) | undefined
+const dialog = ref<InstanceType<typeof DetailDialog>>()
 const scrollPositions = ref<number[]>([])
 const visibleColumns = computed(() => props.columns || [{ label: props.label, value: props.value ?? '', options: props.options || [] }])
 
 async function open() {
   if (props.disabled) return
   emit('open')
+  commit = undefined
   scrollPositions.value = []
   opened.value = true
   await nextTick()
   scrollPositions.value = visibleColumns.value.map((column) => {
     const selected = column.options.findIndex((item) => item.value === column.value)
-    return Math.max(0, selected - 2) * 42
+    return Math.max(0, selected - 2) * 44
   })
 }
 function close() {
+  dialog.value?.dismiss()
+}
+function finish() {
   opened.value = false
+  commit?.()
+  commit = undefined
 }
 function choose(column: number, value: string) {
   if (props.columns) emit('pick', column, value)
   else {
-    emit('update:modelValue', value)
+    commit = () => emit('update:modelValue', value)
     close()
   }
 }
 function confirm() {
-  emit('confirm')
+  commit = () => emit('confirm')
   close()
 }
 </script>
@@ -59,14 +67,7 @@ function confirm() {
       <text class="trigger-label">{{ display }}</text>
       <text class="trigger-arrow" aria-hidden="true">⌄</text>
     </button>
-    <ModalLayer v-if="opened" :label="label" @close="close">
-    <view class="picker-overlay" @tap.self="close" @keydown.esc.stop="close">
-      <view class="picker-dialog" role="dialog" aria-modal="true" :aria-label="label">
-        <view class="dialog-head">
-          <text class="dialog-title">{{ label }}</text>
-          <button class="dialog-close" role="button" tabindex="0" aria-label="关闭选择"
-            @tap="close" @keydown.enter.prevent="close">×</button>
-        </view>
+    <DetailDialog v-if="opened" ref="dialog" :title="label" @close="finish">
         <view class="columns" :class="{ 'single-column': !columns }">
           <view v-for="(column, columnIndex) in visibleColumns" :key="column.label" class="picker-column">
             <text v-if="columns" class="column-label">{{ column.label }}</text>
@@ -80,12 +81,10 @@ function confirm() {
             </scroll-view>
           </view>
         </view>
-        <view v-if="columns" class="dialog-actions">
-          <button class="dialog-confirm" role="button" tabindex="0" @tap="confirm" @keydown.enter.prevent="confirm">确认</button>
-        </view>
-      </view>
-    </view>
-    </ModalLayer>
+      <template v-if="columns" #footer>
+        <button class="btn primary" @tap="confirm">确认</button>
+      </template>
+    </DetailDialog>
   </view>
 </template>
 
@@ -111,31 +110,6 @@ function confirm() {
 }
 .trigger-label { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .trigger-arrow { color: #dfbd85; flex: 0 0 auto; }
-.picker-overlay {
-  position: fixed;
-  z-index: 45;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 12px;
-  background: #0e0918ba;
-}
-.picker-dialog {
-  width: 100%;
-  max-width: 460px;
-  padding: 14px;
-  border: 1px solid #ccaa827d;
-  border-radius: 14px;
-  background: linear-gradient(148deg, #30213d, #1b1228 78%);
-  box-shadow: inset 0 1px 0 #f4d09c3d, 0 16px 44px #090511c2;
-  color: #f0eaf6;
-}
-.dialog-head, .dialog-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.dialog-head { margin-bottom: 10px; }
-.dialog-title { color: #f5dfbd; font: 600 20px/1.4 var(--serif); }
-.dialog-close, .picker-option, .dialog-confirm { margin: 0; padding: 0; color: #f0eaf6; background: transparent; }
-.dialog-close { width: 38px; min-height: 38px; flex-shrink: 0; color: #f0ce91; font-size: 23px; }
 .columns { display: flex; min-width: 0; gap: 6px; }
 .picker-column { flex: 1; min-width: 0; }
 .column-label { display: block; margin-bottom: 5px; text-align: center; font-size: 12px; color: #d0c0d7; }
@@ -153,7 +127,7 @@ function confirm() {
   display: block;
   text-align: center;
   width: 100%;
-  min-height: 42px;
+  min-height: 44px;
   line-height: 41px;
   border-bottom: 1px solid #bea1cc21;
   border-radius: 0;
@@ -165,15 +139,6 @@ function confirm() {
   background: #68485583;
   color: #ffdda0;
   box-shadow: inset 0 1px #f3d49b39, inset 0 -1px #f3d49b2c;
-}
-.dialog-actions { margin-top: 12px; justify-content: end; }
-.dialog-confirm {
-  min-width: 88px;
-  min-height: 38px;
-  border-radius: 6px;
-  background: linear-gradient(135deg, #efd096, #c2975c);
-  color: #241427;
-  font-weight: 600;
 }
 @media (max-height: 480px) {
   .option-scroll { height: 29vh; }

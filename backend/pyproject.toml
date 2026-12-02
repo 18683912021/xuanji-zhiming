@@ -18,6 +18,7 @@ dependencies = [
     "uvicorn>=0.34,<1",
     "pyephemera==0.4.1",
     "x-iztro==0.6.1",
+    "pillow>=12,<13",
 ]
 
 [project.optional-dependencies]

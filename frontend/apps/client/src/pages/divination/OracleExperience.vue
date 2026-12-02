@@ -2,23 +2,19 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import NavLink from '../../components/NavLink.vue'
 import SelectField from '../../components/SelectField.vue'
-import { apiMessage, identity, live, requireVisitor, restoreIdentity } from '../../shared/api'
+import { accountStore, apiMessage, identity, live, requireVisitor, restoreIdentity } from '../../shared/api'
 import { confirmAction, destination, go } from '../../shared/navigation'
+import { useMotionInterruption } from '../../shared/motionInterruption'
 import { useReducedMotion } from '../../shared/reducedMotion'
+import { usePageAnchor } from '../../shared/listViewport'
 import { findConcern } from '../../features/catalog/concerns'
 import { holdLoginDraft } from '../../features/account/authFlow'
 import { divinationDrafts as drafts } from '../../features/divination/draft'
 import CastReading from '../../features/divination/CastReading.vue'
 import { drawLocalOracle, oracleTopic, oracleTopics, type OracleTopic } from '../../features/divination/oracle'
-import { createReading, updateReading, type Reading } from '../../features/divination/records'
+import { createReading, readings, updateReading, type Reading } from '../../features/divination/records'
 import { prepareAttempt, readingAttempts, setAttempt, submitAttempt } from '../../features/divination/readingAttempts'
-// #ifdef H5
-import webCylinder from './static/oracle-cylinder.webp?url'
-// #endif
-let cylinder = '/pages/divination/static/oracle-cylinder.webp'
-// #ifdef H5
-cylinder = webCylinder
-// #endif
+import OracleVessel from './OracleVessel.vue'
 
 const props = defineProps<{ concernId?: string; topic?: string; restart?: boolean }>()
 const concern = findConcern(props.concernId)
@@ -26,11 +22,13 @@ const topic = ref<OracleTopic>(oracleTopic(props.topic, props.concernId))
 const question = ref('')
 const detailsOpen = ref(false)
 const record = ref<Reading>()
+const selected = ref<Reading>()
+const localId = accountStore<string>('oracle-result', '')
+const landed = ref(false)
 const pending = ref(false)
 const saving = ref(false)
 const moving = ref(false)
 const ready = ref(!live)
-const artFailed = ref(false)
 const error = ref('')
 const reducedMotion = useReducedMotion()
 const attempt = computed(() => live ? readingAttempts.state.value.oracle : undefined)
@@ -44,8 +42,10 @@ let timer: ReturnType<typeof setTimeout> | undefined
 let finishAnimation: (() => void) | undefined
 let generation = 0
 
+const scrollToAnchor = usePageAnchor()
 function settleMotion() {
   clearTimeout(timer)
+  if (moving.value) landed.value = true
   moving.value = false
   finishAnimation?.()
   finishAnimation = undefined
@@ -72,26 +72,37 @@ watch(() => identity.value?.id, (_, previous) => {
   generation++
   settleMotion()
   pending.value = false
-  record.value = undefined
+  record.value = selected.value = undefined
+  landed.value = false
   error.value = ''
   restoreDraft()
 })
 
 onMounted(async () => {
   if (live) await restoreIdentity()
-  if (props.restart && setAttempt('oracle', undefined)) drafts.write({ ...drafts.state.value, oracle: undefined })
+  if (props.restart && setAttempt('oracle', undefined)) {
+    localId.write(''); drafts.write({ ...drafts.state.value, oracle: undefined })
+  }
   restoreDraft()
   ready.value = true
   if (attempt.value?.readingId) void draw()
+  if (!live && localId.state.value) {
+    record.value = readings.state.value.find(item => item.id === localId.state.value)
+    landed.value = !!record.value
+  }
 })
 onBeforeUnmount(() => { generation++; settleMotion() })
 
+useMotionInterruption(settleMotion)
+watch(reducedMotion, enabled => { if (enabled) settleMotion() })
+
 function animate() {
-  if (reducedMotion.value) return Promise.resolve()
+  landed.value = false
+  if (reducedMotion.value) { landed.value = true; return Promise.resolve() }
   moving.value = true
   return new Promise<void>(resolve => {
     finishAnimation = resolve
-    timer = setTimeout(settleMotion, 860)
+    timer = setTimeout(settleMotion, 1400)
   })
 }
 
@@ -117,12 +128,16 @@ async function draw() {
         source: destination('divination', 'oracle', { oracleTopic: inputs.topic }),
       }, false, picked.library_version)
     }
+    if (round !== generation || !result) return
+    selected.value = result
+    if (!live) localId.write(result.id)
     await animation
+    landed.value = true
     if (round !== generation || !result) return
     record.value = result
     if (uni.getWindowInfo().windowWidth < 768) {
       await nextTick()
-      if (round === generation) uni.pageScrollTo({ selector: '#oracle-result-anchor', duration: 0 })
+      if (round === generation) scrollToAnchor('#oracle-result-anchor')
     }
   } catch (cause) {
     if (round === generation) error.value = apiMessage(cause)
@@ -137,7 +152,9 @@ async function draw() {
 function restart() {
   const clear = () => {
     if (!setAttempt('oracle', undefined)) return
-    record.value = undefined
+    record.value = selected.value = undefined
+    landed.value = false
+    if (!live) localId.write('')
     error.value = ''
     storeDraft()
     if (uni.getWindowInfo().windowWidth < 768) {
@@ -173,6 +190,12 @@ async function save() {
   <view class="content-width stack oracle-page">
     <template v-if="record?.oracle">
       <view class="oracle-result-layout">
+        <view class="panel stack oracle-landing">
+          <OracleVessel :playing="moving" :landed="!moving" :number="record.oracle.id" />
+          <text class="gold small">{{ record.oracle.id }} · {{ record.oracle.title }}</text>
+          <button v-if="moving" class="btn" @tap="settleMotion">跳过动画</button>
+          <button v-else class="btn" @tap="animate">回放这次出签</button>
+        </view>
         <view class="panel stack oracle-actions">
           <SelectField :model-value="topic" label="下一签主题" :options="[...oracleTopics]"
             @update:model-value="topic = oracleTopic($event)" />
@@ -191,10 +214,8 @@ async function save() {
     <view v-else class="oracle-workspace">
       <view class="oracle-stage">
         <view class="stage-halo" aria-hidden="true" />
-        <view class="oracle-object" :class="{ 'is-moving': moving }" aria-hidden="true">
-          <image v-if="!artFailed" class="oracle-cylinder" :src="cylinder" mode="aspectFit"
-            webp @error="artFailed = true" />
-          <text v-else class="oracle-cylinder-fallback">签</text>
+        <view class="oracle-object" aria-hidden="true">
+          <OracleVessel :playing="moving" :landed="landed" :number="selected?.oracle?.id" />
         </view>
         <view class="stage-copy stack">
           <text v-if="busy" class="gold" role="status">{{ moving ? '正在摇签筒…' : '正在读取签文…' }}</text>
@@ -210,7 +231,7 @@ async function save() {
         </view>
       </view>
       <view v-if="!attempt" class="panel stack oracle-setup">
-        <button class="link" :aria-expanded="detailsOpen" @tap="detailsOpen = !detailsOpen">
+        <button hover-class="brand-text-press" class="link" :aria-expanded="detailsOpen" @tap="detailsOpen = !detailsOpen">
           {{ detailsOpen ? '收起主题与问题' : '调整主题或写下问题' }}
         </button>
         <template v-if="detailsOpen">
@@ -237,21 +258,25 @@ async function save() {
 .oracle-stage { grid-column: 2; position: relative; isolation: isolate; display: grid; justify-items: center; gap: 16px; overflow: hidden; min-height: 386px; padding: 25px 18px; border: 1px solid #d6ba775b; border-radius: 15px; background: radial-gradient(ellipse at 50% 36%, #73516e52, #1b102871 67%); box-shadow: inset 0 0 0 4px #b88a4d14, 0 22px 48px #10091685; }
 .oracle-stage:only-child { grid-column: 1 / -1; width: min(100%, 620px); justify-self: center; }
 .stage-halo { position: absolute; top: 13%; left: 50%; width: min(80%, 310px); aspect-ratio: 1; border-radius: 50%; border: 1px solid #dfb47744; box-shadow: inset 0 0 0 7px #e6b57612, 0 0 26px #d9935920; transform: translateX(-50%); z-index: -1; }
-.oracle-object { display: grid; justify-items: center; margin: 0; width: 164px; height: 310px; background: transparent; border: 0; transform-origin: center 72%; }
-.oracle-cylinder { width: 100%; height: 100%; filter: drop-shadow(6px 12px 12px #110a20aa); }
-.oracle-cylinder-fallback { align-self: center; padding: 16px 22px; border: 1px solid #d6b66c; border-radius: 10px; color: #ffe6aa; font-family: var(--serif); font-size: 36px; }
-.oracle-object.is-moving { animation: shake-cylinder 860ms ease-in-out; }
+.oracle-object { display: grid; justify-items: center; margin: 0; width: min(100%, 244px); height: 258px; align-items:center; background: transparent; border: 0; transform-origin: center 72%; }
 .stage-copy { width: min(100%, 240px); text-align: center; gap: 8px; }
 .stage-copy .btn { width: 100%; }
-@keyframes shake-cylinder { 0%, 100% { transform: rotate(0) translateY(0); } 21%, 60% { transform: rotate(-8deg) translateY(-9px); } 40%, 78% { transform: rotate(8deg) translateY(-3px); } }
 @media (max-width: 767px) {
   .oracle-workspace, .oracle-result-layout { grid-template-columns: 1fr; }
   .oracle-stage { grid-column: 1; min-height: 0; padding: 12px; gap: 7px; }
   .oracle-setup { grid-column: auto; grid-row: auto; }
-  .oracle-object { height: 148px; width: 86px; }
-  .oracle-result { grid-row: 1; }
+  .oracle-object { height:158px; width:160px; }
+  .oracle-result { grid-row: auto; }
   .stage-halo { top: 5%; width: min(64%, 210px); }
 }
 .cast-desktop-question { white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 767px) { .cast-desktop-question { display: none; } }
+</style>
+
+<style scoped>
+.oracle-result-layout { grid-template-areas:"landing reading" "actions reading"; grid-template-rows:auto 1fr; }
+.oracle-landing { grid-area:landing; justify-items:center; background:#2b1e2fd6; }
+.oracle-actions { grid-area:actions; }
+.oracle-result { grid-area:reading; }
+@media(max-width:767px){.oracle-result-layout{grid-template-areas:"landing" "reading" "actions";grid-template-rows:auto;}}
 </style>

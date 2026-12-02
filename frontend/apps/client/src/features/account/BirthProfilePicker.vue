@@ -35,6 +35,8 @@ function optionName(item: BirthProfile) {
   return item.name + ' · ' + date
 }
 const opened = ref(false)
+const dialog = ref<InstanceType<typeof DetailDialog>>()
+let picked: string | undefined
 const reducedMotion = useReducedMotion()
 
 function open() {
@@ -43,8 +45,13 @@ function open() {
 
 function choose(id: string) {
   if (props.disabled) return
-  if (id !== props.modelValue) emit('update:modelValue', id)
+  picked = id
+  dialog.value?.dismiss()
+}
+function close() {
   opened.value = false
+  if (picked !== undefined && picked !== props.modelValue) emit('update:modelValue', picked)
+  picked = undefined
 }
 </script>
 
@@ -71,7 +78,7 @@ function choose(id: string) {
       <text class="pick-chevron" aria-hidden="true">⌄</text>
     </button>
 
-    <DetailDialog v-if="opened" :title="'选择' + label" return-label="返回原处" @close="opened = false">
+    <DetailDialog v-if="opened" ref="dialog" :title="'选择' + label" return-label="返回原处" @close="close">
       <view class="pick-options">
         <button v-if="clearable" class="pick-option" :class="{ 'is-selected': !selected }"
           role="button" tabindex="0" :aria-pressed="!selected"

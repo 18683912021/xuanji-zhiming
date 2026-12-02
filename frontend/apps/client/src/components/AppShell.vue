@@ -5,8 +5,12 @@ let previousHeaderTab: number | undefined
 
 <script setup lang="ts">
 import { computed, onActivated, onMounted, ref, watch } from 'vue'
+import SceneImage from './SceneImage.vue'
 import AppIcon from './AppIcon.vue'
 import NavLink from './NavLink.vue'
+import DetailDialog from './DetailDialog.vue'
+import ActionConfirmation from './ActionConfirmation.vue'
+import { resumeAccountRefresh } from '../features/account/authFlow'
 import { account } from '../features/account/state'
 import { refreshSocialStats, socialStats } from '../features/social/remote'
 import { back, destination, type Destination, type Section } from '../shared/navigation'
@@ -16,6 +20,7 @@ import { useVisibleViewport } from '../shared/visibleViewport'
 const props = withDefaults(defineProps<{
   section: Section
   title?: string
+  headingScene?: 'paper' | 'room'
   subtitle?: string
   detail?: boolean
   entering?: boolean
@@ -24,6 +29,7 @@ const props = withDefaults(defineProps<{
   backAction?: () => void
   conversation?: boolean
 }>(), { entering: true })
+onMounted(() => { if (!['ai', 'login', 'register'].includes(props.section)) resumeAccountRefresh() })
 const menuOpen = ref(false)
 const hasMessageNotice = computed(() => !!socialStats.value?.enabled && Object.values(socialStats.value.unread).some(Boolean))
 watch(menuOpen, opened => { if (opened) void refreshSocialStats().catch(() => undefined) })
@@ -144,7 +150,8 @@ const sectionArtwork: Record<Section, string> = {
           </button>
         </view>
       </view>
-      <view class="header-drawer" :class="{ open: menuOpen }" :aria-hidden="!menuOpen" @tap="menuOpen = false">
+      <DetailDialog v-if="menuOpen" title="导航菜单" @close="menuOpen = false">
+      <view @tap="menuOpen = false">
         <NavLink
           v-for="item in tabs"
           :key="item.section"
@@ -160,6 +167,7 @@ const sectionArtwork: Record<Section, string> = {
           ><AppIcon name="message" /><text>{{ hasMessageNotice ? '消息 · 有未读' : '消息' }}</text></NavLink
         >
       </view>
+      </DetailDialog>
     </view>
     <view v-if="$slots.backdrop" class="pinned-page-backdrop" aria-hidden="true">
       <slot name="backdrop" />
@@ -167,13 +175,14 @@ const sectionArtwork: Record<Section, string> = {
     <view class="shell-content">
       <view v-if="detail || title" class="shell-heading content-width">
         <view v-if="detail" class="page-return-row">
-          <button class="page-return" role="button" tabindex="0"
+          <button hover-class="brand-return-press" class="page-return" role="button" tabindex="0"
             @keydown.enter.prevent="returnToPreviousPage" @keydown.space.prevent="returnToPreviousPage" @tap="returnToPreviousPage">
             <view class="page-return-mark" aria-hidden="true" />
             <text>{{ returnLabel }}</text>
           </button>
         </view>
-        <view v-if="title" class="page-heading">
+        <view v-if="title" class="page-heading" :class="{'illustrated-heading': headingScene}">
+          <view v-if="headingScene" class="heading-art" aria-hidden="true"><SceneImage :scene="headingScene" /></view>
           <view class="heading-text">
             <text class="page-title" role="heading" aria-level="1">{{ title }}</text>
             <text v-if="subtitle" class="muted heading-copy">{{ subtitle }}</text>
@@ -195,10 +204,16 @@ const sectionArtwork: Record<Section, string> = {
         :class="{ active: item.section === section || item.section === fallback[section] }"
         :to="destination(item.section)"
         mode="reLaunch"
-        no-hover
       >
         <AppIcon :name="item.icon" class="tab-icon" /><text>{{ item.title }}</text>
       </NavLink>
     </view>
+    <ActionConfirmation />
   </view>
 </template>
+
+<style scoped>
+.illustrated-heading { position:relative; isolation:isolate; overflow:hidden; }
+.heading-art { position:absolute; inset:0; z-index:-1; opacity:.54; background:#21172b; }
+.heading-art::after { content:''; position:absolute; inset:0; background:linear-gradient(90deg,#1c1426e8,#1c142630); }
+</style>

@@ -58,6 +58,7 @@ class Turn(Base):
     question: Mapped[str] = mapped_column(Text)
     task: Mapped[str] = mapped_column(String(16))
     status: Mapped[str] = mapped_column(String(16))
+    stream_chunks: Mapped[list[str] | None] = mapped_column(JSON(none_as_null=True))
     reply: Mapped[dict | None] = mapped_column(JSON)
     error_code: Mapped[str | None] = mapped_column(String(32))
     model: Mapped[str | None] = mapped_column(String(120))

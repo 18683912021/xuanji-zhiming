@@ -1,10 +1,13 @@
 <script setup lang="ts">
+import { useAnswerDraft } from '../../features/ai/answerDraft'
+import { useReducedMotion } from '../../shared/reducedMotion'
 import { restorePageViewport, useListViewport } from '../../shared/listViewport'
 import { refreshBenefits } from '../../features/commerce/benefits'
 import { benefitDestination } from '../../features/commerce/benefitFlow'
 import AllowanceNotice from '../../features/commerce/AllowanceNotice.vue'
 import { computed, nextTick, onBeforeMount, onMounted, onUnmounted, ref, toRef, watch } from 'vue'
 import AppIcon from '../../components/AppIcon.vue'
+import SceneImage from '../../components/SceneImage.vue'
 import ArtworkThumbnail from '../../components/ArtworkThumbnail.vue'
 import PrivateRolePanel from '../../features/ai/PrivateRolePanel.vue'
 import { refreshPrivateRoles } from '../../features/ai/privateRoles'
@@ -14,30 +17,21 @@ import NavLink from '../../components/NavLink.vue'
 import SelectField from '../../components/SelectField.vue'
 import SectionHeading from '../../components/SectionHeading.vue'
 import { holdLoginDraft, takeLoginDraft } from '../../features/account/authFlow'
-import { account, savedProfiles } from '../../features/account/state'
-import BirthProfilePicker from '../../features/account/BirthProfilePicker.vue'
+import { account } from '../../features/account/state'
 import { ApiError, accountStore, api, apiMessage, identity, live, requestId, restoreIdentity, type StreamHandle } from '../../shared/api'
-import { cloudRole, getRemoteTurn, getTurnCitation, hydrateConversation, newRemoteSession, olderRemoteTurns, refreshAgentRoles, remoteRoles, removeRemoteSession, roleKinds, searchConversations, sendRemoteTurn, stopRemoteTurn, updateRemoteSession } from '../../features/ai/remote'
+import { cloudRole, getRemoteTurn, getTurnCitation, hydrateConversation, newRemoteSession, olderRemoteTurns, refreshAgentRoles, remoteRoles, removeRemoteSession, searchConversations, sendRemoteTurn, stopRemoteTurn, updateRemoteSession } from '../../features/ai/remote'
 import ReportCenter from '../../features/ai/ReportCenter.vue'
-import { hydrateReport, refreshReports } from '../../features/ai/reports'
-import { fetchReading, readings, refreshReadings } from '../../features/divination/records'
 import {
   credits,
   firstConversation,
   mockReply,
   newSession,
-  profileContext,
   questionUsesReading,
-  readingContext,
   remaining,
-  reportContext,
-  reports,
-  roleForReading,
   roles,
   sessions,
   updateSession,
   type Citation,
-  type Context,
   type Message,
   type Role,
   type Session,
@@ -60,14 +54,11 @@ const titles: Record<string, string> = {
   report: '报告详情',
   'my-reports': '我的报告',
 }
-const props = withDefaults(defineProps<{ query?: Query; entering?: boolean }>(), { query: () => ({}), entering: true })
+const props = withDefaults(defineProps<{ query?: Query; entering?: boolean; readScroll?: () => number }>(), { query: () => ({}), entering: true })
 const query = toRef(props, 'query')
 const view = computed(() => (query.value.view && Object.prototype.hasOwnProperty.call(titles, query.value.view) ? query.value.view : 'index'))
 const sourceConcern = computed(() => concernReturn(query.value))
 const roleId = ref('astrologer')
-const sourceId = ref('')
-const profileId = ref('')
-const reportId = ref('')
 const { listViewport, rememberViewport } = useListViewport()
 const search = ref('')
 const input = ref('')
@@ -75,11 +66,9 @@ const chatDrafts = accountStore<Record<string, string>>('chat-drafts', {})
 const promptPage = ref(0)
 const creating = ref(false)
 const firstFocus = ref(false)
-const firstSettings = ref<'role' | 'source'>()
-const firstChatDraft = ref('')
+const firstSettings = ref<'role'>()
 const rename = ref('')
 const renaming = ref(false)
-const changeContext = ref(false)
 const pending = ref(false)
 const loadingHistory = ref(false)
 const error = ref('')
@@ -119,7 +108,7 @@ const chatRole = computed(() => remoteRoles.value[session.value?.roleSnapshot?.d
 const citationTarget = computed(() => {
   const ids = visibleCitation.value
   const id = ids?.reading_id || (ids?.id.match(/^[0-9a-f-]{36}$/i) ? ids.id : undefined)
-  return id ? destination('account', 'result', { id }) : undefined
+  return id ? destination('account', 'result', { id, fact: ids?.pointer || undefined }) : undefined
 })
 function unlinkedCitations(message: Message) {
   const used = new Set(message.points?.flatMap(point => point.source_ids))
@@ -142,6 +131,9 @@ let recoveryTimer: ReturnType<typeof setTimeout> | undefined
 let recoveryGeneration = 0
 let loadGeneration = 0
 
+const reduced = useReducedMotion()
+const draft = useAnswerDraft(() => reduced.value)
+const { id: draftId, visible: draftText, announcement } = draft
 const followLatest = ref(true)
 const newReply = ref(false)
 const loadingOlder = ref(false)
@@ -188,7 +180,16 @@ watch(() => session.value?.messages.at(-1), async () => {
   await nextTick()
   if (followLatest.value) jumpToLatest()
 }, { flush: 'post' })
+watch(draftText, async text => {
+  if (!text || !active) return
+  if (followLatest.value) {
+    await nextTick()
+    if (followLatest.value) jumpToLatest()
+  } else newReply.value = true
+})
 onMounted(() => { if (view.value === 'chat') jumpToLatest() })
+const resultHistory = computed(() => Boolean(session.value?.context || session.value?.readingId || session.value?.dreamSourceRemoved
+  || session.value?.messages.some(item => item.task === 'reading' || item.context)))
 const sessionRoleAvailable = computed(() => roles.value.some(item => item.id === session.value?.roleId))
 const sessionRole = computed(() => session.value?.roleSnapshot || roles.value.find((item) => item.id === session.value?.roleId))
 function lastActivity(item: Session) {
@@ -201,9 +202,6 @@ const history = computed(() =>
     .filter(item => Boolean(item.archived) === archive.value
       && (item.online && historyIds.value ? historyIds.value.includes(item.id)
         : (item.title + ' ' + item.roleName + ' ' + lastActivity(item)).toLowerCase().includes(search.value.trim().toLowerCase()))),
-)
-const selectedContext = computed(
-  () => reportContext(reportId.value) || readingContext(sourceId.value) || profileContext(profileId.value),
 )
 const promptRole = computed(() => view.value === 'chat' ? sessionRole.value : roles.value.find(item => item.id === roleId.value))
 const firstOpening = computed(() => (promptRole.value?.privateRole ? promptRole.value.opening
@@ -225,43 +223,14 @@ const examplePrompts = computed(() => {
 })
 watch(() => promptRole.value?.id, () => { promptPage.value = 0 })
 const hasMoreExamples = computed(() => !promptRole.value?.privateRole || (promptRole.value?.questions.length || 0) > 2)
-const loadedReport = computed(() => reports.state.value.find(report => report.id === reportId.value))
-const currentSourceId = computed(() => loadedReport.value?.source?.id || sourceId.value)
-const missingContext = computed(() => Boolean((sourceId.value || reportId.value || profileId.value) && !selectedContext.value))
-const cloudContext = computed(() => view.value === 'chat' ? Boolean(session.value?.online) : cloudRole(selectedDomain.value))
-const columnSource = computed(() => [
-  { value: '', label: '不关联体验' },
-  ...readings.state.value.filter((item) => !cloudContext.value
-    || item.online && roleKinds(view.value === 'chat' ? sessionRole.value?.domain || session.value?.roleId : selectedDomain.value).includes(item.kind)).map((item) => ({
-    value: item.id,
-    label: item.title + ' · ' + displayDate(item.date),
-  })),
-])
-const columnReport = computed(() => [
-  { value: '', label: '不关联报告' },
-  ...reports.state.value.filter(item => !cloudContext.value || (item.source || item.sourceMeta)
-    && roleKinds(selectedDomain.value).includes((item.source || item.sourceMeta)?.kind || ''))
-    .map((item) => ({ value: item.id, label: item.title })),
-])
-const attachedReading = computed(() => currentSourceId.value && readingContext(currentSourceId.value))
 const canStartChat = computed(() => !!input.value.trim() && !creating.value && !loadingHistory.value
   && (!!promptRole.value || (!isMember.value && live)) && !(isMember.value && selectedRole.value?.model_available === false))
-const canPickSource = computed(() => !live || isMember.value)
-watch(firstSettings, value => {
-  if (value === 'source' && view.value === 'new' && isMember.value) void refreshReports().catch(() => undefined)
-})
 function portrait(item: Role) {
   return rolePortrait(item.portrait || item.id)
 }
 function focusFirst(question: string) {
   input.value = question
   firstFocus.value = true
-}
-function clearFirstContext() {
-  sourceId.value = ''
-  profileId.value = ''
-  reportId.value = ''
-  error.value = ''
 }
 const roleOptions = computed(() => roles.value.map((item) => ({ value: item.id, label: item.name })))
 let onlineRun: StreamHandle | undefined
@@ -273,15 +242,14 @@ onBeforeMount(() => {
     const draft = takeLoginDraft(query.value.resume)
     if (draft?.kind === 'ai-first') input.value = draft.text
   }
-  if (view.value === 'chat' && query.value.firstDream === '1') {
-    const draft = takeLoginDraft(query.value.resume)
-    if (draft?.kind === 'ai-first') firstChatDraft.value = draft.text
+  roleId.value = query.value.role || 'astrologer'
+  if (view.value === 'new') {
+    const { source, profile, report, chapter, fact } = query.value
+    const target = report ? destination('ai', 'report', { id: report, chapter })
+      : source ? destination('account', 'result', { id: source, chapter, fact })
+      : profile ? destination('account', 'profile', { id: profile }) : undefined
+    if (target) { void go(target, 'replace'); return }
   }
-  sourceId.value = query.value.source || ''
-  profileId.value = query.value.profile || ''
-  reportId.value = query.value.report || ''
-  roleId.value =
-    query.value.role || roleForReading(readings.state.value.find((item) => item.id === sourceId.value)?.kind)
   void loadOnlineData()
 })
 defineExpose({ detachChat, resumeChat })
@@ -303,7 +271,6 @@ watch(() => identity.value?.id, (owner, previous) => {
   stopping.value = false
   followLatest.value = true
   newReply.value = false
-  changeContext.value = false
   error.value = ''
   status.value = ''
   historyRequest++
@@ -351,30 +318,12 @@ async function loadOnlineData() {
         followLatest.value = false
         scrollTarget.value = 'turn-' + query.value.message
       }
-      if (active && query.value.firstDream === '1' && current?.readingId
-        && (current.roleSnapshot?.domain || current.roleId) === 'dream' && !current.messages.length && !input.value) {
-        input.value = firstChatDraft.value || '请根据我核对过的片段，整理这段梦境，并给我一个可继续反思的问题。'
-      }
     }
     else if (view.value === 'history') await loadHistory()
-    else if (view.value === 'new') {
-      await refreshReadings()
-      if (reportId.value && live && isMember.value) await hydrateReport(reportId.value)
-      if (currentSourceId.value && live && identity.value) {
-        const data = readings.state.value.find(item => item.id === currentSourceId.value && !item.summaryOnly)
-          || await fetchReading(currentSourceId.value)
-        if (generation === loadGeneration && data && !query.value.role) {
-          roleId.value = reportId.value && roleKinds('report').includes(data.kind) ? 'report' : roleForReading(data.kind)
-        }
-      }
-    }
   } catch (cause) {
     if (generation === loadGeneration) error.value = apiMessage(cause)
   } finally {
     if (generation !== loadGeneration) return
-    if (view.value === 'chat' && session.value?.context?.kind === 'reading') {
-      sourceId.value = session.value.context.id
-    }
     loadingHistory.value = false
     if (view.value === 'chat') {
       sendStagedFirstTurn()
@@ -417,29 +366,6 @@ watch([archive, search], () => {
   historyDelay = setTimeout(() => { void loadHistory() }, 220)
 })
 
-function chooseContext(kind: 'reading' | 'profile' | 'report', value: string) {
-  error.value = ''
-  if (kind === 'reading') {
-    sourceId.value = value
-    if (value) {
-      profileId.value = ''
-      reportId.value = ''
-    }
-  } else if (kind === 'profile') {
-    profileId.value = value
-    if (value) {
-      sourceId.value = ''
-      reportId.value = ''
-    }
-  } else {
-    reportId.value = value
-    if (value) {
-      sourceId.value = ''
-      profileId.value = ''
-      if (live) void hydrateReport(value).catch(cause => { error.value = apiMessage(cause) })
-    }
-  }
-}
 async function openNew() {
   if (!canStartChat.value) return
   const question = input.value.trim()
@@ -451,9 +377,6 @@ async function openNew() {
         nextView: 'new',
         resume: holdLoginDraft({ kind: 'ai-first', text: question }),
         role: roleId.value,
-        source: sourceId.value,
-        profile: profileId.value,
-        report: reportId.value,
       }),
       'replace',
     )
@@ -464,40 +387,20 @@ async function openNew() {
   creating.value = true
   const owner = identity.value?.id
   try {
-    if (missingContext.value) {
-      error.value = '当前资料不可用。请选择可访问的资料，或清空关联后继续。'
-      firstSettings.value = 'source'
-      return
-    }
-    const domain = selected.domain || selected.id
-    const readingId = currentSourceId.value
-    const reading = readings.state.value.find(item => item.id === readingId)
-    const online = cloudRole(domain)
-    if (online && selectedContext.value && (!reading?.online || !roleKinds(domain).includes(reading.kind))) {
-      error.value = '请选择此角色支持的已同步体验，或清空关联资料。'
-      firstSettings.value = 'source'
-      return
-    }
-    if (online && domain === 'dream' && reading?.kind === 'dream') {
-      return void go(destination('account', 'result', {
-        id: reading.id, resume: 'dream-review', role: selected.id,
-        draft: holdLoginDraft({ kind: 'ai-first', text: question }),
-      }))
-    }
+    const online = cloudRole(selected.domain || selected.id)
     if (!online && !remaining.value.ai) {
       error.value = '今日体验次数已用完。明天可以继续。'
       return
     }
-    const intent = { role: selected.id, source: sourceId.value, profile: profileId.value, report: reportId.value, question }
+    const intent = { role: selected.id, question }
     const prior = firstConversation.state.value
-    const attempt = prior && prior.role === intent.role && prior.source === intent.source && prior.profile === intent.profile
-      && prior.report === intent.report && prior.question === question ? prior : { ...intent, key: requestId() }
+    const attempt = prior && prior.role === intent.role && !prior.source && !prior.profile && !prior.report && prior.question === question ? prior : { ...intent, key: requestId() }
     if (!firstConversation.write(attempt)) {
       error.value = '首句保存失败，请检查本机存储。'
       return
     }
-    const item = online ? await newRemoteSession(selected, readingId || undefined, undefined, attempt.key)
-      : sessions.state.value.find(session => session.id === attempt.conversationId) || newSession(selected, selectedContext.value)
+    const item = online ? await newRemoteSession(selected, undefined, undefined, attempt.key)
+      : sessions.state.value.find(session => session.id === attempt.conversationId) || newSession(selected)
     if (identity.value?.id !== owner || !item) return
     if (!firstConversation.write({ ...attempt, conversationId: item.id })) {
       error.value = '对话续接信息保存失败，请检查本机存储后重试。'
@@ -555,7 +458,9 @@ async function reconcile() {
     const result = await getRemoteTurn(current.id, message.id)
     if (!valid()) return
     storeMessage(current.id, result)
-    if (result.status !== 'running') refreshBenefits()
+    if (result.status === 'running' && result.attempt) {
+      void beginRemote(current, result.question, result.id, undefined, result)
+    } else { draft.clear(); refreshBenefits() }
     status.value = ''
   } catch (cause) {
     if (!valid()) return
@@ -568,32 +473,39 @@ async function reconcile() {
   }
 }
 
-async function beginRemote(current: Session, question: string, retryId?: string, firstKey?: string) {
+async function beginRemote(current: Session, question: string, retryId?: string, firstKey?: string, resume?: Message) {
   const previous = current.messages.find(item => item.id === retryId)
-  const message: Message = {
-    id: previous?.id || firstKey || requestId(), question, status: 'sending', context: previous ? previous.context : current.context,
+  const message: Message = resume || {
+    id: previous?.id || firstKey || requestId(), question, status: 'sending',
     remote: previous?.remote,
-    task: previous?.task || (current.readingId || current.context || questionUsesReading(question) ? 'reading' : 'general'),
+    task: 'general',
   }
-  if (!storeMessage(current.id, message)) { error.value = '消息保存失败，请检查本机存储。'; return }
+  if (!resume && !storeMessage(current.id, message)) { error.value = '消息保存失败，请检查本机存储。'; return }
   if (firstKey && firstConversation.state.value?.key === firstKey) firstConversation.write(null)
   pending.value = true
-  input.value = ''
+  if (!resume) input.value = ''
+  draft.start(message.id, resume?.partial)
   error.value = ''
-  status.value = '正在提交消息…'
+  status.value = resume ? '正在续接回答…' : '正在提交消息…'
   let handle: StreamHandle | undefined
   const owner = identity.value?.id
   try {
-    handle = sendRemoteTurn(current, message, (_event, reply) => {
+    handle = sendRemoteTurn(current, message, (event, reply) => {
       if (onlineRun !== handle) return
-      storeMessage(current.id, reply)
-      refreshBenefits()
+      if (event === 'result') {
+        draft.clear()
+        refreshBenefits()
+      }
+      if (!resume || event === 'result') storeMessage(current.id, reply)
       status.value = ''
-    })
+    }, text => {
+      if (onlineRun === handle && !stopping.value) draft.append(text)
+    }, resume?.attempt ? { attempt: resume.attempt, seq: resume.lastSeq || 0 } : undefined)
     onlineRun = handle
     await handle.done
   } catch (cause) {
     if (onlineRun !== handle || identity.value?.id !== owner) return
+    if (resume) { status.value = '连接中断，正在同步服务器状态。'; return }
     if (cause instanceof ApiError && ((cause.status >= 400 && cause.status < 500 && cause.code !== 'turn_running')
       || cause.code === 'model_not_configured')) {
       error.value = apiMessage(cause)
@@ -613,7 +525,7 @@ async function beginRemote(current: Session, question: string, retryId?: string,
 function begin(question: string, retryId?: string, firstKey?: string) {
   const current = session.value
   const text = question.trim()
-  if (!current || !text || chatBusy.value || current.archived) return
+  if (!current || !text || chatBusy.value || current.archived || resultHistory.value) return
   followLatest.value = true
   if (current.online) {
     void beginRemote(current, text, retryId, firstKey)
@@ -624,7 +536,7 @@ function begin(question: string, retryId?: string, firstKey?: string) {
     return
   }
   error.value = ''
-  status.value = '正在读取当前资料并整理示例解读…'
+  status.value = '正在整理示例回答…'
   input.value = ''
   const old = retryId && current.messages.find((item) => item.id === retryId)
   const context = old ? old.context : current.context
@@ -678,6 +590,7 @@ async function stopRun() {
     const owner = identity.value?.id
     const handle = onlineRun
     stopping.value = true
+    draft.freeze()
     try {
       const result = await stopRemoteTurn(current.id, message)
       if (identity.value?.id !== owner || session.value?.id !== current.id) return
@@ -701,6 +614,7 @@ async function stopRun() {
   }
 }
 function closeStream() {
+  draft.clear()
   recoveryGeneration++
   clearTimeout(recoveryTimer)
   const handle = onlineRun
@@ -792,20 +706,6 @@ function activityTime(value: string) {
   if (Number.isNaN(date.getTime())) return displayDate(value)
   return displayDate(value) + ' ' + String(date.getHours()).padStart(2, '0') + ':' + String(date.getMinutes()).padStart(2, '0')
 }
-function attachContext() {
-  const current = session.value
-  if (!current || chatBusy.value) return
-  const next = selectedContext.value
-  confirmAction('更新关联资料', '新消息将使用选中的资料，历史回答保留原来的引用。', async () => {
-    try {
-      if (current.online) await updateRemoteSession(current, { reading_id: sourceId.value || null })
-      else updateSession(current.id, { context: next })
-      changeContext.value = false
-    } catch (cause) {
-      error.value = apiMessage(cause)
-    }
-  })
-}
 function removeSession(itemId: string) {
   const item = sessions.state.value.find((entry) => entry.id === itemId)
   confirmAction('删除对话', '删除当前会话及其中的消息。', async () => {
@@ -839,6 +739,7 @@ async function saveTitle(id: string) {
   <AppShell
     :class="{ 'ai-first-shell': view === 'new' }"
     :entering="entering"
+    :heading-scene="view === 'index' ? 'room' : undefined"
     section="ai"
     :back-label="sourceConcern ? '返回' + findConcern(query.topic)?.title : view === 'chat' ? '返回历史对话' : view === 'report' ? '返回我的报告' : view === 'preview' ? '返回报告目录' : '返回 AI 对话'"
     :back-to="sourceConcern || destination('ai', view === 'chat' ? 'history' : view === 'report' ? 'my-reports' : view === 'preview' ? 'reports' : undefined,
@@ -859,7 +760,7 @@ async function saveTitle(id: string) {
         <text v-if="rosterUnavailable" class="notice" role="status">模型暂不可用，可回看历史对话。</text>
         <view class="role-roster" ref="listViewport" @click.capture="rememberViewport">
           <view v-for="(item, index) in roles" :key="item.id" class="panel role-card">
-            <NavLink class="role-portrait" :aria-label="'查看' + item.name + '的角色背景'" :to="destination('ai', 'role', { id: item.id })">
+            <NavLink class="role-portrait" :aria-label="'和' + item.name + '聊天'" :to="destination('ai', 'new', { role: item.id })">
               <ArtworkThumbnail round class="role-icon" :src="portrait(item)" :eager="index === 0"><AppIcon :glyph="item.glyph" /></ArtworkThumbnail>
             </NavLink>
             <NavLink class="role-open" :to="destination('ai', 'new', { role: item.id })">
@@ -868,6 +769,7 @@ async function saveTitle(id: string) {
               <text class="role-opening">{{ item.opening }}</text>
               <text v-if="!item.privateRole && roleParticipation[item.id]" class="muted small">截至目前，已有 {{ roleParticipation[item.id] }} 人聊过</text>
             </NavLink>
+            <NavLink class="link role-background" :to="destination('ai', 'role', { id: item.id })">角色背景</NavLink>
           </view>
         </view>
       </template>
@@ -924,7 +826,7 @@ async function saveTitle(id: string) {
       </template>
       <template v-else-if="view === 'new'">
         <view class="workspace chat first-chat">
-          <view class="chat-heading first-heading">
+          <view class="chat-heading first-heading room-heading" :class="'room-' + (promptRole?.domain || promptRole?.id || '')"><view class="room-art"><SceneImage scene="room" /></view>
             <view class="role-line">
               <ArtworkThumbnail v-if="promptRole" round eager class="chat-role-icon role-icon" :src="portrait(promptRole)"><AppIcon :glyph="promptRole.glyph" /></ArtworkThumbnail>
               <view><text class="panel-head block">{{ promptRole?.name || '对话' }}</text><text class="gold small">{{ promptRole?.privateRole ? '私有 AI 角色' : 'AI 角色' }}</text></view>
@@ -933,12 +835,6 @@ async function saveTitle(id: string) {
           </view>
           <view class="panel chat-main">
             <image class="chat-texture" aria-hidden="true" :src="silkTexture" mode="aspectFill" />
-            <view v-if="sourceId || profileId || reportId" class="first-source">
-              <button class="chip source-caption" :disabled="creating" @tap="firstSettings = 'source'">
-                {{ selectedContext ? '来源 · ' + selectedContext.title : !canPickSource ? '登录后核对所带资料' : loadingHistory ? '正在读取来源…' : '所带资料暂不可读取' }}
-              </button>
-              <button class="link first-action" :disabled="creating" @tap="firstSettings = 'source'">更换</button>
-            </view>
             <scroll-view scroll-y class="chat-transcript">
               <view class="first-examples stack">
                 <text v-if="firstOpening" class="bubble response">{{ firstOpening }}</text>
@@ -946,17 +842,14 @@ async function saveTitle(id: string) {
                 <text v-else class="muted">{{ isMember ? '这个角色已不可用，请换一个角色。' : '登录后可查看自己的私有角色。' }}</text>
                 <view v-if="examplePrompts.length" class="first-suggestions">
                   <button v-for="question in examplePrompts" :key="question" class="chip" :disabled="creating" @tap="focusFirst(question)">{{ question }}</button>
-                  <button v-if="hasMoreExamples" class="link first-action" @tap="promptPage++">换一组问题</button>
+                  <button v-if="hasMoreExamples" class="link first-action" hover-class="brand-text-press" @tap="promptPage++">换一组问题</button>
                 </view>
               </view>
             </scroll-view>
             <view class="chat-compose">
-              <NavLink v-if="cloudContext" class="link first-action" :to="benefitDestination('new', roleId, sourceId || undefined, { profile: profileId || undefined, report: reportId || undefined })">查看 AI 额度</NavLink>
               <text v-if="selectedRole?.model_available === false" class="muted small" role="status">模型暂不可用，可回看历史对话。</text>
-              <view v-if="!sourceId && !profileId && !reportId" class="first-source">
-                <button class="link first-action" :disabled="creating" @tap="firstSettings = 'source'">{{ questionUsesReading(input) ? '选择这次要用的资料' : '关联资料' }}</button>
-              </view>
-              <text v-if="error && firstSettings !== 'source'" class="error small" role="alert">{{ error }}</text>
+              <NavLink v-if="questionUsesReading(input)" class="link" :to="destination('account', 'records')">到原结果解读这次体验</NavLink>
+              <text v-if="error" class="error small" role="alert">{{ error }}</text>
               <view class="compose-entry">
                 <textarea v-model="input" :focus="firstFocus" :adjust-position="false" :disabled="creating" class="field area" maxlength="1500"
                   placeholder="写下第一句话" aria-label="第一句想问什么？" @blur="firstFocus = false" />
@@ -969,27 +862,6 @@ async function saveTitle(id: string) {
           <SelectField v-model="roleId" label="角色" :options="roleOptions" />
           <button class="btn primary" @tap="firstSettings = undefined">确认角色</button>
         </DetailDialog>
-        <DetailDialog v-if="firstSettings === 'source'" title="本轮关联资料" return-label="返回对话" @close="firstSettings = undefined">
-          <view class="stack">
-            <view v-if="selectedContext" class="notice stack">
-              <text>{{ selectedContext.title }}</text>
-              <NavLink class="link" :to="selectedContext.to">打开{{ selectedContext.kind === 'report' ? '报告' : '来源' }}</NavLink>
-              <NavLink v-if="reportId && attachedReading" class="link" :to="attachedReading.to">核对报告的原始体验</NavLink>
-              <text v-if="reportId && cloudContext" class="muted small">请指出想核对的章节或原句，回答会引用所带体验。</text>
-            </view>
-            <text v-if="!canPickSource" class="muted">登录后可以选择自己的资料。首句和已选来源会一起保留。</text>
-            <template v-else>
-              <SelectField :model-value="sourceId" label="关联体验" :options="columnSource" @update:model-value="chooseContext('reading', $event)" />
-              <BirthProfilePicker v-if="!cloudContext && savedProfiles.length" :model-value="profileId" label="关联档案"
-                :items="savedProfiles" clearable @update:model-value="chooseContext('profile', $event)" />
-              <SelectField v-if="columnReport.length > 1" :model-value="reportId" label="关联报告" :options="columnReport" @update:model-value="chooseContext('report', $event)" />
-              <text v-if="columnSource.length === 1 && columnReport.length === 1" class="muted small">找不到该角色可读取的体验。可以先发一句，也可以从已有体验结果进入。</text>
-              <button v-if="sourceId || profileId || reportId" class="link first-action" @tap="clearFirstContext">清空关联资料</button>
-            </template>
-            <text v-if="error" class="error small" role="alert">{{ error }}</text>
-            <button class="btn primary" @tap="firstSettings = undefined">返回输入</button>
-          </view>
-        </DetailDialog>
       </template>
       <template v-else-if="view === 'chat'">
         <view v-if="!session" class="panel muted"
@@ -999,7 +871,7 @@ async function saveTitle(id: string) {
         >
         <NavLink v-if="!session && live && !isMember && !loadingHistory" class="btn" :to="destination('login', undefined, { next: 'ai', nextView: 'chat', id: query.id })">登录后继续此对话</NavLink>
         <view v-if="session" class="workspace chat">
-          <view class="chat-heading">
+          <view class="chat-heading room-heading" :class="'room-' + (sessionRole?.domain || sessionRole?.id || '')"><view class="room-art"><SceneImage scene="room" /></view>
             <view class="chat-identity">
               <text class="panel-head">{{ session.title }}</text>
               <view class="chat-origin small muted"><text class="chat-origin-role">{{ session.roleName }}</text>
@@ -1021,44 +893,7 @@ async function saveTitle(id: string) {
               ><text>{{ session.context.title }}</text
               ><text class="gold">来源</text></NavLink
             >
-            <button class="btn" :disabled="chatBusy" @tap="changeContext = !changeContext">关联资料</button>
-            <view v-if="changeContext" class="stack">
-              <text class="muted small">更新后，新问题将使用新资料。历史回答保留原引用。</text>
-              <SelectField
-                :model-value="sourceId"
-                label="选择体验"
-                :options="columnSource"
-                @update:model-value="chooseContext('reading', $event)"
-              />
-              <BirthProfilePicker
-                :model-value="profileId"
-                v-if="!cloudContext && savedProfiles.length" label="选择档案"
-                :items="savedProfiles" clearable
-                @update:model-value="chooseContext('profile', $event)"
-              />
-              <SelectField
-                :model-value="reportId"
-                v-if="!cloudContext" label="选择报告"
-                :options="columnReport"
-                @update:model-value="chooseContext('report', $event)"
-              />
-              <button class="btn primary" @tap="attachContext">确认更新</button></view
-            >
-            <NavLink
-              class="btn"
-              :to="
-                session.roleId === 'dream' && session.context?.kind === 'reading'
-                  ? destination('account', 'result', { id: session.context.id, resume: 'dream-review' })
-                  : destination('ai', 'new', {
-                  role: sessionRoleAvailable ? session.roleId : session.roleSnapshot?.domain,
-                  source: session.context?.kind === 'reading' ? session.context.id : undefined,
-                  profile: session.context?.kind === 'profile' ? session.context.id : undefined,
-                  report: session.context?.kind === 'report' ? session.context.id : undefined,
-                })
-              "
-              >{{ session.roleId === 'dream' && session.context ? '调整线索并新开对话'
-                : session.roleSnapshot && !sessionRoleAvailable ? '用同领域的系统角色新开' : '开启独立会话' }}</NavLink
-            >
+            <NavLink class="btn" :to="destination('ai', 'new', { role: sessionRoleAvailable ? session.roleId : session.roleSnapshot?.domain })">另开普通对话</NavLink>
             <button class="link" @tap="toggleRename(session.title)">重命名</button>
             <view v-if="renaming" class="stack"
               ><input v-model="rename" class="field" maxlength="36" /><button
@@ -1078,6 +913,7 @@ async function saveTitle(id: string) {
             <scroll-view scroll-y class="chat-transcript" :scroll-into-view="scrollTarget" :scroll-top="transcriptTop"
               :lower-threshold="28" @scroll="onMessagesScroll" @scrolltolower="reachedLatest">
               <view class="stack">
+            <text class="chat-announcement" aria-live="polite" aria-atomic="true">{{ announcement }}</text>
             <text v-if="!session.online" class="notice">本机示例对话</text>
             <text v-if="chatOffline" class="notice">暂时无法同步，正在显示当前账号已读取的会话。</text>
             <text v-if="session.dreamSourceRemoved" class="notice">原梦境记录已删除。已保存的对话可继续回看。</text>
@@ -1102,20 +938,21 @@ async function saveTitle(id: string) {
                     role="button" tabindex="0" aria-haspopup="dialog" @tap="openCitation(message, cite)"
                     @keydown.enter.prevent="openCitation(message, cite)" @keydown.space.prevent="openCitation(message, cite)">{{ cite.title }}</button>
                 </view>
-                <button v-if="message.followUp" class="link agent-follow-up" :disabled="pending" @tap="input = message.followUp || ''">{{ message.followUp }}</button>
-                <button v-if="message.needsInput" class="link" @tap="chatOptionsOpen = true; changeContext = true">选择作为依据的体验</button>
+                <button v-if="message.followUp && !resultHistory" class="link agent-follow-up" :disabled="pending" @tap="input = message.followUp || ''">{{ message.followUp }}</button>
+                <NavLink v-if="message.needsInput" class="link" :to="destination('account', 'records')">回原结果继续解读</NavLink>
                 <NavLink v-if="message.context && !message.citations?.length" class="link block" :to="message.context.to"
                   >依据 · {{ message.context.evidence?.title || message.context.title }}</NavLink
                 ></view
               >
               <view v-else class="stack">
+                <text v-if="(draftId === message.id && draftText) || message.partial" class="bubble response streaming-answer" :class="{ writing: message.status === 'running' }" selectable>{{ draftId === message.id ? draftText || message.partial : message.partial }}</text>
                 <text class="muted small" aria-live="polite">{{ message.status === 'running' ? '正在生成' : message.status === 'sending' ? '等待服务器确认'
                   : message.status === 'stopped' ? '已停止' : message.status === 'unconfirmed' ? '服务器尚未收到此消息'
                   : turnErrors[message.errorCode || ''] || '本轮未完成' }}</text>
-                <button v-if="!chatBusy && !session.archived" class="link" @tap="begin(message.question, message.id)">重试这条问题</button>
+                <button v-if="!chatBusy && !session.archived && !resultHistory" class="link" @tap="begin(message.question, message.id)">重试这条问题</button>
               </view>
             </view>
-            <view v-if="!session.messages.length" class="chips"
+            <view v-if="!resultHistory && !session.messages.length" class="chips"
               ><button
                 v-for="question in examplePrompts"
                 :key="question"
@@ -1138,7 +975,9 @@ async function saveTitle(id: string) {
                 <text class="muted small">会话已归档</text>
                 <button class="btn" @tap="archiveSession(session)">恢复并继续</button>
               </view>
-              <view v-else class="compose-entry">
+              <NavLink v-else-if="resultHistory" class="btn primary" :to="destination('ai', 'new', { role: sessionRoleAvailable ? session.roleId : session.roleSnapshot?.domain })">以这个角色另开普通对话</NavLink>
+              <NavLink v-else-if="questionUsesReading(input)" class="link" :to="destination('account', 'records')">到原结果解读这次体验</NavLink>
+              <view v-if="!session.archived && !resultHistory" class="compose-entry">
                 <textarea v-model="input" class="field area" maxlength="1500" :adjust-position="false"
                   :placeholder="session.messages.length ? '写下想追问的内容' : '写下第一句问题'"
                   :aria-label="session.messages.length ? '写下想追问的内容' : '写下第一句问题'" />
@@ -1153,7 +992,7 @@ async function saveTitle(id: string) {
       <PrivateRolePanel v-else-if="view === 'custom' || view === 'role-edit'" :editing="view === 'role-edit'"
         :role-id="query.id" :loading="loadingHistory" />
       <ReportCenter v-else-if="['reports', 'preview', 'report', 'my-reports'].includes(view)"
-        :key="[view, query.id, query.source, query.topic].join(':')" :view="view" :query="query" :activation="activation" />
+        :key="[view, query.id, query.source, query.topic].join(':')" :view="view" :query="query" :activation="activation" :read-scroll="readScroll" />
     </view>
     <DetailDialog v-if="visibleCitation" :title="visibleCitation.title" :category="citationTarget ? '原始快照依据' : '知识条目'"
       return-label="返回这条消息" @close="closeCitation">
@@ -1169,6 +1008,10 @@ async function saveTitle(id: string) {
   </AppShell>
 </template>
 <style scoped>
+.chat-announcement { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+.streaming-answer { white-space:pre-wrap; }
+.streaming-answer.writing::after { content:''; display:inline-block; width:2px; height:1em; margin-left:3px; vertical-align:text-bottom; background:var(--gold); }
+.role-background { grid-column:2; justify-self:start; }
 .agent-point { display:grid; gap:6px; margin-top:10px; padding-top:8px; border-top:1px solid #d6b66c35; }
 .agent-sources,.agent-follow-up { margin-top:10px; }
 .agent-citation { max-width:100%; margin-inline:0; white-space:normal; text-align:left; }
@@ -1267,4 +1110,15 @@ async function saveTitle(id: string) {
   background: linear-gradient(145deg, #241930, #1a1228);
   border: 1px solid #61466d96;
 }
+</style>
+
+<style scoped>
+.room-heading { position:relative; isolation:isolate; overflow:hidden; border-radius:12px; background:#221828; }
+.chat-heading.room-heading { padding:8px 12px; }
+.room-art { position:absolute; inset:0; z-index:-1; pointer-events:none; opacity:.62; }
+.room-art::after { position:absolute; inset:0; content:''; background:linear-gradient(90deg,#1d1525df,transparent 90%); }
+.room-diviner { box-shadow:inset 2px 0 #aa8057; }
+.room-astrologer { box-shadow:inset 2px 0 #8e88b6; }
+.room-dream { box-shadow:inset 2px 0 #89989c; }
+.room-report { box-shadow:inset 2px 0 #ab996b; }
 </style>

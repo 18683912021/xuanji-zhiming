@@ -7,7 +7,15 @@ from uuid import UUID, uuid4
 
 from anyio import CapacityLimiter, to_thread
 from fastapi import APIRouter, Header, Query, Request, Response
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    computed_field,
+    model_validator,
+)
 from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.dialects.mysql import insert
 from starlette.concurrency import run_in_threadpool
@@ -18,7 +26,7 @@ from app.core.db import DbSession, utc_now
 from app.core.errors import ApiError
 from app.core.participation import eligible_accounts
 from app.readings import dream as dream_rules
-from app.readings import personality, rules
+from app.readings import interpretation, personality, rules
 from app.readings.advanced_astro import VERSION as ADVANCED_ASTRO_VERSION
 from app.readings.advanced_astro import AdvancedInput, build_advanced
 from app.readings.astro import NATAL_VERSION as ASTRO_VERSION
@@ -40,7 +48,7 @@ from app.readings.calendar import calendar_detail, calendar_month, calendar_term
 from app.readings.fortune import FortunePeriod, fortune_for
 from app.readings.liuyao import VERSION as LIUYAO_VERSION
 from app.readings.liuyao import Topic, build_liuyao
-from app.readings.models import Reading
+from app.readings.models import Reading, ReadingInterpretation
 from app.readings.oracle import VERSION as ORACLE_VERSION
 from app.readings.oracle import OracleTopic, draw_oracle
 from app.readings.personal_daily import VERSION as DAILY_ASTRO_VERSION
@@ -113,6 +121,16 @@ class ReadingOut(BaseModel):
     note: str
     created_at: datetime
 
+    @computed_field
+    @property
+    def interpretation_preview(self) -> dict | None:
+        if self.kind not in interpretation.READER_KINDS:
+            return None
+        doc = interpretation.build_document(self.kind, self.result, self.request_data,
+                                            self.snapshot.model_dump() if self.snapshot else None,
+                                            self.rules_version, reading_id=str(self.id))
+        return interpretation.preview(doc)
+
 
 class ReadingSummary(BaseModel):
     id: UUID
@@ -131,7 +149,16 @@ class ReadingPage(BaseModel):
     next_offset: int | None
 
 
+class QuestionSituation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    stage: Literal["准备中", "进行中", "复盘中"] | None = None
+    horizon: Literal["今天", "一周", "一个月"] | None = None
+    relationship: Literal["朋友", "同事", "伴侣"] | None = None
+
+
 class TarotInput(BaseModel):
+    situation: QuestionSituation | None = None
+    topic: Literal["love", "career", "relationships", "choices", "self", "daily"] | None = None
     spread_id: TarotSpread = "single"
     question: Question = ""
     positions: TarotPositions | None = None
@@ -189,6 +216,7 @@ class DreamInput(BaseModel):
 
 
 class LiuyaoInput(BaseModel):
+    situation: QuestionSituation | None = None
     question: Question = ""
     lines: Annotated[list[Literal[6, 7, 8, 9]], Field(min_length=6, max_length=6)] | None = None
     method: Literal["coins", "manual", "mixed"] | None = None
@@ -590,6 +618,15 @@ async def liuyao_example() -> dict:
         [7, 8, 7, 8, 9, 7], datetime.fromisoformat("2024-04-21T12:00:00+08:00"),
         validate_zone("Asia/Shanghai"), topic="money",
     )
+
+
+@router.get("/examples/liuyao/interpretation")
+async def example_liuyao_interpretation() -> dict:
+    result = await liuyao_example()
+    source = {"method": "manual", "topic": "money", "lines": [line["value"] for line in result["lines"]],
+              "question": "一笔共同开支怎样跟进？"}
+    return interpretation.build_document("liuyao", result, source, make_snapshot("liuyao", source, result, LIUYAO_VERSION),
+                                         LIUYAO_VERSION, reading_id="example:liuyao", audience="example")
 
 
 @router.post("/bazi")
@@ -1128,6 +1165,38 @@ async def reading_summaries(
         items=[ReadingSummary.model_validate(row) for row in records[:limit]],
         next_offset=offset + limit if len(records) > limit and offset + limit <= 10000 else None,
     )
+
+
+class InterpretationInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    situation: QuestionSituation | None = None
+
+
+@router.get("/examples/star/interpretation")
+def example_interpretation() -> dict:
+    return interpretation.star_example()
+
+
+@router.post("/{reading_id}/interpretation")
+async def interpret_reading(reading_id: UUID, payload: InterpretationInput, db: DbSession, account: Actor) -> dict:
+    item = await db.scalar(select(Reading).where(Reading.id == reading_id, Reading.account_id == account.id).with_for_update())
+    if item is None:
+        raise ApiError(404, "reading_not_found", "体验记录不存在。")
+    if item.kind == "dream":
+        raise ApiError(422, "select_dream_clues", "请在梦境整理中勾选本次希望使用的片段。")
+    context = (payload.situation.model_dump(exclude_none=True) if payload.situation is not None
+               else item.request_data.get("situation") or {})
+    key = interpretation.fingerprint(dict(owner=str(account.id), reading=str(item.id), rules=item.rules_version,
+        snapshot=(item.snapshot or {}).get("schema_version"), topic=item.request_data.get("topic"),
+        version=interpretation.VERSION, context=context))
+    saved = await db.get(ReadingInterpretation, (item.id, key))
+    if saved:
+        return saved.document
+    document = interpretation.build_document(item.kind, item.result, item.request_data, item.snapshot, item.rules_version,
+                                            reading_id=str(item.id), context=context, created_at=utc_now().isoformat())
+    db.add(ReadingInterpretation(reading_id=item.id, cache_key=key, document=document))
+    await db.commit()
+    return document
 
 
 @router.get("/{reading_id}")

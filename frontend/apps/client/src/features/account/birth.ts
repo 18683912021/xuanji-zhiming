@@ -1,6 +1,18 @@
 import type { Calendar } from '../charts/bazi'
 
 export const BEIJING_TIME_ZONE = 'Asia/Shanghai'
+export function birthPurpose(view?: string, chapter?: string) {
+  switch (view) {
+    case 'bazi': case 'cycles': case 'match-bazi':
+      return chapter === 'decade' ? '大运顺逆采用所选人的排盘口径，起运时间还需出生时刻。'
+        : '八字可先看日期能确定的柱。时柱需当地时刻，真太阳时另需出生地经度；交节或跨日时显示候选。'
+    case 'ziwei': return '紫微用出生时辰安命宫和身宫，用本次男命或女命口径确定大限走向。'
+    case 'astro': case 'transit': case 'personal': case 'advanced': case 'match-astro': case 'match':
+      return '西洋日期盘可看行星当天的范围。宫位、上升和天顶还需出生时刻、出生地经纬度和当地时区。'
+    case 'mansion': return '本宿取当地出生日期。两人关系分别使用各自档案的日期。'
+    default: return '先填昵称与出生日期即可建档。测算时可以选择本人、家人或朋友。'
+  }
+}
 const oldZones: Record<string, string> = {
   'UTC+08:00': BEIJING_TIME_ZONE,
   'UTC+00:00': 'Etc/UTC',

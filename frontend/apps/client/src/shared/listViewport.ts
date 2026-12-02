@@ -1,4 +1,4 @@
-import { nextTick, onActivated, ref, type ComponentPublicInstance } from 'vue'
+import { getCurrentInstance, nextTick, onActivated, onBeforeUnmount, ref, type ComponentPublicInstance } from 'vue'
 import { onHide, onPageScroll, onShow } from '@dcloudio/uni-app'
 
 // uni-app detaches cached H5 pages during navigation. Browsers can reset the
@@ -38,4 +38,24 @@ export function usePageViewport(rememberOnHide?: (top: number) => void) {
 export async function restorePageViewport(top: number) {
   await nextTick()
   uni.pageScrollTo({ scrollTop: top, duration: 0 })
+}
+
+export function usePageAnchor() {
+  const component = getCurrentInstance()?.proxy
+  let visible = true
+  onShow(() => { visible = true })
+  onHide(() => { visible = false })
+  onBeforeUnmount(() => { visible = false })
+  return (selector: string) => {
+    if (!component || !visible) return
+    const query = uni.createSelectorQuery().in(component)
+    let top: number | undefined
+    query.select(selector).boundingClientRect(node => { top = !Array.isArray(node) ? node?.top : undefined })
+    query.selectViewport().scrollOffset(viewport => {
+      if (visible && top !== undefined && !Array.isArray(viewport)) {
+        uni.pageScrollTo({ scrollTop: Math.max(0, (viewport?.scrollTop || 0) + top), duration: 0 })
+      }
+    })
+    query.exec()
+  }
 }

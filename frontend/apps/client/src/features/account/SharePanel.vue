@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CopyButton from '../../components/CopyButton.vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import AppIcon from '../../components/AppIcon.vue'
 import AppSwitch from '../../components/AppSwitch.vue'
@@ -12,7 +13,7 @@ import { events, refreshCalendarEvents } from '../calendar/events'
 import { fetchReading, readings } from '../divination/records'
 import { createShare, shares, type SharedItem } from './state'
 
-const props = defineProps<{ view: string; query: Query }>()
+const props = defineProps<{ view: string; query: Query; appearance?: number }>()
 type Preview = { title: string; summary: string }
 type ApiShare = Preview & { id: string; created_at: string; expires_at: string; state?: SharedItem['state'] }
 
@@ -58,12 +59,6 @@ const shareFields = computed(() => {
   const parts = preview.value || localPreview.value
   return { title: parts.title, summary: includeSummary.value ? parts.summary : '' }
 })
-function copyPublicSentence() {
-  if (reading.value?.kind === 'book' && shareFields.value.summary) {
-    uni.setClipboardData({ data: shareFields.value.summary })
-  }
-}
-
 const returnTo = computed(() => {
   if (props.query.kind === 'event') return destination('account', 'event-edit', { id: props.query.id })
   if (props.query.report) return destination('ai', 'report', { id: props.query.report })
@@ -79,10 +74,10 @@ async function refresh() {
   retryShare.value = false
   preview.value = undefined
   preparing.value = true
+  if (props.view === 'share') fetched.value = undefined
   try {
     await restoreIdentity()
     if (props.view === 'share') {
-      fetched.value = undefined
       if (!props.query.id || !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(props.query.id)) {
         error.value = '链接不完整，请从分享者发送的原链接打开。'
         return
@@ -117,6 +112,9 @@ async function refreshOwned() {
 }
 
 onMounted(() => { if (live) void refresh() })
+watch(() => props.appearance, () => {
+  if (live && props.view === 'share' && !preparing.value) void refresh()
+})
 watch(() => identity.value?.id, (next, previous) => {
   if (live && next !== previous && !preparing.value && props.view !== 'share') void refresh()
 })
@@ -177,15 +175,9 @@ if (/^https:\/\/[^/\s?#]+(?:\/[^\s?#]*)?$/i.test(configuredWeb)
   || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(?:\/[^\s?#]*)?$/i.test(configuredWeb)) linkBase = configuredWeb
 // #endif
 
-function copyShare(item?: SharedItem) {
-  const share = item || publicShare.value
-  if (!linkBase || !share?.online || stateOf(share) !== 'active') return
-  const target = urlFor(destination('account', 'share', { id: share.id }))
-  uni.setClipboardData({
-    data: linkBase + '#' + target,
-    success: () => toast('分享链接已复制。'),
-    fail: () => toast('复制失败，请重试。'),
-  })
+function shareUrl(share: SharedItem) {
+  if (!linkBase || !share.online || stateOf(share) !== 'active') return ''
+  return linkBase + '#' + urlFor(destination('account', 'share', { id: share.id }))
 }
 </script>
 
@@ -217,8 +209,7 @@ function copyShare(item?: SharedItem) {
           <button class="btn primary" :disabled="publishing || (live && !!member && !preview)" @tap="publish">
             {{ publishing ? '正在生成…' : !live ? '生成本机预览' : member ? '确认并生成分享链接' : '登录后生成分享' }}
           </button>
-          <button v-if="reading?.kind === 'book' && shareFields.summary" class="link"
-            @tap="copyPublicSentence">复制公开句子</button>
+          <CopyButton v-if="reading?.kind === 'book' && shareFields.summary" :value="shareFields.summary" label="复制公开句子" />
           <button v-if="error && !preview && live" class="btn" @tap="refresh">重新读取</button>
           <button class="link back-step" @tap="confirming = false">返回分享预览</button>
           <button class="link return-source" @tap="back(returnTo)">返回原内容</button>
@@ -242,7 +233,7 @@ function copyShare(item?: SharedItem) {
         </NavLink>
         <view v-else class="stack"><text>{{ item.title }}</text><text class="muted small">{{ linkStates[stateOf(item)] }} · {{ displayDate(item.expiresAt || '') }}</text></view>
         <view v-if="stateOf(item) === 'active'" class="actions">
-          <button v-if="item.online && linkBase" class="link" @tap="copyShare(item)">复制链接</button>
+          <CopyButton v-if="item.online && linkBase" :value="shareUrl(item)" label="复制链接" />
           <button class="link" @tap="revoke(item)">撤回</button>
         </view>
       </view>
@@ -255,7 +246,7 @@ function copyShare(item?: SharedItem) {
       <text class="muted small">{{ publicShare.online ? '有效至 ' + displayDate(publicShare.expiresAt || '') : '本机预览' }}</text>
       <text v-if="error" class="error">{{ error }}</text>
       <view class="actions">
-        <button v-if="publicShare.online && linkBase" class="btn" @tap="copyShare()">复制分享链接</button>
+        <CopyButton v-if="publicShare.online && linkBase" :value="shareUrl(publicShare)" variant="btn" label="复制分享链接" />
         <!-- #ifdef MP-WEIXIN -->
         <button v-if="publicShare.online" class="btn primary" open-type="share">发给微信好友</button>
         <!-- #endif -->

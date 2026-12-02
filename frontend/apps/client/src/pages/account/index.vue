@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { onLoad, onPageScroll, onShareAppMessage } from '@dcloudio/uni-app'
+import { onLoad, onPageScroll, onShareAppMessage, onShow } from '@dcloudio/uni-app'
 import AccountPage from './AccountPage.vue'
 import { destination, go, urlFor, type Query } from '../../shared/navigation'
 
 const query = ref<Query>()
+const appearance = ref(0)
+onShow(() => { appearance.value++ })
 const scrollTop = ref(0)
 onPageScroll(event => { scrollTop.value = event.scrollTop })
 onLoad((value) => {
@@ -28,5 +30,5 @@ onShareAppMessage(() => {
 </script>
 
 <template>
-  <AccountPage v-if="query" :query="query" :scroll-top="scrollTop" />
+  <AccountPage v-if="query" :query="query" :scroll-top="scrollTop" :appearance="appearance" />
 </template>
