@@ -14,7 +14,7 @@ import { concerns } from '../../features/catalog/concerns'
 import AppIcon from '../../components/AppIcon.vue'
 import NavLink from '../../components/NavLink.vue'
 import SectionHeading from '../../components/SectionHeading.vue'
-import { preferences } from '../../features/account/state'
+import { preferences, refreshBirthProfiles, savedProfiles } from '../../features/account/state'
 import { allowsReport, loadReportTemplates, type ReportTemplate } from '../../features/ai/reports'
 import ConcernGrid from '../../features/catalog/ConcernGrid.vue'
 import TopicsList from '../../features/catalog/TopicsList.vue'
@@ -24,7 +24,7 @@ import { matchingTopics } from '../../features/divination/lightDraw'
 import { useDailyTarot } from '../../features/divination/dailyTarot'
 import { readings } from '../../features/divination/records'
 import { matchingAvailable, refreshMatchingAvailability } from '../../features/social/availability'
-import { live } from '../../shared/api'
+import { identity, live, restoreIdentity } from '../../shared/api'
 import { reportArtwork, reportPlaceholder, rolePortrait, silkTexture } from '../../shared/artwork'
 import { restorePageViewport } from '../../shared/listViewport'
 import { destination, urlFor } from '../../shared/navigation'
@@ -51,6 +51,17 @@ const railRestore = ref(railLeft)
 const searchFocused = ref(false)
 const frame = ref<ComponentPublicInstance>()
 const reducedMotion = useReducedMotion()
+const profilesChecked = ref(!live)
+async function checkProfiles() {
+  if (!live) return
+  profilesChecked.value = false
+  try {
+    await restoreIdentity(false, true)
+    await refreshBirthProfiles()
+    profilesChecked.value = true
+  } catch { /* The tools are still usable while profile details are unavailable. */ }
+}
+const showExamples = computed(() => profilesChecked.value && !savedProfiles.value.length)
 const { action: dailyAction } = useDailyTarot(!props.collection || props.collection.id === 'tarot')
 
 const words = computed(() => catalogWords(search.value))
@@ -65,6 +76,7 @@ const visibleCollections = computed(() => collections.value.filter(item => !filt
 
 function includeTool(tool: Tool) {
   if (props.view === 'relationships' && !tool.relationship) return false
+  if (tool.status === '示例' && !showExamples.value) return false
   if (tool.to.section === 'social' && ['matching', 'birthday'].includes(tool.to.view || '')) return matchingAvailable.value
   if (tool.to.section === 'social' && tool.to.view === 'invite') return live
   if (toolStatus(tool) === '暂不开放') return false
@@ -98,7 +110,7 @@ const examples = [
   { category: 'astrology', label: '试读公开本命盘', to: destination('charts', 'astro', { sample: '1' }) },
   { category: 'eastern', label: '试读紫微子时例盘', to: destination('charts', 'ziwei', { sample: 'rat' }) },
 ]
-const activeExample = computed(() => !words.value.length && examples.find(item => item.category === activeCollection.value))
+const activeExample = computed(() => showExamples.value && !words.value.length && examples.find(item => item.category === activeCollection.value))
 const templates = ref<ReportTemplate[]>([])
 const reportFailed = ref(false)
 const reportPending = ref(false)
@@ -134,7 +146,8 @@ watch(shelf, value => {
   if (value === 'roles') void refreshRoles()
 }, { immediate: true })
 function reportLink(item: ReportTemplate) {
-  return destination('ai', 'preview', { id: item.id, topic: item.topic || undefined, from: 'explore-reports' })
+  const record = readings.state.value.find(record => record.saved && allowsReport(item, record))
+  return destination('ai', 'preview', { id: item.id, topic: item.topic || undefined, source: record?.id, from: 'explore-reports' })
 }
 function roleLink(id: string) {
   return destination('ai', 'new', { role: id, from: 'explore' })
@@ -234,9 +247,11 @@ function selectShelf(id: Shelf) {
 function appear() {
   void restore()
   void refreshMatchingAvailability()
+  void checkProfiles()
 }
 
 watch(() => props.appearance, appear)
+watch(() => identity.value?.id, () => { void checkProfiles() })
 onMounted(appear)
 onActivated(restore)
 
@@ -306,8 +321,8 @@ function suggest(value: string) {
         <text v-else-if="!reportList.length" class="notice" role="status">当前没有开放的推荐报告。</text>
         <NavLink v-for="item in reportList" :key="item.id" class="panel shelf-row" :id="'report-' + item.id" :to="reportLink(item)" @tap="remember(urlFor(reportLink(item)), 'report-' + item.id)">
           <ArtworkThumbnail :src="reportArtwork(item.topic) || reportPlaceholder"><AppIcon name="note" /></ArtworkThumbnail>
-          <view class="shelf-copy"><text class="explore-tool-name content-title">{{ item.name }}</text><text>{{ item.sample_summary || item.description }}</text></view>
-          <text class="explore-row-action">看样例</text>
+          <view class="shelf-copy"><text class="explore-tool-name content-title">{{ item.name }}</text><text>{{ item.description }}</text></view>
+          <text class="explore-row-action">查看报告</text>
         </NavLink>
       </view>
 
@@ -337,9 +352,9 @@ function suggest(value: string) {
               @tap="remember(urlFor(activeExample.to))">{{ activeExample.label }}</NavLink>
             <NavLink v-if="reportDirectory && !words.length && sampleTemplate" class="panel stack explore-report" :to="destination('ai', 'preview', { id: sampleTemplate.id, source: reportSource?.id, topic: sampleTemplate.topic || undefined })">
               <text class="explore-tool-name content-title">{{ sampleTemplate.name }}</text>
-              <text>样例 · {{ sampleTemplate.sample_summary }}</text>
+              <text>{{ sampleTemplate.description }}</text>
               <text class="explore-meta">所需资料 · {{ sampleTemplate.requires }}。生成前可查看所需额度。</text>
-              <text class="explore-row-action">{{ reportSource ? '使用已有记录预览' : '查看完整样例' }}</text>
+              <text class="explore-row-action">{{ reportSource ? '使用已有记录' : '查看所需资料' }}</text>
             </NavLink>
             <view v-if="matches.length" class="explore-sections">
               <view v-for="result in results" :key="result.id">

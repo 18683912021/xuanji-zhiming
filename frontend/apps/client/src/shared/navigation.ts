@@ -211,22 +211,33 @@ export function go(target: Destination, mode: NavigationMode = 'push') {
   // #endif
 }
 
-export async function back(fallback: Destination) {
+type OpenPage = ReturnType<typeof getCurrentPages>[number] & { options?: Query; $page?: { options?: Query } }
+
+function matchesDestination(page: OpenPage, target: Destination) {
+  const route = webPagePath('/' + (page.route || '').replace(/^\//, ''))
+  if (route !== webPagePath(nativePagePath(target))) return false
+  const options = page.options || page.$page?.options || {}
+  const view = decodeRouteValue(options.view) || 'index'
+  if (view !== (target.view || 'index')) return false
+  return Object.entries(target.query || {}).every(([key, value]) => value === undefined || decodeRouteValue(options[key]) === value)
+}
+
+export async function back(target: Destination, mode: 'target' | 'history' = 'target') {
   // #ifdef H5
   navigationSequence++
   if (dismissCurrentModal()) return
   // #endif
   const pages = getCurrentPages()
-  const accountHome = fallback.section === 'account' && (!fallback.view || fallback.view === 'index')
-  if (accountHome) {
-    const previous = pages.at(-2) as { route?: string; options?: Query; $page?: { options?: Query } } | undefined
-    const previousView = (previous?.options || previous?.$page?.options)?.view
-    const wasAccountHome = ['account', 'pages/account/index', 'pages/tabs/account'].includes(previous?.route || '')
-      && (!previousView || previousView === 'index')
-    if (!wasAccountHome) return go(destination('account'), 'root')
+  if (mode === 'history') {
+    if (pages.length > 1) return uni.navigateBack()
+    return go(target, 'root')
   }
-  if (pages.length > 1) return uni.navigateBack()
-  return go(fallback, 'root')
+  for (let index = pages.length - 2; index >= 0; index--) {
+    if (matchesDestination(pages[index] as OpenPage, target)) return uni.navigateBack({ delta: pages.length - 1 - index })
+  }
+  const tab = primaryTabs.some(item => primaryDestination(item.section).section === target.section)
+  if (tab && (!target.view || target.view === 'index')) return go({ ...target, view: undefined }, 'root')
+  return go(target, 'replace')
 }
 
 export function toast(title: string) {

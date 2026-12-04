@@ -7,7 +7,7 @@ import { dateKey, makeId, readPreviousWebData } from '../../shared/storage'
 import { accountStore, ApiError, api, identity, live, requireVisitor } from '../../shared/api'
 import { degreeText, type NatalResult, type TransitResult } from '../charts/astro'
 import type { PersonalPeriod } from '../charts/personalPeriod'
-import { aspectTitle, type DailyEventSnapshot } from '../charts/personalDaily'
+import { aspectTitle, type DailyEventSnapshot, type DailyOverviewSnapshot } from '../charts/personalDaily'
 import type { AdvancedResult } from '../charts/advancedAstro'
 import { cards, choicePosition, type DailyTarotText, type DrawnCard, type TarotChoices } from './tarot'
 import { readComparison } from './choiceComparison'
@@ -280,7 +280,8 @@ type WireResult =
   | { kind: 'advanced-astro'; result: AdvancedResult }
   | { kind: 'astro-transit'; result: TransitResult }
   | { kind: 'astro-period'; result: PersonalPeriod }
-  | { kind: 'astro-daily'; result: DailyEventSnapshot }
+  | { kind: 'astro-daily'; result: DailyEventSnapshot | DailyOverviewSnapshot }
+  | { kind: 'guide'; result: { subject: string; title: string; summary: string; facts: { label: string; value: string }[] } }
   | { kind: 'ziwei'; result: ZiweiResult }
   | { kind: 'match-astro'; result: SynastryResult }
   | { kind: 'dice'; result: { planet_index: number; planet: string; sign: string; sign_name: string; house: number; mapping_version?: string; faces?: DiceFace[] } }
@@ -440,11 +441,21 @@ function project(value: ApiReading): Reading {
         source: destination('charts', 'advanced', { snapshot: value.id }),
       }
     case 'astro-daily':
+      if (value.result.event === null) return {
+        ...common, title: '个人每日行运', summary: value.result.overview.theme,
+        sections: [{ title: '今天可以试试', content: value.result.overview.action }],
+        source: destination('today', 'personal', { date: value.result.day, timezone: value.result.timezone }),
+      }
       return {
         ...common, title: '个人每日行运相位', summary: aspectTitle(value.result.event), dailyEvent: value.result,
         sections: [{ title: '取样日期与时区', content: value.result.day + ' · ' + value.result.timezone }],
         source: destination('today', 'personal', { date: value.result.day, timezone: value.result.timezone }),
       }
+    case 'guide':
+      return { ...common, title: value.result.title, summary: value.result.summary,
+        sections: value.result.facts.map(fact => ({ title: fact.label, content: fact.value })),
+        source: value.result.subject === 'mansion' ? destination('charts', 'mansion') : value.result.subject === 'zodiac-pair'
+          ? destination('explore', 'compatibility') : destination('today', 'fortune') }
     case 'astro-period':
       return {
         ...common, title: '西洋个人行运', summary: value.result.summary,

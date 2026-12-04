@@ -14,7 +14,7 @@ import SelectField from '../../components/SelectField.vue'
 import BirthProfilePicker from '../../features/account/BirthProfilePicker.vue'
 import ProfileRequired from '../../features/account/ProfileRequired.vue'
 import { openChartProfileEditor, syncProfileLocation } from '../../features/account/profileFlow'
-import { defaultProfile, refreshBirthProfiles, savedProfiles } from '../../features/account/state'
+import { refreshBirthProfiles, savedProfiles } from '../../features/account/state'
 import { palaceObservations, ziweiPalaceName, type ZiweiPalace, type ZiweiPeriod, type ZiweiResult } from '../../features/charts/ziwei'
 import { fetchReading, performReading, updateReading, type Reading } from '../../features/divination/records'
 import { ApiError, api, apiMessage, identity, live, requestId, restoreIdentity } from '../../shared/api'
@@ -26,7 +26,7 @@ import { releaseModalHistory } from '../../shared/modalHistory'
 const props = defineProps<{ query: Query }>()
 const initial = props.query.snapshot
 const selected = ref(props.query.id || '')
-const profile = computed(() => selected.value ? savedProfiles.value.find(item => item.id === selected.value) : defaultProfile.value)
+const profile = computed(() => selected.value ? savedProfiles.value.find(item => item.id === selected.value) : savedProfiles.value[0])
 const sample = ref(props.query.sample === 'rat' || props.query.sample === 'ox' ? props.query.sample : '')
 const gender = ref('')
 const boundary = ref(props.query.ziweiBoundary === 'late_zi' ? 'late_zi' : 'midnight')
@@ -506,7 +506,7 @@ const guide = computed(() => {
         </view>
         <text v-if="!profile && savedProfiles.length" class="notice">原档案不可用，请选择当前账号的出生档案。</text>
         <view v-if="incomplete" class="notice stack">
-          <text>{{ profile?.approximateTime ? '档案仅记约 ' + profile.approximateTime + '。' : '档案缺出生时刻。' }}补充到分钟或秒后可排十二宫，也可先读公开例盘。</text>
+          <text>{{ profile?.approximateTime ? '档案仅记约 ' + profile.approximateTime + '。' : '档案缺出生时刻。' }}补充到分钟或秒后可排十二宫。</text>
           <button class="btn" @tap="editProfile(profile?.id)">补充出生时刻</button>
         </view>
         <text v-if="profile" class="muted small">本次采用 {{ profile.name }} · 档案性别 {{ profile.gender || '未填写' }}。男命或女命用于确定本盘大限走向，档案保留原值。</text>
@@ -514,7 +514,7 @@ const guide = computed(() => {
           <button v-if="profile && !incomplete && gender" class="btn primary" :disabled="busy" @tap="calculate">{{ busy ? '正在排盘…' : diagram ? '按所选资料排盘' : '计算紫微命盘' }}</button>
           <button v-if="profile" class="link" @tap="openSettings">排盘设置</button>
         </view>
-        <view class="actions ziwei-examples">
+        <view v-if="!savedProfiles.length" class="actions ziwei-examples">
           <button v-for="example in sampleOptions" :key="example.value" class="btn" @tap="sampleChart(example.value)">例盘 · {{ example.label }}</button>
         </view>
       </view>

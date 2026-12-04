@@ -3,7 +3,7 @@ import NavLink from '../../components/NavLink.vue'
 import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
 import BirthProfilePicker from '../../features/account/BirthProfilePicker.vue'
 import { openChartProfileEditor, syncProfileLocation } from '../../features/account/profileFlow'
-import { defaultProfile, refreshBirthProfiles, savedProfiles } from '../../features/account/state'
+import { refreshBirthProfiles, savedProfiles } from '../../features/account/state'
 import { synastryDestination } from '../../features/charts/synastry'
 import type { NatalBasis } from '../../features/charts/astro'
 import { apiMessage, identity, live, restoreIdentity } from '../../shared/api'
@@ -21,7 +21,7 @@ const initial: Tab = props.query.view !== 'transit' ? 'natal'
 const active = ref<Tab>(initial)
 const mounted = ref<Tab[]>([initial])
 const selected = ref(props.query.id || props.query.profile || '')
-const sample = ref(props.query.sample === '1')
+const sample = ref(!live && props.query.sample === '1' && !savedProfiles.value.length)
 const workspace = ref<InstanceType<typeof NatalWorkspace>>()
 const picker = ref<InstanceType<typeof BirthProfilePicker>>()
 const archivedNatal = initial === 'natal' ? props.query.snapshot : props.query.natal
@@ -30,7 +30,7 @@ const basis = shallowRef<NatalBasis>()
 const checking = ref(live)
 const profileIssue = ref('')
 const profile = computed(() => sample.value || archivedNatal || archivedTransit ? undefined
-  : selected.value ? savedProfiles.value.find(item => item.id === selected.value) : defaultProfile.value)
+  : selected.value ? savedProfiles.value.find(item => item.id === selected.value) : savedProfiles.value[0])
 const natalQuery = computed(() => ({
   ...props.query, snapshot: archivedNatal, sample: sample.value ? '1' : undefined,
 }))
@@ -64,7 +64,7 @@ async function loadProfiles() {
   profileIssue.value = ''
   try {
     if (live) { await restoreIdentity(); await refreshBirthProfiles() }
-    if (run === profileLoad && !selected.value && !defaultProfile.value && !archivedNatal && !archivedTransit) sample.value = true
+    if (run === profileLoad && !archivedNatal && !archivedTransit) sample.value = !selected.value && !savedProfiles.value.length
   }
   catch (error) { if (run === profileLoad) profileIssue.value = apiMessage(error) }
   finally { if (run === profileLoad) checking.value = false }
@@ -87,7 +87,7 @@ function onTabKey(event: KeyboardEvent, tab: Tab) {
 
 function chooseProfile(id: string) {
   basis.value = undefined
-  sample.value = !id
+  sample.value = !id && !savedProfiles.value.length
   selected.value = id
   syncProfileLocation(currentTarget())
 }
@@ -120,6 +120,7 @@ function useOwnProfile() {
   return editProfile(undefined, true)
 }
 function showSample() {
+  if (savedProfiles.value.length) return useOwnProfile()
   basis.value = undefined
   sample.value = true
   chooseTab('natal')
@@ -132,7 +133,7 @@ if (props.query.tab === 'sky' || props.query.tab === 'transit') chooseTab(props.
   <view class="content-width western-workspace" :class="{ 'natal-first': active === 'natal' && (profile || sample || archivedNatal) }">
     <view class="panel western-navigation">
       <BirthProfilePicker ref="picker" v-if="savedProfiles.length && !archivedNatal && !archivedTransit"
-        :items="savedProfiles" :model-value="profile?.id || ''" clearable empty-label="公开示例 · 伦敦"
+        :items="savedProfiles" :model-value="profile?.id || ''" empty-label="选择出生档案"
         :show-manage="false" allow-add name-only @add="editProfile()" @update:model-value="chooseProfile" />
       <text v-else-if="sample" class="gold small">公开本命例盘</text>
       <text v-else-if="archivedNatal || archivedTransit" class="gold small">历史星盘快照</text>

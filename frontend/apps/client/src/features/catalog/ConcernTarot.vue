@@ -3,9 +3,9 @@ import { computed, shallowRef, watch } from 'vue'
 import AppIcon from '../../components/AppIcon.vue'
 import ArtworkThumbnail from '../../components/ArtworkThumbnail.vue'
 import NavLink from '../../components/NavLink.vue'
+import QuestionInput from '../../components/QuestionInput.vue'
 import { refreshBirthProfiles, savedProfiles } from '../account/state'
 import { todayClock } from '../calendar/todayClock'
-import { sampleProfiles } from '../charts/study'
 import { comparisonDraft, defaultComparison, type ChoiceComparison } from '../divination/choiceComparison'
 import { useDailyTarot } from '../divination/dailyTarot'
 import { personalityDraft } from '../divination/personality'
@@ -13,12 +13,13 @@ import { loadReadingSummaries, readings, type Reading } from '../divination/reco
 import { dailyTarotText } from '../divination/tarot'
 import { identity, live, restoreIdentity } from '../../shared/api'
 import { reportArtwork } from '../../shared/artwork'
-import { destination, type Destination, type Query } from '../../shared/navigation'
+import { destination, go, type Destination, type Query } from '../../shared/navigation'
 import { displayDate, localStore } from '../../shared/storage'
-import { findConcern } from './concerns'
+import { concernQuestion, findConcern, saveConcernQuestion } from './concerns'
 
 const props = defineProps<{ id: string; activation?: number }>()
 const concern = computed(() => findConcern(props.id)!)
+const question = computed({ get: () => concernQuestion(props.id) || '', set: value => saveConcernQuestion(props.id, value) })
 const relationshipScenes = [{ value: '朋友', label: '朋友' }, { value: '家人', label: '家庭' }, { value: '合作', label: '合作' }]
 const scene = localStore('concern-relationship-scene', '朋友')
 const comparison = comparisonDraft.state
@@ -33,7 +34,6 @@ const workingQuiz = computed(() => personalityDraft.state.value && !personalityD
   ? personalityDraft.state.value : undefined)
 const quizAction = computed(() => workingQuiz.value?.phase === 'result' ? '回看本次测验'
   : workingQuiz.value ? '继续性格测验' : '做一次性格测验')
-const samplePair = { sample: '1', id: sampleProfiles[0]!.id, second: sampleProfiles[1]!.id }
 
 watch(() => props.activation, () => { if (props.id === 'daily') reloadDaily() })
 watch([() => props.activation, () => identity.value?.id], (_current, _previous, onCleanup) => {
@@ -63,12 +63,9 @@ function target(to: Destination, extra: Query = {}) {
   }
   if (to.section === 'charts' && to.view === 'bazi') {
     if (query.chapter === 'annual') query.year = clock.day.slice(0, 4)
-    if (query.chapter === 'relations') {
-      if (props.id === 'relationships') query.scene = scene.state.value
-      if (!query.sample && savedProfiles.value.length < 2) Object.assign(query, samplePair)
-    } else if (!savedProfiles.value.length) query.sample = '1'
+    if (query.chapter === 'relations' && props.id === 'relationships') query.scene = scene.state.value
   }
-  if (to.section === 'charts' && to.view === 'astro' && !savedProfiles.value.length) query.sample = '1'
+  if (to.section === 'charts' && ['bazi', 'astro'].includes(to.view || '')) query.id = savedProfiles.value[0]?.id
   return destination(to.section, to.view, query)
 }
 
@@ -79,21 +76,12 @@ const primary = computed(() => {
     ? { ...action, title: '回看上次测验', description: quiz.value.summary, to: target(destination('account', 'result', { id: quiz.value.id })) }
     : { ...action, title: quizAction.value, to: target(action.to) }
   const to = target(action.to)
-  return {
-    ...action, to, title: props.id === 'relationships' && to.query?.sample === '1' ? '看公开相处例子' : action.title,
-  }
+  return { ...action, to }
 })
 const more = computed(() => {
   const tools = concern.value.actions.slice(1).map(action => ({
     ...action, to: target(action.to),
-    title: action.to.query?.chapter === 'relations' && savedProfiles.value.length < 2 ? '看八字合盘例子' : action.title,
   }))
-  if (props.id === 'relationships' && savedProfiles.value.length >= 2) {
-    tools.unshift({
-      title: '看公开双人例子', description: '用合成档案看这个场景下的双向线索。', glyph: '◎',
-      to: target(concern.value.actions[0]!.to, samplePair),
-    })
-  }
   if (props.id === 'self' && quiz.value) {
     const action = concern.value.actions[0]!
     tools.unshift({ ...action, title: quizAction.value, to: target(action.to) })
@@ -101,24 +89,27 @@ const more = computed(() => {
   return tools
 })
 const reportTarget = computed(() => target(destination('ai', 'preview', { id: concern.value.report })))
+const primaryUsesQuestion = computed(() => primary.value.to.section === 'divination' && primary.value.to.view === 'tarot')
+function ask() {
+  if (!question.value.trim()) return
+  void go(destination('ai', 'new', { from: 'concern', topic: props.id }))
+}
 </script>
 
 <template>
   <view class="stack concern-guide">
     <view class="panel stack concern-primary">
       <view class="concern-question">
-        <view class="stack concern-question-copy">
-          <text class="panel-head">{{ concern.question }}</text>
-          <template v-if="id === 'daily' && dailyRecord">
-            <text class="gold">{{ displayDate(day) }} · {{ dailyRecord.summary }}</text>
-            <text v-if="dailyAdvice">{{ dailyAdvice }}</text>
-          </template>
-          <text v-else>{{ concern.guidance }}</text>
-        </view>
+        <QuestionInput v-model="question" class="concern-question-field" :placeholder="concern.question" />
         <ArtworkThumbnail :src="reportArtwork(concern.id)" eager>
           <AppIcon :glyph="concern.glyph" />
         </ArtworkThumbnail>
       </view>
+      <view v-if="id === 'daily' && dailyRecord" class="stack daily-advice">
+        <text class="gold">{{ displayDate(day) }} · {{ dailyRecord.summary }}</text>
+        <text v-if="dailyAdvice">{{ dailyAdvice }}</text>
+      </view>
+      <text v-else-if="question === concern.question" class="muted small">{{ concern.guidance }}</text>
 
       <view v-if="id === 'relationships'" class="chips" aria-label="相处场景">
         <button v-for="item in relationshipScenes" :key="item.value" class="chip concern-scene"
@@ -149,7 +140,9 @@ const reportTarget = computed(() => target(destination('ai', 'preview', { id: co
         {{ dailyRecord ? '当前显示 ' + displayDate(day) + ' 的日签缓存。' : '今日牌暂时无法读取。' }}
       </text>
       <view class="actions">
-        <NavLink class="btn primary concern-start" :to="primary.to">{{ primary.title }}</NavLink>
+        <NavLink v-if="primaryUsesQuestion" class="btn primary" :to="primary.to">{{ primary.title }}</NavLink>
+        <button class="btn" :class="{ primary: !primaryUsesQuestion }" :disabled="!question.trim()" @tap="ask">带着问题继续聊</button>
+        <NavLink v-if="!primaryUsesQuestion" class="btn" :to="primary.to">{{ primary.title }}</NavLink>
         <button v-if="id === 'daily' && dailyError" class="link" @tap="reloadDaily">重试读取</button>
       </view>
     </view>
@@ -162,7 +155,7 @@ const reportTarget = computed(() => target(destination('ai', 'preview', { id: co
       </NavLink>
       <NavLink class="row-link concern-tool" :to="reportTarget">
         <AppIcon name="note" />
-        <view class="stack concern-tool-copy"><text>看{{ concern.title }}报告样例</text><text class="muted small">打开一份可以直接阅读的主题样例</text></view>
+        <view class="stack concern-tool-copy"><text>{{ concern.title }}报告</text><text class="muted small">用已保存的资料生成或继续阅读自己的报告</text></view>
       </NavLink>
     </view>
   </view>
@@ -172,8 +165,8 @@ const reportTarget = computed(() => target(destination('ai', 'preview', { id: co
 .concern-guide { max-width: 860px; }
 .concern-primary, .concern-tools { border-color: var(--gilt-edge); background: var(--silk-weave), #24192e; }
 .concern-question { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
-.concern-question-copy { min-width: 0; gap: 8px; line-height: 1.55; }
-.concern-question-copy .panel-head { font: 650 clamp(20px, 2.2vw, 29px)/1.35 var(--serif); color: #fff0d7; }
+.concern-question-field { flex: 1; min-width: 0; }
+.daily-advice { gap: 4px; }
 .concern-scene { min-height: var(--control-height); }
 .choice-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
 .choice-field { display: grid; gap: 4px; min-width: 0; }

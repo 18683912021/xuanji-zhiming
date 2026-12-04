@@ -16,7 +16,7 @@ import PersonalityWorkspace from './PersonalityWorkspace.vue'
 import CultureAtlas from './CultureAtlas.vue'
 import { collectionDestination } from '../../features/catalog/tools'
 import { reportPreviewContext, reportReturn } from '../../features/ai/reportThemes'
-import { concernDestination, findConcern } from '../../features/catalog/concerns'
+import { concernReturn, findConcern } from '../../features/catalog/concerns'
 import { destination, type Query } from '../../shared/navigation'
 
 const query = ref<Query>({})
@@ -69,6 +69,7 @@ const collection = computed(() => {
   return collectionDestination(['liuyao', 'oracle', 'dice', 'book'].includes(view.value) ? 'divination' : 'self')
 })
 const returnLabel = computed(() => {
+  if (liuyaoExample.value) return '返回起卦'
   if (previousReport.value) return '返回报告预览'
   if (query.value.from === 'tarot-topic') return '返回专题预览'
   if (query.value.from === 'daily-tarot') return '返回今日一张'
@@ -78,8 +79,7 @@ const returnLabel = computed(() => {
   if (query.value.from === 'records' && lightTool.value) return query.value.mode === 'drafts' ? '返回未完成体验' : '返回体验记录'
   if (query.value.from === 'favorites' && ['palm', 'face'].includes(view.value)) return '返回收藏'
   if (query.value.from === 'explore') return '返回探索'
-  if (liuyaoExample.value) return '返回起卦'
-  if (concern.value) return '返回' + concern.value.title
+  if (concern.value && query.value.from === 'concern') return '返回' + concern.value.title
   if (view.value === 'card') return '返回塔罗牌义图鉴'
   if (isTarot.value) return '返回塔罗工具'
   return undefined
@@ -91,7 +91,7 @@ const returnLabel = computed(() => {
     :nav-section="query.from === 'favorites' && (view === 'face' || view === 'palm') ? 'account' : query.from === 'home' ? 'home' : 'explore'"
     :title="isTarot ? undefined : view === 'wishes' && query.tab === 'wall' ? '愿望墙' : titles[view]"
     :back-label="returnLabel"
-    :back-to="liuyaoExample ? destination('divination', 'liuyao', { ...reportContext, from: query.from, topic: query.topic }) : previousReport || (concern ? concernDestination(concern.id) : collection)"
+    :back-to="liuyaoExample ? destination('divination', 'liuyao', { ...reportContext, from: query.from, topic: query.topic }) : previousReport || concernReturn(query) || collection"
     detail
   >
     <template v-if="isTarot || ['liuyao', 'oracle', 'dice', 'book', 'dream', 'mbti', 'wishes'].includes(view)" #backdrop>

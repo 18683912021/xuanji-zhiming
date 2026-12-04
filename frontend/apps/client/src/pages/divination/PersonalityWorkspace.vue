@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ResultQuestion from '../../features/ai/ResultQuestion.vue'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import NavLink from '../../components/NavLink.vue'
 import PersonalityResult from '../../features/divination/PersonalityResult.vue'
@@ -196,11 +197,14 @@ watch(() => identity.value?.id, (owner, previous) => {
   if (previous) { intro.value = true; void loadBank() }
 })
 
-async function save() {
+async function save(visit = true) {
   const draft = attempt.value
   const preview = result.value
   if (!draft || !preview || pending.value) return
-  if (draft.readingId) return void go(resultTarget(draft.readingId))
+  if (draft.readingId) {
+    if (visit) void go(resultTarget(draft.readingId))
+    return draft.readingId
+  }
   error.value = ''
   pending.value = true
   try {
@@ -224,8 +228,12 @@ async function save() {
     if (!record || (live && submittedOwner !== identity.value?.id)) return
     lastRemote.value = record.id
     write({ ...draft, readingId: record.id })
-    if (active) void go(resultTarget(record.id))
-  } catch (cause) { error.value = apiMessage(cause) }
+    if (active && visit) void go(resultTarget(record.id))
+    return record.id
+  } catch (cause) {
+    if (!visit) throw cause
+    error.value = apiMessage(cause)
+  }
   finally { pending.value = false }
 }
 </script>
@@ -336,7 +344,8 @@ async function save() {
           :show-manage="false" :items="savedProfiles" :model-value="attempt.profileId || ''" :disabled="pending"
           @update:model-value="pickProfile" @add="addProfile" />
         <view class="actions">
-          <button class="btn primary preference-save" :disabled="pending" @tap="save">{{ pending ? '正在保存…' : attempt.readingId ? '打开已保存记录' : '保存测验结果' }}</button>
+          <ResultQuestion v-if="live" :key="attempt.key" :prepare="() => save(false)" role-id="report" scope="本次答卷与四维偏好" />
+          <button class="btn preference-save" :disabled="pending" @tap="save()">{{ pending ? '正在保存…' : attempt.readingId ? '打开已保存记录' : '保存测验结果' }}</button>
           <button v-if="!attempt.readingId" class="btn" :disabled="pending" @tap="review">返回核对</button>
           <button class="btn preference-restart" :disabled="pending" @tap="restart">重新测验</button>
         </view>

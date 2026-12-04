@@ -1,6 +1,10 @@
 export const webPagePaths: Readonly<Record<string, string>> = {
   '/pages/home/index': '/',
   '/pages/tabs/charts': '/charts/select',
+  '/pages/tabs/explore': '/explore',
+  '/pages/tabs/today': '/today',
+  '/pages/tabs/ai': '/ai',
+  '/pages/tabs/account': '/account',
   '/pages/charts/index': '/charts',
   '/pages/explore/index': '/explore',
   '/pages/today/index': '/today',

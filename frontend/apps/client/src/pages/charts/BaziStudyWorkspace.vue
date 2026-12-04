@@ -348,7 +348,7 @@ async function init(useSample = demo.value, fromLink = true, retain?: string[]) 
       seen.add(id)
       return id
     })
-    const preferred = (demo.value ? profiles.value[0]?.id : defaultProfile.value?.id) || ''
+    const preferred = profiles.value[0]?.id || ''
     members.value = relationMode.value
       ? [chosen[0] || (requested.some(Boolean) ? '' : preferred), chosen[1] || '', ...chosen.slice(2).filter(Boolean)].slice(0, maxRelationMembers)
       : [chosen[0] || (requested.some(Boolean) ? '' : preferred)].filter(Boolean)
@@ -569,7 +569,7 @@ function resetForMode() {
         <template v-else>
         <view class="rail-head"
           ><text class="rail-caption">{{ demo ? '公开示例' : relationMode ? '选两个人开始' : '出生档案' }}</text
-          ><button v-if="demo || profiles.length" class="link-action action-button" @tap="resetForMode">
+          ><button v-if="demo" class="link-action action-button" @tap="resetForMode">
             {{ demo ? '使用个人档案' : '看示例' }}
           </button></view
         >

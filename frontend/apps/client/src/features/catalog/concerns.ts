@@ -1,4 +1,5 @@
 import { destination, type Destination, type Query } from '../../shared/navigation'
+import { accountStore } from '../../shared/api'
 
 interface ConcernAction {
   title: string
@@ -87,6 +88,16 @@ export const concerns: Concern[] = [
 
 export const concernDestination = (id: string) => destination('explore', 'concern', { id })
 export const findConcern = (id?: string) => concerns.find((concern) => concern.id === id)
+const questions = accountStore<Record<string, string>>('concern-questions', {})
+
+export function concernQuestion(id?: string) {
+  const concern = findConcern(id)
+  if (concern) return questions.state.value[concern.id] ?? concern.question
+}
+
+export function saveConcernQuestion(id: string, question: string) {
+  if (findConcern(id)) questions.write({ ...questions.state.value, [id]: question.slice(0, 160) })
+}
 
 export function concernOrigin(query: Query): Query | undefined {
   if (query.from === 'concern' && findConcern(query.topic)) return { from: 'concern', topic: query.topic }

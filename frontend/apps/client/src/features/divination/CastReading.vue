@@ -10,6 +10,7 @@ import LiuyaoBoard from './LiuyaoBoard.vue'
 import LiuyaoEvidence from './LiuyaoEvidence.vue'
 import OracleSlip from './OracleSlip.vue'
 import ReadingEvidence from './ReadingEvidence.vue'
+import ResultQuestion from '../ai/ResultQuestion.vue'
 import { displayDate } from '../../shared/storage'
 import { diceFaces } from './lightDraw'
 import { basicLiuyao, castMethodLabel, yaoNames } from './liuyao'
@@ -28,7 +29,6 @@ const movingNames = computed(() => liuyao.value?.moving.map(position => yaoNames
 const dice = computed(() => props.reading.dice ? diceFaces(props.reading.dice) : [])
 const titles: Record<string, string> = { liuyao: '六爻卦象', dice: '本次星骰', oracle: '本次签文', book: '答案之书' }
 const title = computed(() => titles[props.reading.kind] || props.reading.title)
-const deepLabels: Record<string, string> = { liuyao: '看爻位与我的问题有什么关系', oracle: '把这支签放到我的问题里看', dice: '看这三面的组合', book: '用这句话再想一步' }
 </script>
 
 <template>
@@ -47,28 +47,33 @@ const deepLabels: Record<string, string> = { liuyao: '看爻位与我的问题�
       <text v-for="part in reading.sections" :key="part.title">{{ part.content }}</text>
     </view>
 
-    <InterpretationPanel :reading="reading" :label="deepLabels[reading.kind]" :button-only="reading.kind === 'book'" />
+    <InterpretationPanel :reading="reading" label="查看依据" :button-only="reading.kind === 'book'">
+      <template #actions>
+        <ResultQuestion v-if="reading.online" :reading-id="reading.id" role-id="diviner" :scope="title" />
+      </template>
+      <template #evidence>
+        <button v-if="liuyao || dice.length" class="btn cast-evidence" :aria-expanded="expanded" @tap="expanded = !expanded">
+          {{ expanded ? '收起计算细节' : liuyao ? '六爻与纳甲细节' : '三个骰面的释义' }}
+        </button>
+        <view v-if="expanded && liuyao" class="stack">
+          <text class="muted small">{{ castMethodLabel(liuyao) }} · 从最下面的初爻向上记录</text>
+          <LiuyaoBoard :lines="liuyao.lines" :coins="liuyao.coins" :result="liuyao" />
+          <LiuyaoEvidence v-if="liuyao.analysis" :chart="liuyao.analysis" :coins="liuyao.coins" expanded />
+        </view>
+        <view v-else-if="expanded && dice.length" class="stack">
+          <view v-for="part in reading.sections" :key="part.title" class="stack">
+            <text class="gold content-title">{{ part.title }}</text><text>{{ part.content }}</text>
+          </view>
+        </view>
+        <ReadingEvidence :key="reading.id" :reading="reading" />
+      </template>
+    </InterpretationPanel>
     <view v-if="reading.topic" class="cast-saved-question" :class="{ 'question-at-side': questionAtSide }">
       <text class="gold small">原问题</text><text>{{ reading.topic }}</text>
     </view>
     <text v-if="reading.situation" class="notice">本次采用 · {{ Object.values(reading.situation).join(' · ') }}。{{ situationAction(reading.situation) }}</text>
 
-    <button v-if="liuyao || dice.length" class="btn cast-evidence" :aria-expanded="expanded" @tap="expanded = !expanded">
-      {{ expanded ? '收起依据' : liuyao ? '展开六爻与纳甲依据' : '查看三面解读' }}
-    </button>
-    <view v-if="expanded && liuyao" class="stack">
-      <text class="muted small">{{ castMethodLabel(liuyao) }} · 从最下面的初爻向上记录</text>
-      <LiuyaoBoard :lines="liuyao.lines" :coins="liuyao.coins" :result="liuyao" />
-      <LiuyaoEvidence v-if="liuyao.analysis" :chart="liuyao.analysis" :coins="liuyao.coins" expanded />
-      <text v-else class="muted small">当前记录保留本卦、变卦和动爻。服务端新卦可查纳甲与排盘口径。</text>
-    </view>
-    <view v-else-if="expanded && dice.length" class="stack">
-      <view v-for="part in reading.sections" :key="part.title" class="stack">
-        <text class="gold content-title">{{ part.title }}</text><text>{{ part.content }}</text>
-      </view>
-    </view>
-
-    <view class="actions"><ReadingEvidence :key="reading.id" :reading="reading" /><slot /></view>
+    <view v-if="$slots.default" class="actions"><slot /></view>
   </ResultCardFrame>
 </template>
 

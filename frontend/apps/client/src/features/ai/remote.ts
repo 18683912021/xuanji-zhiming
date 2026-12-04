@@ -37,8 +37,8 @@ interface ApiTurn {
 }
 
 const fallbackKinds: Record<string, string[]> = {
-  astrologer: ['astro', 'match-astro', 'astro-transit', 'astro-daily', 'astro-period'], tarot: ['tarot', 'daily'], diviner: ['liuyao', 'oracle', 'dice', 'book'],
-  dream: ['dream'], report: ['astro', 'bazi', 'match-bazi', 'bazi-study', 'match-astro', 'astro-transit', 'advanced-astro'],
+  astrologer: ['astro', 'match-astro', 'astro-transit', 'astro-daily', 'astro-period', 'guide'], tarot: ['tarot', 'daily'], diviner: ['liuyao', 'oracle', 'dice', 'book'],
+  dream: ['dream'], report: ['astro', 'bazi', 'match-bazi', 'bazi-study', 'match-astro', 'astro-transit', 'advanced-astro', 'ziwei', 'mbti'],
 }
 interface RemoteRole {
   id: string

@@ -81,7 +81,7 @@ export function roleForReading(kind?: string) {
   if (kind === 'daily' || kind === 'tarot') return 'tarot'
   if (kind === 'oracle' || kind === 'liuyao' || kind === 'book' || kind === 'dice') return 'diviner'
   if (kind === 'dream') return 'dream'
-  if (kind === 'bazi' || kind === 'ziwei' || kind === 'match-bazi' || kind === 'bazi-study' || kind === 'advanced-astro') return 'report'
+  if (kind === 'bazi' || kind === 'ziwei' || kind === 'match-bazi' || kind === 'bazi-study' || kind === 'advanced-astro' || kind === 'mbti') return 'report'
   return 'astrologer'
 }
 

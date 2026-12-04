@@ -47,7 +47,7 @@ defineExpose({ rememberDeparture })
 
 function rememberShellNavigation(event: Event) {
   // #ifdef H5
-  const link = event.target instanceof Element ? event.target.closest('a[href^="#"]') : null
+  const link = event.target instanceof Element ? event.target.closest('a.nav-link[href^="/"]') : null
   if (link && !link.closest('.explore-frame')) rememberDeparture()
   // #endif
 }

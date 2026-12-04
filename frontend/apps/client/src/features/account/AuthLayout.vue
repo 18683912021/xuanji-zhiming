@@ -40,7 +40,7 @@ const authSceneStyle = { '--auth-tail-image': `url(${scenes.auth.mobile})` }
     <!-- #ifdef MP-WEIXIN -->
     <view class="auth-mobile-header" :style="{ paddingTop: statusPadding }">
       <view class="auth-mobile-bar" :style="{ paddingRight: capsulePadding }">
-        <button class="page-return" aria-label="返回上一页" @tap="back(destination('home'))"><view class="page-return-mark" /></button>
+        <button class="page-return" aria-label="返回上一页" @tap="back(destination('home'), 'history')"><view class="page-return-mark" /></button>
         <text class="page-title" role="heading" aria-level="1">{{ title }}</text>
       </view>
     </view>

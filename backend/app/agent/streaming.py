@@ -5,6 +5,7 @@ from collections.abc import Awaitable, Callable
 from pydantic_ai.messages import PartDeltaEvent, PartStartEvent, ToolCallPart, ToolCallPartDelta
 from pydantic_core import from_json
 
+from app.agent.prompts import has_internal_copy
 from app.agent.schemas import Answer
 
 OUTPUT_TOOL = "final_result"
@@ -41,7 +42,7 @@ class AnswerStream:
                     answer = (Answer.model_validate(part.args) if isinstance(part.args, dict)
                               else Answer.model_validate_json(part.args))
                     ids = {*answer.source_ids, *(i for point in answer.points for i in point.source_ids)}
-                    if str(ctx.deps.reference_id) not in answer.source_ids or not ids.issubset(ctx.deps.used_sources):
+                    if str(ctx.deps.reference_id) not in ctx.deps.used_sources or not ids.issubset(ctx.deps.used_sources):
                         continue
                     value = {"text": answer.text}
                 else:
@@ -51,6 +52,9 @@ class AnswerStream:
             if not isinstance(value, dict) or not isinstance(value.get("text"), str):
                 continue
             text = value["text"][:3000].lstrip()
+            if has_internal_copy(text):
+                self.revised = True
+                continue
             if not text.startswith(self.visible):
                 self.revised = True
                 continue

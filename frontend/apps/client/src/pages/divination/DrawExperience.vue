@@ -193,7 +193,7 @@ async function favoritePage() {
       <view class="draw-result" aria-live="polite">
         <view id="draw-result-anchor" class="page-scroll-anchor" aria-hidden="true" />
         <CastReading v-if="record && !moving" :key="record.id" :reading="record">
-          <button class="btn primary" @tap="go(resultTarget)">查看本次记录</button>
+          <button class="link" @tap="go(resultTarget)">查看本次记录</button>
           <template v-if="!isDice">
             <button class="btn" @tap="favoritePage">{{ favorite ? '取消收藏' : '收藏这一页' }}</button>
             <NavLink class="btn" :to="destination('account', 'share-preview', { id: record.id })">分享这一句</NavLink>

@@ -4,6 +4,7 @@ import { usedSituation } from '../../features/divination/situation'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import NavLink from '../../components/NavLink.vue'
 import QuestionInput from '../../components/QuestionInput.vue'
+import { concernQuestion } from '../../features/catalog/concerns'
 import CastReading from '../../features/divination/CastReading.vue'
 import CoinToss from '../../features/divination/CoinToss.vue'
 import LiuyaoBoard from '../../features/divination/LiuyaoBoard.vue'
@@ -65,6 +66,9 @@ function hydrate() {
   stopAnimation()
   result.value = undefined
   draft.value = readLiuyaoDraft()
+  if (props.origin === 'concern' && !attempt.value && !draft.value.rounds.length && !draft.value.resultId) {
+    draft.value = { ...draft.value, question: concernQuestion(props.topic) ?? draft.value.question }
+  }
   editing.value = undefined
   error.value = ''
   nextTap = 0
@@ -207,8 +211,7 @@ function restart() {
         <button class="btn" @tap="restart">重起一卦</button>
       </view>
       <view class="cast-result"><view id="cast-result-anchor" class="page-scroll-anchor" aria-hidden="true" /><CastReading :key="result.id" :reading="result" question-at-side>
-        <NavLink class="btn primary" :to="destination('account', 'result', { ...reportContext, ...castContext, id: result.id })">查看本次记录</NavLink>
-        <NavLink class="link" :to="historyTarget">起卦历史</NavLink>
+        <NavLink class="link" :to="destination('account', 'result', { ...reportContext, ...castContext, id: result.id })">查看本次记录</NavLink>
       </CastReading></view>
     </view>
     <view v-else-if="attempt || resultId" class="panel stack" aria-live="polite">
@@ -273,7 +276,7 @@ function restart() {
         <view v-if="!draft.reviewing" class="actions cast-options">
           <button class="btn" :aria-expanded="showSettings" @tap="showSettings = !showSettings">{{ showSettings ? '收起高级选项' : '高级选项' }}</button>
           <NavLink class="btn" :to="historyTarget">起卦历史</NavLink>
-          <NavLink class="link" :to="destination('divination', 'liuyao', { example: '1', from: origin, topic })">看公开示例 · 家人之贲</NavLink>
+          <NavLink v-if="!identity || identity.is_guest" class="link" :to="destination('divination', 'liuyao', { example: '1', from: origin, topic })">看公开示例 · 家人之贲</NavLink>
         </view>
         <text v-if="draft.legacy" class="notice">早期草稿仅存爻值，已恢复为手录。</text>
         <view v-if="showSettings && !draft.reviewing" class="stack advanced-cast">

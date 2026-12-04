@@ -774,11 +774,12 @@ async function saveAccount() {
   border-color: #c69e666b;
   box-shadow: inset 0 1px #dfbd7b30;
 }
-.account-art { position:absolute; z-index:-1; inset:0 0 0 auto; width:min(100%, 660px); opacity:.68; }
-.account-art::after { position:absolute; inset:0; content:''; background:linear-gradient(90deg,#2c1936, #17102044); }
+.account-art { position:absolute; z-index:-1; inset:0; opacity:.78; pointer-events:none; }
+.account-art::after { position:absolute; inset:0; content:''; background:linear-gradient(90deg, #271730f5 0%, #271730df 24%, #26172fa3 54%, #17102044 100%); }
 .account-name { min-width:0; overflow-wrap:anywhere; gap:4px; }
 .recent-report-copy { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
 @media (max-width:360px) { .account-overview { grid-template-columns:auto minmax(0,1fr); } .account-overview > .btn { grid-column:2; justify-self:start; } }
+@media (max-width:767px) { .account-art::after { background:linear-gradient(90deg, #271730f0 5%, #271730c9 58%, #17102080 100%); } }
 .account-form {
   max-width: 680px;
 }

@@ -2,6 +2,7 @@
 import { readingSource } from '../../shared/readingText'
 import SelectField from '../../components/SelectField.vue'
 import { useAnswerDraft } from '../../features/ai/answerDraft'
+import ChatReportPicker from '../../features/ai/ChatReportPicker.vue'
 import { useReducedMotion } from '../../shared/reducedMotion'
 import { restorePageViewport, useListViewport } from '../../shared/listViewport'
 import { refreshBenefits } from '../../features/commerce/benefits'
@@ -42,7 +43,8 @@ import { confirmAction, destination, go, toast, type Query } from '../../shared/
 import { beijingStamp } from '../../shared/beijingTime'
 import { makeId } from '../../shared/storage'
 import { rolePortrait, silkTexture } from '../../shared/artwork'
-import { concernReturn, findConcern } from '../../features/catalog/concerns'
+import { concernQuestion, concernReturn, findConcern } from '../../features/catalog/concerns'
+import { roleProgress } from '../../features/ai/progress'
 
 const titles: Record<string, string> = {
   index: 'AI 对话',
@@ -74,6 +76,7 @@ const archivedRoomId = ref('')
 const view = computed(() => requestedView.value === 'new' && roomId.value ? 'chat' : requestedView.value)
 const chatId = computed(() => requestedView.value === 'chat' ? query.value.id : roomId.value)
 const sourceConcern = computed(() => concernReturn(query.value))
+const themedComposer = computed(() => requestedView.value === 'new' && !!sourceConcern.value)
 const previewCatalog = computed(() => requestedView.value === 'preview' && query.value.from === 'report-catalog'
   ? destination('ai', 'reports', { catalog: '1', topic: query.value.topic, category: query.value.category, source: query.value.source })
   : undefined)
@@ -119,7 +122,8 @@ const referenceLoading = ref(false)
 const referenceError = ref('')
 const detachingReference = ref(false)
 function selectRole(id: string) {
-  if (view.value === 'chat') void go(destination('ai', 'new', { role: id }))
+  if (view.value === 'chat') void go(destination('ai', 'new', { role: id, from: themedComposer.value ? 'concern' : undefined,
+    topic: themedComposer.value ? query.value.topic : undefined }))
   else roleId.value = id
 }
 async function openReferences() {
@@ -181,11 +185,11 @@ const allowanceTarget = computed(() => {
     message: activeTurn.value?.id || query.value.message || current?.messages.at(-1)?.id,
   })
 })
-const draftKey = computed(() => session.value?.id || (requestedView.value === 'new'
+const draftKey = computed(() => themedComposer.value ? '' : session.value?.id || (requestedView.value === 'new'
   ? 'role:' + roleId.value + (query.value.source ? ':source:' + query.value.source : '') : ''))
 function readDraft() {
   const key = draftKey.value
-  input.value = key ? chatDrafts.state.value[key] || '' : ''
+  input.value = themedComposer.value ? concernQuestion(query.value.topic) || '' : key ? chatDrafts.state.value[key] || '' : ''
 }
 watch(draftKey, readDraft)
 watch(input, value => {
@@ -406,7 +410,8 @@ const examplePrompts = computed(() => {
 watch(() => promptRole.value?.id, () => { promptPage.value = 0 })
 watch(roleId, (_value, old) => {
   if (!old || requestedView.value !== 'new' || loadingHistory.value || creating.value) return
-  roomId.value = ''; archivedRoomId.value = ''; readDraft()
+  roomId.value = ''; archivedRoomId.value = ''
+  if (!themedComposer.value) readDraft()
   void loadOnlineData()
 })
 const hasMoreExamples = computed(() => !promptRole.value?.privateRole || (promptRole.value?.questions.length || 0) > 2)
@@ -588,6 +593,8 @@ async function openNew() {
         nextView: 'new',
         resume: holdLoginDraft({ kind: 'ai-first', text: question }),
         role: roleId.value,
+        from: themedComposer.value ? 'concern' : undefined,
+        topic: themedComposer.value ? query.value.topic : undefined,
         source: requestedContext.value ? query.value.source : undefined,
       }),
       'replace',
@@ -655,12 +662,16 @@ async function sendFirstOfficialTurn(selected: Role, question: string, key: stri
       if (!id || onlineRun !== handle || !owner || owner !== identity.value?.id) return
       acceptOfficialRoom(id, selected, reply)
       verifiedChat.value = { id, owner }
+      const firstReply = !roomId.value
       roomId.value = id
       storeMessage(id, reply)
       if (firstConversation.state.value?.key === key) firstConversation.write(null)
-      const remainingDrafts = { ...chatDrafts.state.value }
-      delete remainingDrafts[draftId]
-      chatDrafts.write(remainingDrafts)
+      if (themedComposer.value) { if (firstReply) input.value = '' }
+      else if (firstReply) {
+        const remainingDrafts = { ...chatDrafts.state.value }
+        delete remainingDrafts[draftId]
+        chatDrafts.write(remainingDrafts)
+      }
       if (event === 'result') { draft.clear(); refreshBenefits() }
     }, text => { if (onlineRun === handle && !stopping.value) draft.append(text) })
     onlineRun = handle
@@ -677,9 +688,9 @@ async function sendFirstOfficialTurn(selected: Role, question: string, key: stri
 }
 
 const turnErrors: Record<string, string> = {
-  model_timeout: '生成超时，可以重试。',
-  model_unverified: '本轮回答的依据未通过核对。可以重试或查看原始记录。',
-  model_limit: '本轮生成未完成。可以重试这条问题，或先问最关心的一点。',
+  model_timeout: '这次查阅超时了，可以重试。',
+  model_unverified: '这次还没找到足够的依据。可以问得更具体，或回到原结果查看。',
+  model_limit: '这次解读还没完成。可以重试，或先问最关心的一点。',
   quota_exhausted: '今日额度已用完，恢复后可重试。',
   quota_all_reserved: '额度暂被正在生成的请求占用，稍后可重试。',
   model_not_configured: '模型暂不可用，仍可回看已完成的消息。',
@@ -798,10 +809,10 @@ function begin(question: string, retryId?: string, firstKey?: string) {
     return
   }
   error.value = ''
-  status.value = '正在整理示例回答…'
   input.value = ''
   const old = retryId && current.messages.find((item) => item.id === retryId)
   const context = old ? old.context : current.context
+  status.value = roleProgress(current.roleId, Boolean(context))
   const message: Message = { id: retryId || firstKey || makeId(), question: text, context, status: 'stopped' }
   const messages = old
     ? current.messages.map((item) => (item.id === retryId ? message : item))
@@ -1133,6 +1144,8 @@ async function saveTitle(id: string) {
                 <text v-if="firstOpening && !loadingHistory" class="bubble response">{{ firstOpening }}</text>
                 <text v-else-if="loadingHistory" class="muted" role="status">正在读取角色…</text>
                 <text v-else class="muted">{{ isMember ? '这个角色已不可用，请换一个角色。' : '请选择一位官方角色。' }}</text>
+                <ChatReportPicker v-if="firstOpening && !loadingHistory && isMember && !requestedContext && cloudRole(roleId)"
+                  :role-id="roleId" :disabled="creating || pending" inline />
                 <view v-if="examplePrompts.length" class="first-suggestions">
                   <button v-for="question in examplePrompts" :key="question" class="chip" :disabled="creating" @tap="sendSuggestion(question)">{{ question }}</button>
                   <button v-if="hasMoreExamples" class="link first-action" hover-class="brand-text-press" @tap="promptPage++">换一组问题</button>
@@ -1150,8 +1163,9 @@ async function saveTitle(id: string) {
                   placeholder="写下第一句话" aria-label="第一句想问什么？" />
                 <button class="btn primary send-button" :disabled="!canStartChat" @tap="openNew">
                   <view class="send-mark" aria-hidden="true" />
-                  <text>{{ creating ? '正在开聊…' : live && !isMember ? '登录后发送' : '发送' }}</text>
+                  <text>{{ creating ? '已发送' : live && !isMember ? '登录后发送' : '发送' }}</text>
                 </button>
+                <text v-if="creating" class="muted small" role="status">{{ roleProgress(roleId, !!requestedContext) }}</text>
               </view>
             </view>
           </view>
@@ -1181,6 +1195,8 @@ async function saveTitle(id: string) {
               <NavLink v-else-if="session.context" class="link" :to="attachedTarget(session.context)">查看原记录</NavLink>
             </view>
             <button v-if="session.online && (session.readingId || session.reportId) && !resultHistory" class="link" :disabled="chatBusy" @tap="detachReference">移除当前引用</button>
+            <ChatReportPicker v-if="session.online && !session.roleSnapshot && !resultHistory" :role-id="session.roleId"
+              :report-id="session.reportId" :disabled="chatBusy" />
             <SelectField v-if="session.online && !session.reportId && !resultHistory" hide-label label="选择另一份已保存的结果" display="换一份记录开新会话"
               :options="referenceChoices.map(item => ({value: item.id, label: item.profileName || item.title, description: item.date + ' · ' + item.title}))"
               :empty-text="referenceLoading ? '正在读取你的记录…' : referenceError || '还没有其他可用于这个角色的记录。'" :disabled="chatBusy"
@@ -1244,7 +1260,7 @@ async function saveTitle(id: string) {
               >
               <view v-else class="stack">
                 <text v-if="(draftId === message.id && draftText) || message.partial" class="bubble response streaming-answer" :class="{ writing: message.status === 'running' }" selectable>{{ draftId === message.id ? draftText || message.partial : message.partial }}</text>
-                <text class="muted small" aria-live="polite">{{ message.status === 'running' ? '正在生成' : message.status === 'sending' ? '等待服务器确认'
+                <text v-if="message.status !== 'running' || !(draftId === message.id && draftText) && !message.partial" class="muted small" aria-live="polite">{{ message.status === 'running' || message.status === 'sending' ? roleProgress(sessionRole?.domain || session.roleId, message.task === 'reading')
                   : message.status === 'stopped' ? '已停止' : message.status === 'unconfirmed' ? '服务器尚未收到此消息'
                   : turnErrors[message.errorCode || ''] || '本轮未完成' }}</text>
                 <button v-if="!chatBusy && !session.archived && !resultHistory && canRetry(message)" class="link"

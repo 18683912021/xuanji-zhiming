@@ -13,6 +13,7 @@ import { accountProfileOrigin, profileReturnFields, returnFromProfileEditor } fr
 import { lightResultContext, resultOrigin } from '../divination/resultSummary'
 import { benefitContext } from '../commerce/benefitFlow'
 import { advancedRouteQuery, type AdvancedDraft } from '../charts/advancedAstro'
+import { concernOrigin } from '../catalog/concerns'
 import { apiMessage, identity, live } from '../../shared/api'
 
 export const minPasswordLength = 8
@@ -128,11 +129,12 @@ export function finishAuth(query: Query, moved?: string | null, lostReading = fa
   }
   if (next === 'ai') {
     const view = nextView && aiViews.has(nextView) ? nextView : 'new'
+    const theme = view === 'new' ? concernOrigin(query) : undefined
     return go(destination('ai', view, {
       id: handoffId, role, source: handoffSource, profile, report,
       from: view === 'new' && handoffSource ? 'reading'
-        : view === 'preview' && (query.from === 'report-catalog' || query.from === 'reading') ? query.from : undefined,
-      topic: view === 'preview' ? query.topic : undefined, category: view === 'preview' ? query.category : undefined,
+        : view === 'preview' && (query.from === 'report-catalog' || query.from === 'reading') ? query.from : theme?.from,
+      topic: view === 'preview' ? query.topic : theme?.topic, category: view === 'preview' ? query.category : undefined,
       resume: view === 'new' ? resume : undefined,
     }), 'replace')
   }

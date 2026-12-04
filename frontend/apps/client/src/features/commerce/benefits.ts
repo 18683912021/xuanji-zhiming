@@ -1,7 +1,7 @@
 import { shallowRef, watch } from 'vue'
 import { api, identity, live } from '../../shared/api'
 
-type QuotaKind = 'ai' | 'report'
+export type QuotaKind = 'ai' | 'report' | 'deep'
 type QuotaStatus = 'available' | 'all_reserved' | 'exhausted'
 interface Quota {
   limit: number
@@ -19,6 +19,7 @@ export interface Benefits {
   timezone: string
   server_time: string
   reset_at: string
+  unlimited?: boolean
   quotas: Record<QuotaKind, Quota>
   quota_states?: Record<QuotaKind, QuotaStatus>
   balance: number
@@ -99,7 +100,8 @@ export function refreshBenefits() {
 }
 
 export function quotaStatus(summary: Benefits | undefined, kind: QuotaKind): QuotaStatus | undefined {
-  if (!summary) return
+  if (summary?.unlimited) return 'available'
+  if (!summary?.quotas[kind]) return
   const { remaining, used, limit } = summary.quotas[kind]
   return summary.quota_states?.[kind] || (remaining ? 'available' : used >= limit ? 'exhausted' : 'all_reserved')
 }

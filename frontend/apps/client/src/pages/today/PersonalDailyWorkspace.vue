@@ -5,8 +5,7 @@ import FortuneDateRail from '../../features/calendar/FortuneDateRail.vue'
 import FortuneCulture from '../../features/calendar/FortuneCulture.vue'
 import { birthTimezoneLabel } from '../../features/account/birth'
 
-import InterpretationPanel from '../../features/divination/InterpretationPanel.vue'
-import { dailyReading } from '../../features/calendar/todayInterpretation'
+import ResultQuestion from '../../features/ai/ResultQuestion.vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { recordHomeStage } from '../../features/catalog/contentOps'
 import AppIcon from '../../components/AppIcon.vue'
@@ -31,7 +30,7 @@ import {
 import { periods, personalPeriodTarget } from '../../features/charts/personalPeriod'
 import exampleData from '../../features/charts/personalDailyExample.json'
 import { ApiError, apiMessage, identity, live, requestId, restoreIdentity } from '../../shared/api'
-import { destination, go, type Query } from '../../shared/navigation'
+import { destination, type Query } from '../../shared/navigation'
 import { displayDate } from '../../shared/storage'
 import { signById } from '../../features/catalog/zodiac'
 
@@ -43,12 +42,10 @@ watch(() => todayClock.value.day, () => {
   if (followingToday.value) date.value = zonedDay(new Date(), timezone.value)
 })
 const selected = ref(props.query.id || props.query.profile || '')
-const sample = ref(props.query.sample === '1')
 const checking = ref(live)
 const profileIssue = ref('')
-const profile = computed(() => sample.value ? undefined
-  : selected.value ? savedProfiles.value.find(item => item.id === selected.value) : defaultProfile.value)
-const inaccessible = computed(() => !sample.value && !!selected.value && !profile.value)
+const profile = computed(() => selected.value ? savedProfiles.value.find(item => item.id === selected.value) : savedProfiles.value[0])
+const inaccessible = computed(() => !!selected.value && !profile.value)
 const enabled = computed(() => !checking.value && !inaccessible.value && (!profileIssue.value || !!profile.value))
 const { result, pending, issue, retry } = usePersonalDaily(date, timezone, profile, enabled, props.query.event)
 const fixedExample = exampleData as unknown as PersonalDaily
@@ -61,10 +58,11 @@ watch([shown, issue], ([payload, error]) => {
 }, { flush: 'post', immediate: true })
 const first = computed(() => shown.value?.facts.events[0])
 const selection = ref<DailyAspect>()
-const sharing = ref(false)
-const shareIssue = ref('')
-let eventAttempt: { fingerprint: string; key: string } | undefined
-const guide = computed(() => shown.value && dailyReading(shown.value, shown.value.sample ? '公开示例 · 伦敦' : profile.value?.name || '我的档案'))
+const attempts = new Map<string, string>()
+const resultKey = computed(() => [profile.value?.id, result.value?.day, result.value?.source_revision].join('/'))
+const personalTheme = computed(() => shown.value?.facts.missing.includes('time') ? '今天先做好一件小事' : shown.value?.editorial.theme)
+const personalAction = computed(() => shown.value?.facts.missing.includes('time')
+  ? '从手头选一件十分钟能推进的小事。做完再看看，哪一步让你更踏实。' : shown.value?.editorial.focus)
 
 const natalOpen = ref(false)
 const fullEvidence = ref(false)
@@ -101,7 +99,7 @@ watch(() => identity.value?.id, (next, before) => {
   if (before && next !== before) { selected.value = ''; if (live) void loadProfiles() }
 })
 watch([date, timezone, profile], () => { selection.value = undefined; natalOpen.value = false; fullEvidence.value = false })
-watch(selection, () => { shareIssue.value = '' })
+watch(resultKey, () => attempts.clear())
 
 function chooseDate(value: string) {
   if (!supportedCalendarDate(value)) return
@@ -110,7 +108,6 @@ function chooseDate(value: string) {
 }
 
 function useProfile(id: string) {
-  sample.value = !id
   selected.value = id
 }
 
@@ -118,33 +115,26 @@ function editProfile(id?: string) {
   return openChartProfileEditor(target.value, 'first', useProfile, id)
 }
 
-async function askAboutEvent() {
+async function prepareDay(event?: DailyAspect) {
   const day = result.value
-  const event = selection.value
   const account = identity.value
-  if (!day?.source_revision || !event || !profile.value || !account || account.is_guest || sharing.value) return
+  if (!day?.source_revision || !profile.value || !account || account.is_guest) return
   const payload = {
     day: day.day, timezone: day.timezone, profile_id: profile.value.id,
-    event: props.query.event, selected_event: event.id, source_revision: day.source_revision,
+    event: props.query.event, selected_event: event?.id, source_revision: day.source_revision,
   }
   const fingerprint = JSON.stringify([account.id, payload])
-  if (eventAttempt?.fingerprint !== fingerprint) eventAttempt = { fingerprint, key: requestId() }
-  sharing.value = true
-  shareIssue.value = ''
+  const key = attempts.get(fingerprint) || requestId()
+  attempts.set(fingerprint, key)
   try {
-    const record = await performReading('astro-daily', payload, eventAttempt.key, undefined, undefined, account.id)
-    if (selection.value !== event || result.value !== day || identity.value?.id !== account.id) return
-    selection.value = undefined
-    await go(destination('account', 'result', { id: record.id }))
+    const record = await performReading('astro-daily', payload, key, undefined, undefined, account.id)
+    if (result.value === day && identity.value?.id === account.id) return record.id
   } catch (cause) {
-    if (selection.value !== event) return
-    shareIssue.value = apiMessage(cause)
     if (cause instanceof ApiError && cause.code === 'daily_source_changed') {
       await loadProfiles()
       retry()
     }
-  } finally {
-    sharing.value = false
+    throw cause
   }
 }
 </script>
@@ -170,9 +160,9 @@ async function askAboutEvent() {
         </view>
 
         <view v-if="inaccessible && !checking" class="stack">
-          <text class="notice">原链接的档案无法读取。可重新选择档案，或先查看公开示例。</text>
+          <text class="notice">原链接的档案无法读取，请选择自己的档案。</text>
           <button v-if="defaultProfile" class="btn" @tap="useProfile(defaultProfile.id)">使用默认档案</button>
-          <button class="btn" @tap="sample = true">查看公开示例</button>
+          <button v-if="!savedProfiles.length" class="btn" @tap="useProfile('')">查看公开示例</button>
         </view>
         <text v-else-if="checking || (pending && !shown)" class="muted" role="status">{{ checking ? '正在读取出生档案…' : '正在计算这一天的相位…' }}</text>
         <view v-if="profileIssue || issue" class="notice stack" role="status">
@@ -182,18 +172,19 @@ async function askAboutEvent() {
           <button class="link" @tap="profileIssue ? loadProfiles() : retry()">重试读取</button>
         </view>
         <template v-if="shown">
-          <text class="daily-theme content-title">{{ shown.editorial.theme }}</text>
-          <text>{{ shown.editorial.focus }}</text>
+          <text class="daily-theme content-title">{{ personalTheme }}</text>
+          <text>{{ personalAction }}</text>
+          <ResultQuestion v-if="profile && shown.source_revision" role-id="astrologer" scope="当天的个人行运"
+            :context-key="resultKey" :summary="personalTheme" :suggestion="personalAction" :prepare="() => prepareDay()" />
           <FortuneIndex v-if="shown.index" :index="shown.index" />
           <FortuneCulture v-if="shown.cultural" :items="shown.cultural" />
-          <InterpretationPanel v-if="guide" :document="guide" button-only label="深入读当天的个人行运" />
           <button v-if="first" class="daily-lead" @tap="selection = first">
             <text class="gold">{{ aspectTitle(first) }}</text>
             <text v-if="leadMark(first)" class="small">{{ markLabels[leadMark(first).kind] }} {{ clockText(leadMark(first).local) }} · 查看依据</text>
           </button>
           <text v-else-if="shown.facts.natal.planets[0]?.sign" class="gold">可核对本命太阳 · {{ signById(shown.facts.natal.planets[0].sign).name }}</text>
-          <text v-if="shown.facts.missing.includes('time')" class="notice">出生时刻待补，目前可查看出生当天的星体黄经范围。</text>
-          <text v-else-if="shown.facts.missing.includes('location')" class="notice">出生地待确认，目前可查地心星体相位。</text>
+          <text v-if="shown.facts.missing.includes('time')" class="muted small">当前按出生日期解读。需要精确相位时，可补出生时刻。</text>
+          <text v-else-if="shown.facts.missing.includes('location')" class="muted small">当前依据星体相位。需要宫位时，可补出生地。</text>
           <text v-else-if="shown.facts.natal.ascendant == null" class="notice">所在地无法用当前宫制核算宫位。可在星盘设置中选择其他宫制。</text>
           <view class="actions">
             <button class="link" @tap="natalOpen = true">{{ shown.facts.natal.mode === 'date' ? '查看星体黄经范围' : '查看来源本命盘' }}</button>
@@ -215,7 +206,7 @@ async function askAboutEvent() {
         </view>
         <view v-if="settingsOpen" class="stack daily-settings">
           <BirthProfilePicker v-if="savedProfiles.length" :items="savedProfiles" :model-value="profile?.id || ''"
-            clearable empty-label="公开示例 · 伦敦" :show-manage="false" compact @update:model-value="useProfile" />
+            empty-label="选择出生档案" :show-manage="false" compact @update:model-value="useProfile" />
         </view>
       </view>
     </view>
@@ -254,11 +245,9 @@ async function askAboutEvent() {
     <view class="stack">
       <DailyAspectEvidence :event="selection" :scope="shown" :subject="shown.sample ? '伦敦例盘' : profile?.name || '当前档案'" />
       <text v-if="selection.id === first?.id && shown.editorial.note" class="notice">编辑解读 · {{ shown.editorial.note }}</text>
-      <text v-if="shareIssue" class="error" role="alert">{{ shareIssue }}</text>
       <view class="actions">
-        <button v-if="profile && shown.source_revision" class="btn" :disabled="sharing" @tap="askAboutEvent">
-          {{ sharing ? '正在保存相位…' : '带这个相位问 AI' }}
-        </button>
+        <ResultQuestion v-if="profile && shown.source_revision" role-id="astrologer" :scope="aspectTitle(selection)"
+          :context-key="resultKey + '/' + selection.id" :prepare="() => prepareDay(selection)" />
         <button class="btn" @tap="selection = undefined; natalOpen = true">打开来源本命盘</button>
         <NavLink class="link" :to="destination('charts', 'transit', {
           date: shown.day, timezone: shown.timezone, id: profile?.id, daily: '1', personal: '1',

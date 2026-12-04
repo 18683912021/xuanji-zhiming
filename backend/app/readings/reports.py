@@ -15,7 +15,7 @@ from sqlalchemy.dialects.mysql import insert
 from app.accounts.auth import Member
 from app.accounts.models import Account
 from app.agent.evidence import evidence_excerpt
-from app.benefits.quota import entry_for, lock_account, reserve, settle
+from app.benefits.quota import entry_for, has_unlimited_quota, lock_account, reserve, settle
 from app.core.db import DbSession, utc_now
 from app.core.errors import ApiError
 from app.core.participation import eligible_accounts
@@ -598,7 +598,7 @@ async def list_matching(
 
 
 @router.post("")
-async def generate(payload: ReportRequest, key: RequestKey, db: DbSession, account: Member) -> ReportOut:
+async def generate(payload: ReportRequest, request: Request, key: RequestKey, db: DbSession, account: Member) -> ReportOut:
     owner = account.id
     await lock_account(db, owner)
     query = select(ReadingReport).where(ReadingReport.account_id == owner, ReadingReport.request_key == key)
@@ -631,7 +631,8 @@ async def generate(payload: ReportRequest, key: RequestKey, db: DbSession, accou
     if (payload.template == "review" or payload.reuse_existing) and not reading.saved:
         raise ApiError(422, "report_source_unsaved", "请先保存这条体验，再生成报告。")
     now, attempt = utc_now(), uuid4()
-    await reserve(db, owner, "report", operation, "report_base", attempt, now + timedelta(seconds=30), now=now)
+    await reserve(db, owner, "report", operation, "report_base", attempt, now + timedelta(seconds=30), now=now,
+                  unlimited=has_unlimited_quota(account, request.app.state.settings))
     if payload.reuse_existing:
         await db.commit()
 
@@ -789,7 +790,8 @@ async def polish_report(report_id: UUID, request: Request, db: DbSession, accoun
         raise ApiError(422, "report_evidence_missing", "此版本缺少可引用依据，请先用原始资料重新生成。")
     now, attempt, operation = utc_now(), uuid4(), "polish:" + report_id.hex
     source_id = item.reading_id
-    await reserve(db, account.id, "ai", operation, "report_polish", attempt, now + timedelta(seconds=27), now=now)
+    await reserve(db, account.id, "ai", operation, "report_polish", attempt, now + timedelta(seconds=27), now=now,
+                  unlimited=has_unlimited_quota(account, request.app.state.settings))
     await db.commit()
     try:
         async with asyncio.timeout(12):

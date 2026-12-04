@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import InterpretationPanel from '../../features/divination/InterpretationPanel.vue'
-import { mansionGuide } from '../../features/charts/chartInterpretation'
+import ResultQuestion from '../../features/ai/ResultQuestion.vue'
+import { usePageReading } from '../../features/ai/pageReading'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import DateField from '../../components/DateField.vue'
 import CopyButton from '../../components/CopyButton.vue'
@@ -53,6 +53,21 @@ const toPerson = computed(() => reverse.value ? first.value : second.value)
 const fromDay = computed(() => reverse.value ? other.value : natal.value)
 const toDay = computed(() => reverse.value ? natal.value : other.value)
 const pair = computed(() => fromDay.value && toDay.value ? mansionRelation(fromDay.value, toDay.value) : undefined)
+const { contextKey, prepare } = usePageReading('mansion', () => {
+  if (mode.value === 'pair' && pair.value && fromDay.value && toDay.value) {
+    return { summary: pair.value.prompt, facts: [
+      { label: '观察方向', value: fromDay.value.mansion.id + '宿 → ' + toDay.value.mansion.id + '宿' },
+      { label: '传统关系', value: pair.value.label }, { label: '取宿方法', value: mansionMethodLabel(method.value) },
+    ] }
+  }
+  const result = mode.value === 'day' ? daily.value : mode.value === 'natal' ? natal.value : undefined
+  if (!result) return
+  const note = mansionGroupNotes[result.mansion.group]
+  return { summary: note.observation, facts: [
+    { label: mode.value === 'day' ? '所选日期的值日星宿' : '所选生日对应的本命星宿', value: result.mansion.label },
+    { label: '取宿方法', value: mansionMethodLabel(result.method) }, { label: '传统观察主题', value: note.meaning },
+  ] }
+})
 const direction = computed(() => fromPerson.value?.name + ' → ' + toPerson.value?.name)
 const atlasReturn = ref<Exclude<Mode, 'atlas'>>('day')
 const selectedGroup = ref('')
@@ -174,7 +189,9 @@ function addProfile(slot: 'first' | 'second') {
         <text>{{ mansionGroupNotes[daily.mansion.group].meaning }}</text>
         <text class="mansion-observation">{{ mansionGroupNotes[daily.mansion.group].observation }}</text>
         <view class="actions">
-          <button class="btn primary mansion-detail" role="button" tabindex="0" @tap="inspectDay(daily, '值日星宿', zone)"
+          <ResultQuestion role-id="astrologer" scope="值日星宿" :context-key="contextKey" :prepare="prepare"
+            :key="'day:' + daily.date" :summary="mansionGroupNotes[daily.mansion.group].observation" />
+          <button class="btn mansion-detail" role="button" tabindex="0" @tap="inspectDay(daily, '值日星宿', zone)"
             @keydown.enter.prevent="inspectDay(daily, '值日星宿', zone)">查看值日依据</button>
           <NavLink class="link" :to="destination('today', query.calendarView || 'calendar', { date, timezone: zone })">查看当天日历</NavLink>
         </view>
@@ -231,7 +248,9 @@ function addProfile(slot: 'first' | 'second') {
         <text>{{ mansionMethodLabel(natal.method) }} · {{ mansionGroupNotes[natal.mansion.group].direction }}方 · 宿序第 {{ natal.order }}</text>
         <text>{{ mansionGroupNotes[natal.mansion.group].meaning }}</text>
         <view class="actions">
-          <button class="btn primary mansion-detail" role="button" tabindex="0" @tap="inspectDay(natal, '本命星宿', manual ? '' : first?.timezone)"
+          <ResultQuestion role-id="astrologer" scope="本命星宿" :context-key="contextKey" :prepare="prepare"
+            :key="'natal:' + natal.date" :summary="mansionGroupNotes[natal.mansion.group].observation" />
+          <button class="btn mansion-detail" role="button" tabindex="0" @tap="inspectDay(natal, '本命星宿', manual ? '' : first?.timezone)"
             @keydown.enter.prevent="inspectDay(natal, '本命星宿', manual ? '' : first?.timezone)">查看生日映射</button>
         </view>
       </view>
@@ -254,9 +273,10 @@ function addProfile(slot: 'first' | 'second') {
           </button>
         </view>
         <view class="actions">
+          <ResultQuestion role-id="astrologer" scope="双人星宿" :context-key="contextKey" :prepare="prepare" :summary="pair.prompt" />
           <button class="btn" @tap="reverse = !reverse">反看方向</button>
           <button class="btn" @tap="swapPeople">交换甲乙</button>
-          <button class="btn primary" aria-haspopup="dialog" @tap="pairEvidence = true">查看关系词条</button>
+          <button class="btn" aria-haspopup="dialog" @tap="pairEvidence = true">查看关系词条</button>
         </view>
       </view>
 
@@ -292,7 +312,6 @@ function addProfile(slot: 'first' | 'second') {
         <text class="panel-head">值日换宿依据</text>
         <text>农历{{ daily.lunar }} · 日支{{ daily.branch }} · {{ daily.weekday }}</text>
         <text>{{ mansionMethodBasis(daily.method) }}时区用于确定当地日期。已选日期按该日查表。</text>
-        <InterpretationPanel :document="mansionGuide('day',daily,zone)" button-only label="核对当天怎样查得这一宿" />
         <button class="btn" @tap="chooseMode('atlas')">浏览二十八宿图鉴</button>
       </template>
       <template v-else-if="mode === 'natal' && natal">
@@ -300,15 +319,12 @@ function addProfile(slot: 'first' | 'second') {
         <text>{{ natal.date }} · {{ manual ? '出生当地日期' : birthTimezoneLabel(first?.timezone || '') }} · 农历{{ natal.lunar }}</text>
         <text v-if="natal.fullMoon">本月望宿为{{ natal.fullMoon }}宿，农历{{ natal.lunarDay }}日得{{ natal.mansion.id }}宿。</text>
         <text>{{ mansionMethodBasis(natal.method) }}出生时刻可留空。</text>
-        <InterpretationPanel :document="mansionGuide('natal',natal,manual ? '' : first?.timezone)" button-only label="按这个生日深入看" />
         <button class="btn" @tap="chooseMode('pair')">查看更多星宿关系</button>
       </template>
       <template v-else-if="mode === 'pair' && pair && fromDay && toDay">
         <text class="panel-head">关系由来</text>
         <text>{{ direction }} · {{ pair.evidence }}</text>
         <text>{{ mansionMethodBasis(method) }}</text>
-        <InterpretationPanel :document="mansionGuide('pair',fromDay,fromPerson?.timezone,toDay)" button-only label="按两份生日对照星宿" />
-        <button class="btn" aria-haspopup="dialog" @tap="pairEvidence = true">展开关系由来</button>
       </template>
     </view>
 

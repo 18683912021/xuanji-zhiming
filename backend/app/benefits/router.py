@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta
 from secrets import token_hex
-from typing import Annotated, Literal
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
@@ -15,6 +15,8 @@ from app.benefits.quota import (
     FREE_LIMITS,
     TRIAL_DAYS,
     TRIAL_LIMITS,
+    QuotaKind,
+    has_unlimited_quota,
     lock_account,
     polish_credit_balance,
     quota_rows,
@@ -36,7 +38,7 @@ type Limit = Annotated[int, Query(ge=1, le=60)]
 type Offset = Annotated[int, Query(ge=0, le=10000)]
 
 QUOTA_REASONS = {
-    "assistant_answer": "AI 对话回答", "report_base": "生成基础报告",
+    "assistant_answer": "AI 对话回答", "deep_reading": "深度解读", "report_base": "生成基础报告",
     "report_polish": "AI 阅读提示", PAID_REPORT_POLISH: "使用已购报告精修次数",
 }
 QUOTA_OUTCOMES = {
@@ -62,6 +64,7 @@ async def plan_row(db: DbSession, owner) -> BenefitAccount:
 async def overview(db: DbSession, account: Member, request: Request, now: datetime) -> dict:
     owner = account.id
     settings = request.app.state.settings
+    unlimited = has_unlimited_quota(account, settings)
     day = window(now)[0]
     info = await db.get(BenefitAccount, owner)
     balance = await db.scalar(select(func.coalesce(func.sum(StarEntry.delta), 0)).where(StarEntry.account_id == owner))
@@ -74,15 +77,15 @@ async def overview(db: DbSession, account: Member, request: Request, now: dateti
     if info and info.trial_ends_at:
         subscription = "active" if info.trial_ends_at > now else "expired"
     ai_available = request.app.state.agent is not None
-    offer = report_offer(settings, ai_available)
+    offer = None if unlimited else report_offer(settings, ai_available)
     return {
-        **await quota_rows(db, owner, now),
+        **await quota_rows(db, owner, now, unlimited=unlimited),
         "balance": int(balance or 0), "server_time": now, "payment_enabled": offer is not None,
         "ai_available": ai_available,
         "wechat_report_offer": offer,
         "polish_credits": await polish_credit_balance(db, owner, now),
         "trial": {
-            "available": settings.benefit_trial_enabled, "status": subscription, "duration_days": TRIAL_DAYS,
+            "available": settings.benefit_trial_enabled and not unlimited, "status": subscription, "duration_days": TRIAL_DAYS,
             "started_at": info.trial_started_at if info else None, "expires_at": info.trial_ends_at if info else None,
             "free_limits": FREE_LIMITS, "trial_limits": TRIAL_LIMITS,
         },
@@ -99,6 +102,8 @@ async def current_benefits(request: Request, db: DbSession, account: Member) -> 
 
 @router.post("/trial")
 async def claim_trial(request: Request, db: DbSession, account: Member) -> dict:
+    if has_unlimited_quota(account, request.app.state.settings):
+        return await overview(db, account, request, utc_now())
     await lock_account(db, account.id)
     row = await plan_row(db, account.id)
     now = utc_now()
@@ -150,7 +155,7 @@ async def issue_invite_code(request: Request, db: DbSession, account: Member) ->
 
 @router.get("/usage")
 async def usage_history(
-    db: DbSession, account: Member, kind: Literal["ai", "report"] | None = None,
+    db: DbSession, account: Member, kind: QuotaKind | None = None,
     limit: Limit = 20, offset: Offset = 0,
 ) -> list[dict]:
     now = utc_now()

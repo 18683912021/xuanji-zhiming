@@ -906,18 +906,6 @@ uni-page-body {
 }
 uni-button[disabled] { cursor: default; }
 uni-button[loading], uni-button[aria-busy="true"] { cursor: progress; }
-uni-button.btn[disabled], uni-button.chip[disabled] {
-  background-color:#2d2138;
-  border-color:#766184;
-  color:#ddd0df;
-  opacity:1;
-}
-uni-button.btn.primary[disabled] {
-  background:#4a394a;
-  border-color:#887079;
-  color:#f0e1d9;
-  box-shadow:none;
-}
 @media (hover: hover) {
   uni-button.btn:not([disabled]):hover, uni-button.chip:not([disabled]):hover { border-color: #c7a77b; }
 }
@@ -1037,10 +1025,20 @@ navigator.btn.pressed, navigator.chip.pressed, a.btn:active, a.chip:active {
   background: var(--press-surface, var(--control-press));
   color: var(--press-ink, var(--text));
 }
-button.btn[disabled], button.chip[disabled] {
-  background: #2d2138;
-  border-color: #766184;
-  color: #ddd0df;
+.btn[disabled], .chip[disabled], .auth-secondary[disabled], .auth-code-button[disabled], .action-button[disabled] {
+  background: #292035;
+  border-color: #63516d;
+  color: #b9abc4;
+  box-shadow: none;
+  text-shadow: none;
+  opacity: 1;
+}
+.btn.primary[disabled], .home-shell .btn.primary[disabled], .chip.selected[disabled], .auth-submit[disabled] {
+  background: linear-gradient(135deg, #4b3b3f, #33283e);
+  border-color: #886e67;
+  color: #dcc8a3;
+  box-shadow: none;
+  text-shadow: none;
   opacity: 1;
 }
 

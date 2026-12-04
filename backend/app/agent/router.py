@@ -12,12 +12,12 @@ from pydantic_ai.exceptions import UnexpectedModelBehavior, UsageLimitExceeded
 from sqlalchemy import func, or_, select, update
 
 from app.accounts.auth import Member
-from app.accounts.models import Account
+from app.accounts.models import Account, BirthProfile
 from app.agent.evidence import citation_reading_id, reading_snapshot, report_snapshot
 from app.agent.models import Conversation, OfficialRoom, Turn
 from app.agent.private_roles import owned_role
 from app.agent.private_roles import router as private_roles_router
-from app.agent.prompts import PROMPT_VERSION, READING_LABELS, ROLES, supports_reading
+from app.agent.prompts import PROMPT_VERSION, READING_LABELS, ROLES, supports_reading, uses_default_profile
 from app.agent.schemas import (
     Citation,
     ConversationInput,
@@ -31,11 +31,11 @@ from app.agent.schemas import (
     TurnStop,
 )
 from app.agent.workflow import TurnContext, ask_for_input, run_model
-from app.benefits.quota import lock_account, reserve, settle
+from app.benefits.quota import has_unlimited_quota, lock_account, reserve, settle
 from app.core.db import DbSession, utc_now
 from app.core.errors import ApiError
 from app.core.participation import eligible_accounts
-from app.readings.models import Reading
+from app.readings.models import Reading, ReadingReport
 from app.readings.reports import own_report
 from app.readings.router import owned_reading
 
@@ -117,6 +117,24 @@ async def official_room(role: Role, db: DbSession, account: Member, response: Re
     return {"conversation_id": room.conversation_id if room else None, "archived_id": archived.id if archived else None}
 
 
+@router.get("/roles/{role}/reports")
+async def compatible_reports(
+    role: Role, db: DbSession, account: Member, response: Response,
+    offset: Annotated[int, Query(ge=0, le=10000)] = 0,
+) -> dict:
+    response.headers["Cache-Control"] = "private, no-store"
+    kind = ReadingReport.source["kind"].as_string()
+    query = select(ReadingReport.id, ReadingReport.title, ReadingReport.created_at, kind).where(
+        ReadingReport.account_id == account.id,
+    )
+    if role != "report":
+        query = query.where(kind.in_(ROLES[role]["reading_kinds"]))
+    rows = (await db.execute(query.order_by(ReadingReport.created_at.desc(), ReadingReport.id.desc())
+                            .offset(offset).limit(25))).all()
+    return {"items": [{"id": identifier, "title": title, "created_at": created, "kind": source_kind}
+                      for identifier, title, created, source_kind in rows[:24]], "more": len(rows) > 24}
+
+
 @router.post("/conversations", status_code=201)
 async def create_conversation(
     payload: ConversationInput, db: DbSession, account: Member,
@@ -130,8 +148,9 @@ async def create_conversation(
             Conversation.id == conversation_id, Conversation.account_id == account.id,
         ).with_for_update())
         if previous is not None:
-            if previous.report_id != payload.report_id:
-                raise ApiError(409, "conversation_source_changed", "报告引用已更新，请重新打开对话。")
+            if (previous.role != payload.role or previous.report_id != payload.report_id
+                    or previous.reading_id != payload.reading_id):
+                raise ApiError(409, "conversation_source_changed", "对话资料已更新，请重新打开对话。")
             return ConversationOut.model_validate(previous)
     if payload.private_role_id is not None:
         await owned_role(payload.private_role_id, db, account)
@@ -144,6 +163,8 @@ async def create_conversation(
         if key is None:
             await lock_account(db, account.id)
         report = await own_report(payload.report_id, db, account)
+        if domain != "report" and not supports_reading(domain, report.source.get("kind", "")):
+            raise ApiError(422, "unsupported_report", "请选择与这个角色擅长范围相符的报告。")
         existing = await db.scalar(select(Conversation).where(
             Conversation.account_id == account.id, Conversation.role == domain,
             Conversation.report_id == report.id,
@@ -329,6 +350,10 @@ def history_matches(row: Turn, reference: str | None, report_reference: str | No
     return any(citation_reading_id(item) == reference for item in (row.reply or {}).get("citations", []))
 
 
+def turn_quota_kind(row: Turn):
+    return "deep" if (row.usage or {}).get("quota_kind") == "deep" else "ai"
+
+
 async def prepare_turn(
     conversation_id: UUID, payload: TurnInput, request: Request, db: DbSession, account: Member
 ) -> PreparedTurn:
@@ -425,6 +450,13 @@ async def prepare_conversation_turn(
                                             | ((Turn.created_at == prior.created_at) & (Turn.id < prior.id)))
     rows = await db.scalars(history_query.order_by(Turn.created_at.desc(), Turn.id.desc()).limit(24))
     authorized = [row for row in rows if history_matches(row, reference if snapshot else None, report_reference)]
+    personal = None
+    if payload.task == "general" and uses_default_profile(conversation.role, payload.text):
+        profile = await db.scalar(select(BirthProfile).where(
+            BirthProfile.account_id == account.id, BirthProfile.is_default.is_(True),
+        ))
+        if profile is not None:
+            personal = (profile.birth, profile.details)
     context = TurnContext(
         role=conversation.role,
         task=payload.task,
@@ -437,6 +469,7 @@ async def prepare_conversation_turn(
         reference_id=(report_id or reference_id) if snapshot else None,
         snapshot=snapshot,
         facts=facts,
+        default_profile=personal,
         private_role=(PrivateRoleSnapshot.model_validate(conversation.role_snapshot).model_dump(mode="json")
                       if conversation.role_snapshot else None),
     )
@@ -463,14 +496,17 @@ async def prepare_conversation_turn(
     turn.model = None if clarification else state.settings.ai_model
     turn.prompt_version = PROMPT_VERSION
     turn.error_code = None
-    turn.usage = {"reference_reading_id": reference}
+    quota_kind = "deep" if payload.task == "reading" else "ai"
+    turn.usage = {"reference_reading_id": reference, "quota_kind": quota_kind}
     if report_reference is not None:
         turn.usage["reference_report_id"] = report_reference
     turn.updated_at = conversation.updated_at = now
     turn.lease_until = now + timedelta(seconds=state.settings.ai_timeout_seconds + 15)
     if clarification is None:
-        await reserve(db, account.id, "ai", "turn:" + turn.id.hex, "assistant_answer",
-                      turn.attempt_id, turn.lease_until, now=now)
+        reason = "deep_reading" if quota_kind == "deep" else "assistant_answer"
+        await reserve(db, account.id, quota_kind, "turn:" + turn.id.hex, reason,
+                      turn.attempt_id, turn.lease_until, now=now,
+                      unlimited=has_unlimited_quota(account, state.settings))
     await db.commit()
     prepared = PreparedTurn(turn_out(turn), turn.attempt_id, account.id, None if clarification else context, incremental=payload.stream_version == 1)
     if prepared.context is not None:
@@ -508,7 +544,7 @@ async def finish_turn(
         if row.status != "running":
             return turn_out(row)
         delivered = await settle(
-            db, prepared.owner_id, "ai", "turn:" + row.id.hex, prepared.attempt_id,
+            db, prepared.owner_id, turn_quota_kind(row), "turn:" + row.id.hex, prepared.attempt_id,
             delivered=status == "complete", outcome=error_code, now=now,
         )
         if status == "complete" and not delivered:
@@ -645,7 +681,7 @@ async def stop_turn(
         row.status = "stopped"
         row.error_code = "interrupted"
         row.updated_at = conversation.updated_at = utc_now()
-        await settle(db, account.id, "ai", "turn:" + row.id.hex, row.attempt_id,
+        await settle(db, account.id, turn_quota_kind(row), "turn:" + row.id.hex, row.attempt_id,
                      delivered=False, outcome="interrupted", now=row.updated_at)
         await db.commit()
         if worker := request.app.state.ai_workers.get(payload.attempt_id):

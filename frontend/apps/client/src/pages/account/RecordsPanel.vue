@@ -609,7 +609,7 @@ function deleteReading() {
               {{ record.saved ? '已保存' : '保存结果' }}
             </button>
             <NavLink v-if="record.kind !== 'dream'" class="btn" :to="destination('account', 'journal-edit', { source: record.id })">写日记</NavLink>
-            <ResultQuestion v-if="record.online && record.kind !== 'dream' && roleKinds(roleForReading(record.kind)).includes(record.kind)"
+            <ResultQuestion v-if="record.online && !castReading && record.kind !== 'dream' && roleKinds(roleForReading(record.kind)).includes(record.kind)"
               :reading-id="record.id" :role-id="roleForReading(record.kind)" :scope="record.title + ' · 本次体验快照'" />
             <button v-if="liuyao" class="btn" @tap="openNewLiuyao">重起一卦</button>
             <button v-else-if="record.kind === 'tarot' && reopen" class="btn" @tap="go({ ...reopen, query: { ...reopen.query, round: requestId() } })">再次占卜</button>

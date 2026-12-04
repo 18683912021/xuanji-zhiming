@@ -11,7 +11,7 @@ import { ApiError, api, apiMessage, identity, live, requestId, requireVisitor, r
 import { confirmAction, destination, go } from '../../shared/navigation'
 import { useReducedMotion } from '../../shared/reducedMotion'
 import { activateToday, todayActivation } from '../../features/calendar/todayClock'
-import { concerns, findConcern } from '../../features/catalog/concerns'
+import { concernQuestion, concerns, findConcern } from '../../features/catalog/concerns'
 import { comparisonDraft, defaultComparison, normalizeComparison, readComparison } from '../../features/divination/choiceComparison'
 import TarotCardDialog from '../../features/divination/TarotCardDialog.vue'
 import TarotReading from '../../features/divination/TarotReading.vue'
@@ -33,6 +33,7 @@ const settingsOpen = ref(false)
 const spreadMenuOpen = ref(false)
 const questionTopics = concerns
 const chosenTopic = ref(props.topic || '')
+const incomingQuestion = computed(() => props.fromConcern ? concernQuestion(props.topic) : undefined)
 const timelinePrompt = '这件事从过去到现在有了什么变化，下一步可以试什么？'
 const exampleQuestion = computed(() => findConcern(chosenTopic.value)?.question ||
   (props.origin === 'tarot-topic' ? timelinePrompt : '眼下有什么值得我多留意一步？'))
@@ -166,9 +167,10 @@ const skipTurn = ref(false)
 const finished = ref<Reading>()
 const settingsLocked = computed(() => !draftReady.value || started.value || pending.value || !!flight.value || !!tarotAttempt.value)
 const requestedSpread = computed(() => spreads.find(item => item.id === (props.spread || findConcern(props.topic)?.tarotSpread)))
+const questionConflict = ref(false)
 const presetConflict = computed(() => draftReady.value && requestedSpread.value &&
   (requestedSpread.value.id !== spread.value.id || (props.topic && props.topic !== chosenTopic.value) ||
-    (props.origin === 'tarot-topic' && preset.value !== 'tarot-topic')))
+    questionConflict.value || (props.origin === 'tarot-topic' && preset.value !== 'tarot-topic')))
 const currentPosition = computed(() => spread.value.positions[picks.value.length])
 const currentPositionLabel = computed(() => currentPosition.value && choicePosition(currentPosition.value, picks.value.length, namedChoices.value))
 const selectedSlots = computed(() => new Set(picks.value.map((pick) => pick.slot)))
@@ -282,14 +284,18 @@ function loadDraft() {
   const previous = draft.state.value
   const reuseChoices = !presetComparison.value || previous?.topic !== 'choices'
   const hasEdits = previous && (previous.started || previous.picks.length || usedSituation(previous.situation) || (reuseChoices && (previous.criterion || previous.choices?.some(Boolean))) || previous.question.trim() !== (findConcern(previous.topic)?.question || ''))
-  const saved = !requestedSpread.value || tarotAttempt.value || hasEdits ? previous : null
+  const freshTopic = incomingQuestion.value !== undefined && !tarotAttempt.value && !previous?.started && !previous?.picks.length
+  const saved = !freshTopic && (!requestedSpread.value || tarotAttempt.value || hasEdits) ? previous : null
   restartKey.value = saved?.restartKey
   preset.value = saved?.preset || (props.origin === 'tarot-topic' && !saved ? 'tarot-topic' : undefined)
   situation.value = saved?.situation || {}
   chosenTopic.value = saved?.topic ?? props.topic ?? ''
   const previousComparison = saved && readComparison(saved.question)
   const oldPrefill = saved?.questionVersion !== 2 && (saved?.question === findConcern(chosenTopic.value)?.question || saved?.question === timelinePrompt)
-  question.value = oldPrefill ? '' : saved?.question ?? ''
+  question.value = freshTopic ? incomingQuestion.value || '' : oldPrefill ? '' : saved?.question ?? ''
+  questionConflict.value = incomingQuestion.value !== undefined && question.value !== incomingQuestion.value
+    && Boolean(tarotAttempt.value || saved?.started || saved?.picks.length)
+  if (freshTopic) settingsOpen.value = true
   questionApproval.value = saved?.questionApproval
   questionNotice.value = ''
   spread.value = spreads.find(item => item.id === (saved?.spread || props.spread || findConcern(chosenTopic.value)?.tarotSpread)) || spreads[0]!
@@ -325,11 +331,13 @@ function usePreset() {
     situation.value = {}
     chosenTopic.value = props.topic || ''
     spread.value = target
-    question.value = ''
+    question.value = incomingQuestion.value ?? ''
+    questionConflict.value = false
     questionNotice.value = ''
     choices.value = presetChoices.value
     criterion.value = presetComparison.value?.criterion || ''
     resetDraw()
+    if (incomingQuestion.value !== undefined) settingsOpen.value = true
   }
   if (!tarotAttempt.value?.readingId && (tarotAttempt.value || picks.value.length || question.value.trim()))
     confirmAction('切换牌阵？', '这会清空现有牌桌草稿。已生成的解读可在记录中回看。', change)
@@ -366,6 +374,7 @@ function newQuestion() {
   preset.value = props.origin === 'tarot-topic' ? 'tarot-topic' : undefined
   resetDraw()
   question.value = ''
+  questionConflict.value = false
   questionNotice.value = ''
   situation.value = {}
   chosenTopic.value = props.topic || ''
@@ -740,7 +749,7 @@ function closeCard() {
           <text v-if="started || spread.positions.length > 1" class="small gold" aria-live="polite">{{ picks.length }} / {{ spread.positions.length }}</text>
         <view v-if="presetConflict" class="stack preset-conflict">
           <text class="muted small">当前打开的是上次保存的牌桌。</text>
-          <button class="link" :disabled="pending || !!flight" @tap="usePreset">改用{{ requestedSpread?.name }}</button>
+          <button class="btn" :disabled="pending || !!flight" @tap="usePreset">{{ questionConflict ? '用主题问题开启新一轮' : '改用' + requestedSpread?.name }}</button>
         </view>
         </view>
         <button v-if="!started && !tarotAttempt" class="btn primary tarot-start" :aria-busy="checkingQuestion" :disabled="!draftReady || checkingQuestion" @tap="startDraw">{{ checkingQuestion ? '正在核验问题…' : picks.length ? '继续抽牌' : spread.positions.length === 1 ? '抽一张' : '开始抽牌' }}</button>
@@ -748,7 +757,7 @@ function closeCard() {
           <button class="link" :disabled="!draftReady || pending || !!flight" @tap="spreadMenuOpen = true">换牌阵</button>
           <NavLink class="link" :to="historyTarget">抽牌历史</NavLink>
         </view>
-        <NavLink v-if="!started && !tarotAttempt" class="link" :to="destination('account', 'result', { sample: 'tarot' })">看公开示例 · 星星正位</NavLink>
+        <NavLink v-if="!started && !tarotAttempt && (!identity || identity.is_guest)" class="link" :to="destination('account', 'result', { sample: 'tarot' })">看公开示例 · 星星正位</NavLink>
         <template v-if="started && !tarotAttempt">
           <view id="tarot-fan" :key="shuffleRound" class="tarot-deck" aria-label="待选牌背" :class="{ 'is-shuffling': shuffling }" :style="fanStyle">
             <button
@@ -784,7 +793,8 @@ function closeCard() {
         </view>
         <view class="tarot-stage-actions">
           <template v-if="finished && !flight">
-            <button class="btn primary" @tap="go(resultTarget(finished.id))">查看完整解读</button>
+            <ResultQuestion v-if="finished.online" :reading-id="finished.id" role-id="tarot" scope="本次牌阵与原问题" />
+            <button class="btn" @tap="go(resultTarget(finished.id))">查看完整解读</button>
             <button class="link" :disabled="pending" @tap="newQuestion">新问一件事</button>
           </template>
           <template v-else-if="tarotAttempt && !flight">

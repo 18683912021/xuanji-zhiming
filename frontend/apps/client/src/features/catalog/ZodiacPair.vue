@@ -4,9 +4,12 @@ import { usePageAnchor } from '../../shared/listViewport'
 import SelectField from '../../components/SelectField.vue'
 import DetailDialog from '../../components/DetailDialog.vue'
 import NavLink from '../../components/NavLink.vue'
+import ResultQuestion from '../ai/ResultQuestion.vue'
+import { usePageReading } from '../ai/pageReading'
 import { destination } from '../../shared/navigation'
 import ZodiacBadge from './ZodiacBadge.vue'
 import { signById, signs, signOptions, zodiacPair } from './zodiac'
+import { useProfileSun } from './profileSun'
 
 const props = defineProps<{ initial?: string; partner?: string; initialMode?: string; initialGroup?: string; candidateSign?: string; readScroll?: () => number }>()
 const initial = signs.find(sign => sign.id === props.initial)?.id || ''
@@ -15,6 +18,11 @@ const mode = ref<'browse' | 'known'>(props.initialMode === 'browse' ? 'browse' :
 const browseFirst = ref(signs.some(sign => sign.id === props.candidateSign) ? props.candidateSign! : initial)
 const first = ref(initial)
 const second = ref(partner)
+const profileSun = useProfileSun(!initial)
+watch(profileSun.sign, sign => {
+  if (!first.value) first.value = sign
+  if (!browseFirst.value) browseFirst.value = sign
+})
 const comparison = ref(initial && partner ? { first: initial, second: partner } : undefined)
 const evidence = ref(false)
 const pairFields = ref<InstanceType<typeof SelectField>[]>([])
@@ -59,6 +67,16 @@ const details = computed(() => {
   const a = signById(comparison.value.first)
   const b = signById(comparison.value.second)
   return { a, b, result: zodiacPair(a, b) }
+})
+const { contextKey, prepare } = usePageReading('zodiac-pair', () => {
+  if (!details.value) return
+  const { a, b, result } = details.value
+  return { summary: result.common, facts: [
+    { label: '选择的太阳星座', value: a.name + ' × ' + b.name },
+    { label: '星座象征角距', value: result.name + ' · ' + result.angle + '°' },
+    { label: '容易遇到的分歧', value: result.friction },
+    { label: '可以怎样开口', value: result.line },
+  ] }
 })
 
 function setMode(next: typeof mode.value) {
@@ -169,6 +187,8 @@ function chartTarget(view: 'match-astro' | 'match-bazi') {
           <text><text class="gold">可以这样说</text>　「{{ details.result.line }}」</text>
         </view>
         <view class="actions">
+          <ResultQuestion role-id="astrologer" :scope="details.a.name + ' × ' + details.b.name" :context-key="contextKey"
+            :prepare="prepare" :summary="details.result.common" :suggestion="details.result.line" />
           <button class="btn" aria-haspopup="dialog" role="button" tabindex="0" @tap="evidence = true"
             @keydown.enter.prevent="evidence = true" @keydown.space.prevent="evidence = true">查看配对依据</button>
           <button class="btn" role="button" tabindex="0" @tap="swap" @keydown.enter.prevent="swap">互换 A/B</button>

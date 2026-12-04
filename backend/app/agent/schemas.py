@@ -94,12 +94,12 @@ class Citation(BaseModel):
 
 class AnswerPoint(BaseModel):
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=350)]
-    source_ids: list[str] = Field(max_length=4)
+    source_ids: list[str] = Field(default_factory=list, max_length=4)
 
 
 class Answer(BaseModel):
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=3000)]
-    source_ids: list[str] = Field(max_length=6)
+    source_ids: list[str] = Field(default_factory=list, max_length=6)
     points: list[AnswerPoint] = Field(default_factory=list, max_length=4)
     follow_up: Annotated[str, StringConstraints(strip_whitespace=True, max_length=240)] | None = (
         None

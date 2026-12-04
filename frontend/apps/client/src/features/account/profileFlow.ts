@@ -72,11 +72,7 @@ export function accountProfileOrigin(query: Query) {
 
 export function returnToAccountProfiles(query: Query) {
   const target = accountProfileOrigin(query)
-  if (!target) return
-  const previous = getCurrentPages().at(-2) as { route?: string; options?: Query } | undefined
-  if (previous?.route === 'pages/account/index' && previous.options?.view === target.view
-      && (!target.query?.id || previous.options?.id === target.query.id)) return back(target)
-  return go(target, 'replace')
+  if (target) return back(target)
 }
 
 export function chartAfterProfile(query: Query, id?: string) {
@@ -131,7 +127,7 @@ export function returnFromProfileEditor(query: Query, id?: string, deleted?: str
       const off = getApp().$router.afterEach(() => { off(); syncProfileLocation(target) })
       // #endif
     }
-    return back(target)
+    return back(target, 'history')
   }
   return go(target, 'replace')
 }

@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.accounts.auth import Identity, Member
 from app.accounts.wechat import exchange_session
+from app.benefits.quota import has_unlimited_quota
 from app.core.db import DbSession, utc_now
 from app.core.errors import ApiError
 from app.payments.models import VirtualPaymentOrder
@@ -41,6 +42,8 @@ async def create_order(payload: CreateOrder, request: Request, db: DbSession, id
     settings = request.app.state.settings
     if session.transport != "bearer" or member.is_guest:
         raise ApiError(403, "mini_payment_required", "请在微信小程序登录后购买。")
+    if has_unlimited_quota(member, settings):
+        raise ApiError(409, "admin_unlimited", "此账号的报告精修已不限次。")
     offer = report_offer(settings, request.app.state.agent is not None)
     if offer is None:
         raise ApiError(503, "payment_unavailable", "报告精修购买暂未开放。")

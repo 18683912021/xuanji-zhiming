@@ -61,8 +61,9 @@ export function drawSharePoster(context: PosterContext, avatar: HTMLImageElement
   code.addData(url, 'Byte')
   code.make()
   const count = code.getModuleCount()
-  const cell = Math.floor(314 / (count + 8))
-  const size = (count + 8) * cell
+  const quiet = 5
+  const cell = Math.floor(344 / (count + quiet * 2))
+  const size = (count + quiet * 2) * cell
   const left = Math.floor((posterWidth - size) / 2)
   const top = Math.floor(497 - size / 2)
   fill(context, '#ffffff')
@@ -70,14 +71,14 @@ export function drawSharePoster(context: PosterContext, avatar: HTMLImageElement
   fill(context, '#170f1e')
   for (let row = 0; row < count; row++) {
     for (let column = 0; column < count; column++) {
-      if (code.isDark(row, column)) context.fillRect(left + (column + 4) * cell, top + (row + 4) * cell, cell, cell)
+      if (code.isDark(row, column)) context.fillRect(left + (column + quiet) * cell, top + (row + quiet) * cell, cell, cell)
     }
   }
-  const iconSize = Math.floor(count * cell * .15)
+  const iconSize = Math.floor(count * cell * .12)
   const iconLeft = left + Math.floor((size - iconSize) / 2)
   const iconTop = top + Math.floor((size - iconSize) / 2)
   fill(context, '#ffffff')
-  context.fillRect(iconLeft - 3, iconTop - 3, iconSize + 6, iconSize + 6)
+  context.fillRect(iconLeft - 2, iconTop - 2, iconSize + 4, iconSize + 4)
   if ('setFillStyle' in context && typeof avatar === 'string') context.drawImage(avatar, iconLeft, iconTop, iconSize, iconSize)
   else if (!('setFillStyle' in context) && typeof avatar !== 'string') context.drawImage(avatar, iconLeft, iconTop, iconSize, iconSize)
 

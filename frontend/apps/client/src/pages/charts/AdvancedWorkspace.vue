@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { timeZoneLabel } from '../../shared/beijingTime'
 import InterpretationPanel from '../../features/divination/InterpretationPanel.vue'
+import ResultQuestion from '../../features/ai/ResultQuestion.vue'
 import { chartGuide } from '../../features/charts/chartInterpretation'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import AppSwitch from '../../components/AppSwitch.vue'
@@ -553,8 +554,8 @@ const guide = computed(() => {
         <text class="advanced-context">{{ headline.context }}</text>
         <text v-if="headline.secondaryContext" class="advanced-context">{{ headline.secondaryContext }}</text>
         <text class="advanced-observation">{{ headline.action }}</text>
-        <InterpretationPanel :document="guide" button-only label="对照这次所用的时段与盘位" />
         <view class="actions">
+          <ResultQuestion v-if="reading?.online" :reading-id="reading.id" role-id="report" :scope="output.title" />
           <button class="btn advanced-evidence-trigger" aria-haspopup="dialog" role="button" tabindex="0"
             @tap="evidence = true" @keydown.enter.prevent="evidence = true" @keydown.space.prevent="evidence = true">怎么算</button>
           <button v-if="chart" class="btn" :aria-expanded="showChart" @tap="showChart = !showChart">
@@ -607,6 +608,7 @@ const guide = computed(() => {
     <DetailDialog v-if="evidence && output" :title="output.title + '怎么算'" category="本次排盘依据"
       return-label="返回盘面" @close="evidence = false">
       <AdvancedMethodEvidence :key="reading?.id" :result="output" />
+      <InterpretationPanel :document="guide" button-only label="对照这次所用的时段与盘位" />
     </DetailDialog>
 
     <DetailDialog v-if="rules" title="进阶盘计算口径" category="排盘参数" return-label="返回进阶盘" @close="rules = false">

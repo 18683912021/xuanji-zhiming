@@ -15,7 +15,7 @@ import { confirmAction, destination, toast, urlFor, type Query } from '../../sha
 import { benefitReturn, returnToBenefitTask } from '../../features/commerce/benefitFlow'
 import {
   beijingTime, benefitPageSize, benefits, fetchQuotaEntries, fetchStarEntries, loadBenefits, quotaStatus,
-  type QuotaEntry, type StarEntry,
+  type QuotaEntry, type QuotaKind, type StarEntry,
 } from '../../features/commerce/benefits'
 
 const props = defineProps<{ view: string; context: Query }>()
@@ -35,17 +35,20 @@ const reset = computed(() => beijingTime(benefits.value?.reset_at))
 const returnTask = computed(() => benefitReturn(props.context))
 const focus = computed(() => props.context.origin === 'preview' ? 'report'
   : ['chat', 'new', 'report'].includes(props.context.origin || '') ? 'ai' : undefined)
-const quotaKinds = computed<('report' | 'ai')[]>(() => props.view === 'index' && focus.value ? [focus.value] : ['ai', 'report'])
+const quotaKinds = computed<QuotaKind[]>(() => {
+  const kinds: QuotaKind[] = props.view === 'index' && focus.value ? [focus.value] : ['ai', 'deep', 'report']
+  return kinds.filter(key => benefits.value?.quotas[key])
+})
 const login = computed(() => destination('login', undefined, { next:'commerce', nextView:props.view, ...props.context }))
 const benefitPage = (view: string) => destination('commerce', view, props.context)
-const labels = { ai: 'AI 额度', report: '报告额度' }
+const labels = { ai: '对话额度', report: '报告额度', deep: '深度解读' }
 const states = { consumed: '已结算 · 1 次', reserved: '正在暂占 · 1 次', released: '已释放 · 0 次' }
 const planName = computed(() => benefits.value?.trial.status === 'active' ? '会员试用' : '免费体验')
 const historySize = computed(() => props.view === 'wallet' ? coins.value.length : quotaRows.value.length)
 const pinned = computed(() => !!returnTask.value || props.view === 'member' || props.view === 'wallet')
 let nextOffset = 0
 
-function quotaLabel(kind: 'ai' | 'report') {
+function quotaLabel(kind: QuotaKind) {
   const state = quotaStatus(benefits.value, kind)
   if (state === 'all_reserved') return '剩余次数正在暂占'
   if (state === 'exhausted') return '今日额度已用完'
@@ -133,7 +136,7 @@ async function change(action: 'trial' | 'check-in' | 'invite-code', message: str
 
 function tryTrial() {
   const offer = benefits.value?.trial
-  if (!offer) return
+  if (!offer?.available || benefits.value?.unlimited) return
   confirmAction('领取免费试用？', '试用立即开始，有效期 ' + offer.duration_days + ' 天，到期自动恢复免费额度。', () =>
     change('trial', '免费试用已开始。'))
 }
@@ -200,22 +203,24 @@ defineExpose({ refresh:load, sharePath })
             <image class="benefit-texture" :src="silkTexture" mode="aspectFill" aria-hidden="true" />
             <view class="benefit-heading"><view class="benefit-emblem"><view class="ticket-icon" aria-hidden="true" /></view>
               <view><text class="section-title block">{{ quotaKinds.length === 1 ? '今日' + labels[quotaKinds[0]!] : '今日可用额度' }}</text>
-                <text class="muted small">{{ planName }} · 北京时间 {{ reset }} 恢复</text></view></view>
+                <text class="muted small">{{ benefits.unlimited ? '管理员权益自动生效' : planName + ' · 北京时间 ' + reset + ' 恢复' }}</text></view></view>
             <text v-if="error" class="muted small">当前数字来自上次同步。</text>
             <view class="benefit-counts">
               <view v-for="key in quotaKinds" :key="key" class="benefit-counter">
                 <text v-if="quotaKinds.length > 1" class="field-label">{{ labels[key] }}</text>
-                <text class="benefit-number">{{ benefits.quotas[key].remaining }}<text class="muted small">{{ benefits.quotas[key].limit > 0 ? ' / ' + benefits.quotas[key].limit : '' }} 次</text></text>
+                <text v-if="benefits.unlimited" class="benefit-number">不限次</text>
+                <template v-else><text class="benefit-number">{{ benefits.quotas[key].remaining }}<text class="muted small"> / {{ benefits.quotas[key].limit }} 次</text></text>
                 <view v-if="benefits.quotas[key].limit > 0" class="quota-progress" role="progressbar" :aria-label="labels[key] + '已用'"
                   :aria-valuenow="Math.min(benefits.quotas[key].used, benefits.quotas[key].limit)" :aria-valuemin="0" :aria-valuemax="benefits.quotas[key].limit">
                   <view class="quota-used" :style="{ width: Math.min(100, 100 * benefits.quotas[key].used / benefits.quotas[key].limit) + '%' }" />
                 </view>
                 <text class="gold small quota-state" role="status">{{ quotaLabel(key) }}</text>
                 <text class="muted small">已用 {{ benefits.quotas[key].used }} 次 · 暂占 {{ benefits.quotas[key].pending }} 次</text>
+                </template>
               </view>
             </view>
-            <text class="muted small">结果保存后扣除次数。停止或失败会释放生成中暂占的额度。</text>
-            <text v-if="benefits.polish_credits" class="gold small">已购报告精修可用 {{ benefits.polish_credits }} 次</text>
+            <text v-if="!benefits.unlimited" class="muted small">结果保存后扣除次数。停止或失败会释放暂占的额度。</text>
+            <text v-if="!benefits.unlimited && benefits.polish_credits" class="gold small">已购报告精修可用 {{ benefits.polish_credits }} 次</text>
             <text v-if="!benefits.ai_available" class="muted small">模型服务暂不可用，可继续阅读历史和基础报告。</text>
             <view v-if="!returnTask" class="actions">
               <NavLink class="btn" :to="destination('ai')">AI 对话</NavLink>
@@ -223,9 +228,9 @@ defineExpose({ refresh:load, sharePath })
             </view>
           </view>
           <!-- #ifdef MP-WEIXIN -->
-          <WechatReportPurchase :offer="benefits.wechat_report_offer" />
+          <WechatReportPurchase v-if="!benefits.unlimited" :offer="benefits.wechat_report_offer" />
           <!-- #endif -->
-          <view class="panel stack benefit-card">
+          <view v-if="!benefits.unlimited" class="panel stack benefit-card">
             <view class="section-heading"><text class="section-title">会员试用</text>
               <text class="gold small">{{ {unused:'未领取',active:'试用中',expired:'已到期'}[benefits.trial.status] }}</text></view>
             <text>有效期 {{ benefits.trial.duration_days }} 天。试用期间每日 {{ benefits.trial.trial_limits.ai }} 次 AI、{{ benefits.trial.trial_limits.report }} 次报告。</text>
@@ -263,7 +268,7 @@ defineExpose({ refresh:load, sharePath })
           <view class="benefit-heading"><view class="benefit-emblem small-emblem"><AppIcon name="note" /></view>
             <text class="section-title">额度流水</text></view>
           <view class="chips" aria-label="筛选额度流水">
-            <button v-for="item in [{k:'',t:'全部'},{k:'ai',t:'AI'},{k:'report',t:'报告'}]" :key="item.k" class="chip"
+            <button v-for="item in [{k:'',t:'全部'},{k:'ai',t:'对话'},{k:'deep',t:'深度解读'},{k:'report',t:'报告'}]" :key="item.k" class="chip"
               :class="{selected:filter === item.k}" :aria-pressed="filter === item.k" @tap="selectFilter(item.k)">{{ item.t }}</button>
           </view>
           <button v-for="item in quotaRows" :key="item.id" class="benefit-row" @tap="detail = item">

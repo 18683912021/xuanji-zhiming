@@ -1,4 +1,4 @@
-EDITORIAL_VERSION = "personal-daily-editorial-v1"
+EDITORIAL_VERSION = "personal-daily-editorial-v2"
 
 SUBJECTS = {
     "sun": ("行动方向", "写下今天最重要的一件事，并给它留出一段不被打扰的时间。"),
@@ -24,9 +24,9 @@ ANGLE_NOTES = {
 def interpret(events: list[dict], has_birth_time: bool) -> dict:
     if not events:
         return {
-            "theme": "给已安排的事留出余量" if has_birth_time else "从可核对的本命资料开始",
-            "focus": ("按自己的日程安排重点，留一点可调整的时间。" if has_birth_time
-                      else "可以先查看本命星体范围，补齐出生时刻后再看精确相位。"),
+            "theme": "今天给自己留一点余量" if has_birth_time else "今天先做好一件小事",
+            "focus": ("选一项已经安排好的事先完成，并留一段空档应对变化。"
+                      if has_birth_time else "从手头选一件十分钟能推进的小事。做完再看看，哪一步让你更踏实。"),
             "note": None,
         }
     lead = events[0]

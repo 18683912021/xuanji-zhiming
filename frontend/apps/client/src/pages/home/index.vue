@@ -8,7 +8,7 @@ import SceneImage from '../../components/SceneImage.vue'
 import SectionHeading from '../../components/SectionHeading.vue'
 import SelectField from '../../components/SelectField.vue'
 import ZodiacBadge from '../../features/catalog/ZodiacBadge.vue'
-import { defaultProfile, profiles, refreshBirthProfiles } from '../../features/account/state'
+import { defaultProfile, profiles, refreshBirthProfiles, savedProfiles } from '../../features/account/state'
 import { refreshConversations } from '../../features/ai/remote'
 import { sessions } from '../../features/ai/state'
 import { activateToday, todayClock } from '../../features/calendar/todayClock'
@@ -59,6 +59,7 @@ const fortuneTarget = computed(() => {
   })
 })
 const calendarTarget = computed(() => destination('today', 'calendar', { date: date.value, timezone: analysisZone.value, from: 'home' }))
+const natalTarget = computed(() => destination('charts', 'astro', { id: savedProfiles.value[0]?.id, from: 'home' }))
 const { action: dailyAction } = useDailyTarot()
 const quickTools = [
   { title: '塔罗', glyph: '✧', view: 'tarot' },
@@ -68,7 +69,7 @@ const quickTools = [
 ].map(item => ({ ...item, to: destination('divination', item.view, { from: 'home' }) }))
 const directories = [
   { title: '更多工具', description: '按问题找工具，也可搜索名称', glyph: '◇', shelf: 'tools' },
-  { title: '报告目录', description: '按主题挑选，先读一段公开样例', glyph: '▧', shelf: 'reports' },
+  { title: '报告目录', description: '按主题挑选，用自己的记录生成报告', glyph: '▧', shelf: 'reports' },
 ]
 const historyIds = shallowRef<string[]>()
 const recent = computed(() => {
@@ -262,7 +263,7 @@ onShow(async () => {
         <view class="day-links">
           <NavLink id="home-calendar" class="day-link" :to="calendarTarget" @tap="remember('home-calendar')"><AppIcon name="calendar" />星象日历</NavLink>
           <NavLink id="home-daily" class="day-link" :to="destination('divination', 'daily', { from: 'home' })" @tap="remember('home-daily')"><AppIcon name="draw" />{{ dailyAction }}</NavLink>
-          <NavLink id="home-natal-sample" class="day-link" :to="destination('charts', 'astro', { sample: '1', from: 'home' })" @tap="remember('home-natal-sample')"><AppIcon name="chart" />{{ copy.natal?.content.title || '试读公开本命盘' }}</NavLink>
+          <NavLink id="home-natal-sample" class="day-link" :to="natalTarget" @tap="remember('home-natal-sample')"><AppIcon name="chart" />{{ publicMode ? copy.natal?.content.title || '试读公开本命盘' : '查看我的本命盘' }}</NavLink>
         </view>
         <!-- #ifdef H5 -->
         </Teleport>

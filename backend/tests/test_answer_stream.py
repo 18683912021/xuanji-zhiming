@@ -27,6 +27,9 @@ def test_scoped_stream_only_emits_authorized_answer_text():
         async def unapproved():
             yield PartStartEvent(index=0, part=ToolCallPart("final_result", {"text": "未经核准的引用。", "source_ids": ["someone-else"]}))
 
+        async def internal_copy():
+            yield PartStartEvent(index=0, part=ToolCallPart("final_result", {"text": "read_snapshot 工具不可用。", "source_ids": ["owned"]}))
+
         async def incomplete_id():
             yield PartStartEvent(index=0, part=ToolCallPart("final_result", '{"text":"未完成的引用。","source_ids":["owned'))
             assert segments == ["已核对的牌面。"]
@@ -34,5 +37,6 @@ def test_scoped_stream_only_emits_authorized_answer_text():
 
         await AnswerStream(publish).handle(ctx, incomplete_id())
         await AnswerStream(publish).handle(ctx, unapproved())
+        await AnswerStream(publish).handle(ctx, internal_copy())
         assert segments == ["已核对的牌面。"]
     asyncio.run(run())

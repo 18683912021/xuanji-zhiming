@@ -36,10 +36,8 @@ watch(() => todayClock.value.day, () => {
 const longerPeriods = periods.filter(item => item.value !== 'day')
 const period = ref<Period>(longerPeriods.find(item => item.value === props.query.period)?.value || 'week')
 const selected = ref(props.query.id || '')
-const sample = ref(props.query.sample === '1')
-const profile = computed(() => sample.value ? undefined
-  : selected.value ? savedProfiles.value.find(item => item.id === selected.value) : defaultProfile.value)
-const inactiveProfile = computed(() => !!selected.value && !sample.value && !profile.value)
+const profile = computed(() => selected.value ? savedProfiles.value.find(item => item.id === selected.value) : savedProfiles.value[0])
+const inactiveProfile = computed(() => !!selected.value && !profile.value)
 const workflowReady = ref(!live)
 const pending = ref(false)
 const saving = ref(false)
@@ -179,7 +177,6 @@ async function load(force = false) {
 }
 
 function choose(id: string) {
-  sample.value = !id
   selected.value = id
 }
 
@@ -214,9 +211,10 @@ function toggleQuarter(number: number) {
   expanded.value['quarter' + number] = !quarterOpen(number)
 }
 
-async function save() {
+async function save(showError = true) {
   const reading = result.value
-  if (!reading || reading.subject.kind === 'sample' || saving.value || savedId.value || !identity.value) return
+  if (savedId.value) return savedId.value
+  if (!reading || reading.subject.kind === 'sample' || saving.value || !identity.value) return
   const input = { ...payload.value, source_revision: reading.subject.revision }
   const signature = JSON.stringify(input)
   const owner = identity.value.id
@@ -226,12 +224,16 @@ async function save() {
   issue.value = ''
   try {
     const record = await performReading('astro-period', input, saveKey.key, undefined, undefined, owner)
-    if (owner === identity.value?.id && fingerprint.value === key && record.personalPeriod) savedId.value = record.id
+    if (owner === identity.value?.id && fingerprint.value === key && record.personalPeriod) {
+      savedId.value = record.id
+      return record.id
+    }
   } catch (cause) {
     if (owner === identity.value?.id && fingerprint.value === key) {
       issue.value = apiMessage(cause)
       if (cause instanceof ApiError && cause.code === 'period_source_changed') cache.delete(key)
     }
+    if (!showError) throw cause
   } finally {
     saving.value = false
   }
@@ -268,7 +270,7 @@ function dayWithEvent(value: PeriodEvent) {
       <view v-if="inactiveProfile && !archive" class="notice stack">
         <text>所选档案已不可用，请选择可用的出生档案。</text>
         <button v-if="defaultProfile" class="link" @tap="choose(defaultProfile.id)">使用默认档案</button>
-        <button class="link" @tap="choose('')">查看公开示例</button>
+        <button v-if="!savedProfiles.length" class="link" @tap="choose('')">查看公开示例</button>
       </view>
       <template v-if="result">
         <text v-if="archive && savedDate" class="muted small">保存于 {{ displayDate(savedDate) }}</text>
@@ -298,14 +300,14 @@ function dayWithEvent(value: PeriodEvent) {
         </view>
         <view class="actions">
           <button v-if="!profile && workflowReady" class="btn" @tap="addProfile">添加出生档案</button>
-          <button v-if="result && result.subject.kind !== 'sample' && !savedId" class="btn" :disabled="saving || pending" @tap="save">{{ saving ? '正在保存…' : '保存本期' }}</button>
+          <ResultQuestion v-if="result && result.subject.kind !== 'sample'" :key="fingerprint" :prepare="() => save(false)" role-id="astrologer" scope="本期个人行运" />
+          <button v-if="result && result.subject.kind !== 'sample' && !savedId" class="btn" :disabled="saving || pending" @tap="save()">{{ saving ? '正在保存…' : '保存本期' }}</button>
           <NavLink v-if="savedId" class="btn" :to="destination('today', 'personal', { snapshot: savedId })">查看本期快照</NavLink>
-          <ResultQuestion v-if="savedId" :reading-id="savedId" role-id="astrologer" scope="本期已保存的个人行运" />
           <button class="link" :aria-expanded="settingsOpen" @tap="settingsOpen = !settingsOpen">{{ settingsOpen ? '收起出生档案' : '出生档案' }}</button>
         </view>
         <view v-if="settingsOpen" class="stack period-settings">
           <BirthProfilePicker v-if="savedProfiles.length" :items="savedProfiles" :model-value="profile?.id || ''"
-            clearable empty-label="公开示例 · 伦敦" :show-manage="false" compact @update:model-value="choose" />
+            empty-label="选择出生档案" :show-manage="false" compact @update:model-value="choose" />
         </view>
       </template>
       <template v-if="result">

@@ -34,6 +34,7 @@ from app.readings.astro_transit import (
 )
 from app.readings.bazi import BirthInput, local_candidates, validate_zone
 from app.readings.personal_daily_editorial import EDITORIAL_VERSION, interpret
+from app.readings.rules import signs
 
 VERSION = "personal-daily-v1"
 ORB = 3.0
@@ -57,7 +58,7 @@ class PersonalDayInput(BaseModel):
 
 class PersonalDayEventInput(PersonalDayInput):
     profile_id: UUID
-    selected_event: Annotated[str, Field(min_length=1, max_length=90)]
+    selected_event: Annotated[str, Field(min_length=1, max_length=90)] | None = None
     source_revision: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 
 
@@ -66,16 +67,28 @@ def daily_source_revision(name: str, birth: dict, details: dict) -> str:
     return hashlib.sha256(json.dumps(data, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
-def daily_event_snapshot(day: dict, event_id: str, name: str) -> dict:
+def daily_overview(day: dict) -> dict:
+    facts = day["facts"]
+    bodies = {body["id"]: signs.get(body.get("sign"), {}).get("name")
+              for body in facts["natal"]["planets"] if body["id"] in ("sun", "moon")}
+    return {"theme": day["editorial"]["theme"], "action": day["editorial"]["focus"],
+            "natal_signs": {key: label for key, label in (("太阳", bodies.get("sun")), ("月亮", bodies.get("moon"))) if label},
+            "missing": [{"time": "出生时刻", "location": "出生地"}[key] for key in facts["missing"]],
+            "has_houses": facts["natal"]["ascendant"] is not None,
+            "aspects": [{key: event[key] for key in ("transit_name", "natal_name", "name", "phase", "observed_local")}
+                        for event in facts["events"]]}
+
+
+def daily_event_snapshot(day: dict, event_id: str | None, name: str) -> dict:
     event = next((event for event in day["facts"]["events"] if event["id"] == event_id), None)
-    if event is None:
+    if event_id is not None and event is None:
         raise ApiError(404, "daily_event_not_found", "这个相位不在所选日期的结果中，请重新查看。")
     return {
         **{field: day[field] for field in (
             "day", "timezone", "day_start", "day_end", "orb_limit", "rules_version", "ephemeris_version",
         )},
         "name": name,
-        "event": event, "index": day.get("index"), "cultural": day.get("cultural"),
+        "event": event, "overview": daily_overview(day), "index": day.get("index"), "cultural": day.get("cultural"),
     }
 
 def day_bounds(day: date, timezone: str) -> tuple[datetime, datetime]:

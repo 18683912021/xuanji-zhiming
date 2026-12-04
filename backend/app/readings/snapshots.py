@@ -180,15 +180,27 @@ def make_snapshot(
                 if planet["house"] is not None:
                     position += f" · 第 {planet['house']} 宫"
                 fact(planet["name"], f"/planets/{i}", position)
+    elif kind == "guide":
+        input_source = "用户正在查看的页面内容"
+        source("user", result["title"], "按打开深度解读时页面提供的所选结果记录。")
+        summary = result["summary"]
+        for index, field in enumerate(result["facts"]):
+            fact(field["label"], f"/facts/{index}/value", field["value"])
     elif kind == "astro-daily":
-        input_source = "本人档案的单条行运快照"
-        event = result["event"]
+        event = result.get("event")
+        input_source = "本人档案的单条行运" if event else "本人档案的当日行运"
         source("calculation", "pyephemera 星历库", "按当日所选时区与本命星体计算黄经和相位。", result["ephemeris_version"])
         config.update(date=result["day"], timezone=result["timezone"], day_start=result["day_start"], day_end=result["day_end"])
-        summary = f"{event['transit_name']}与本命{event['natal_name']} · {event['name']}"
-        fact("星历取样", "/event/observed_local", event["observed_local"])
-        fact("实测角距", "/event/separation", f"{event['separation']}°")
-        fact("容许度", "/orb_limit", f"{result['orb_limit']}°")
+        if event:
+            summary = f"{event['transit_name']}与本命{event['natal_name']} · {event['name']}"
+            fact("星历取样", "/event/observed_local", event["observed_local"])
+            fact("实测角距", "/event/separation", f"{event['separation']}°")
+            fact("容许度", "/orb_limit", f"{result['orb_limit']}°")
+        else:
+            summary = result["overview"]["theme"]
+            fact("今天可试", "/overview/action", result["overview"]["action"])
+            for body, sign in result["overview"]["natal_signs"].items():
+                fact("本命" + body, f"/overview/natal_signs/{body}", sign)
     elif kind == "astro-period":
         input_source = "出生档案" if result["subject"]["kind"] == "profile" else "本命盘快照"
         source("calculation", "pyephemera 星历库", result["scope"], result["ephemeris_version"])

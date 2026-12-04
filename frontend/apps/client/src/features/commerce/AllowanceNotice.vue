@@ -2,10 +2,10 @@
 import { computed } from 'vue'
 import NavLink from '../../components/NavLink.vue'
 import type { Destination } from '../../shared/navigation'
-import { beijingTime, benefits, benefitsIssue, quotaStatus, refreshBenefits } from './benefits'
+import { beijingTime, benefits, benefitsIssue, quotaStatus, refreshBenefits, type QuotaKind } from './benefits'
 
-const props = defineProps<{ kind: 'ai' | 'report'; to: Destination; description: string; reportPolish?: boolean }>()
-const label = computed(() => props.kind === 'ai' ? 'AI' : '报告')
+const props = defineProps<{ kind: QuotaKind; to: Destination; description: string; reportPolish?: boolean }>()
+const label = computed(() => ({ ai: '对话', report: '报告', deep: '深度解读' })[props.kind])
 const quota = computed(() => benefits.value?.quotas[props.kind])
 const state = computed(() => quotaStatus(benefits.value, props.kind))
 </script>
@@ -13,6 +13,7 @@ const state = computed(() => quotaStatus(benefits.value, props.kind))
 <template>
   <view class="allowance">
     <text v-if="benefitsIssue" class="muted small" role="status">暂时无法同步{{ label }}额度</text>
+    <text v-else-if="benefits?.unlimited" class="gold small">管理员权益 · 不限次</text>
     <template v-else-if="quota">
       <text class="gold small" role="status">{{ quota.remaining ? `今日${label}可用 ${quota.remaining} / ${quota.limit} 次`
         : state === 'exhausted' ? `今日${label}额度已用完` : `剩余${label}次数正在暂占` }}</text>

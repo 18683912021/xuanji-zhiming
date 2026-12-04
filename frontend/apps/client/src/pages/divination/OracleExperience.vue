@@ -9,7 +9,7 @@ import { confirmAction, destination, go } from '../../shared/navigation'
 import { useMotionInterruption } from '../../shared/motionInterruption'
 import { useReducedMotion } from '../../shared/reducedMotion'
 import { usePageAnchor } from '../../shared/listViewport'
-import { findConcern } from '../../features/catalog/concerns'
+import { concernQuestion, findConcern } from '../../features/catalog/concerns'
 import { holdLoginDraft } from '../../features/account/authFlow'
 import { divinationDrafts as drafts } from '../../features/divination/draft'
 import CastReading from '../../features/divination/CastReading.vue'
@@ -57,7 +57,8 @@ function settleMotion() {
 function restoreDraft() {
   const current = drafts.state.value.oracle
   topic.value = props.topic || props.concernId ? oracleTopic(props.topic, props.concernId) : oracleTopic(current?.theme)
-  question.value = current?.question || ''
+  const incoming = props.origin === 'concern' && !attempt.value ? concernQuestion(props.concernId) : undefined
+  question.value = incoming ?? current?.question ?? ''
 }
 
 function storeDraft() {
@@ -159,6 +160,7 @@ function restart() {
     landed.value = false
     if (!live) localId.write('')
     error.value = ''
+    if (props.origin === 'concern') question.value = concernQuestion(props.concernId) ?? question.value
     storeDraft()
     if (uni.getWindowInfo().windowWidth < 768) {
       void nextTick(() => uni.pageScrollTo({ scrollTop: 0, duration: 0 }))
@@ -210,8 +212,7 @@ async function save() {
           <button class="btn" @tap="restart">准备抽下一签</button>
         </view>
         <view class="oracle-result"><view id="oracle-result-anchor" class="page-scroll-anchor" aria-hidden="true" /><CastReading :key="record.id" :reading="record" question-at-side>
-          <NavLink class="btn primary" :to="destination('account', 'result', { ...castContext, id: record.id })">查看本次记录</NavLink>
-          <NavLink class="btn" :to="historyTarget">问签历史</NavLink>
+          <NavLink class="link" :to="destination('account', 'result', { ...castContext, id: record.id })">查看本次记录</NavLink>
         </CastReading></view>
       </view>
     </template>

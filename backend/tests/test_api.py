@@ -23,7 +23,7 @@ from app.agent.evidence import reading_snapshot
 from app.agent.models import EMBEDDING_DIMENSIONS, Conversation, KnowledgeChunk, PrivateRole, Turn
 from app.agent.workflow import build_agent
 from app.benefits.models import QuotaEntry
-from app.benefits.quota import FREE_LIMITS, lock_account, reserve, settle, window
+from app.benefits.quota import FREE_LIMITS, has_unlimited_quota, lock_account, reserve, settle, window
 from app.core.config import Settings
 from app.core.db import utc_now
 from app.main import create_app
@@ -318,7 +318,7 @@ def test_eight_character_passwords_and_reserved_admin_name(client):
     )
 
 
-def test_development_admin_is_seeded_once_and_disabled_in_production(client):
+def test_development_admin_is_seeded_once_and_disabled_in_production(client, monkeypatch):
     route = f"{API}/auth"
     config = client.app.state.settings
     password = "devtest8"
@@ -333,6 +333,24 @@ def test_development_admin_is_seeded_once_and_disabled_in_production(client):
         assert account["is_admin"] is True and account["is_guest"] is False
         headers = session_headers(entered)
         assert local.get(f"{route}/session", headers=headers).json() == account
+        benefits = f"{API}/me/benefits"
+        overview = local.get(benefits, headers=headers).json()
+        assert overview["unlimited"] and not overview["trial"]["available"]
+        assert local.post(benefits + "/trial", headers=headers).json()["trial"]["started_at"] is None
+        async def reply(state, context):
+            from app.agent.schemas import Reply
+            return Reply(text="先看本次结果。"), {}
+
+        monkeypatch.setattr("app.agent.router.run_model", reply)
+        local.app.state.agent = object()
+        card = create_reading(local, "tarot", {"positions": [7]}, headers).json()
+        chat = local.post(f"{API}/ai/conversations", headers=headers,
+                          json={"role": "tarot", "reading_id": card["id"]}).json()["id"]
+        for index in range(6):
+            turn = local.post(f"{API}/ai/conversations/{chat}/turns", headers=headers, json={
+                "client_message_id": str(uuid4()), "text": f"请解读第 {index + 1} 个方向", "task": "reading",
+            })
+            assert event_payloads(turn)[-1]["status"] == "complete"
         profiles = f"{API}/me/profiles"
         saved = local.get(profiles, headers=headers).json()
         assert [(item["name"], item["is_default"]) for item in saved] == [
@@ -3863,7 +3881,7 @@ def test_benefits_checkin_trial_invite_and_beijing_day(client, monkeypatch):
     assert empty["balance"] == 0 and empty["day"] == "2026-11-30"
     assert empty["reset_at"].startswith("2026-12-01T00:00:00+08:00")
     assert empty["quotas"]["ai"]["remaining"] == 8
-    assert empty["quota_states"] == {"ai": "available", "report": "available"}
+    assert empty["quota_states"] == {"ai": "available", "report": "available", "deep": "available"}
     assert empty["trial"]["status"] == "unused" and not empty["payment_enabled"]
     assert client.get(home, headers={}).status_code == 401
     with ThreadPoolExecutor(max_workers=4) as pool:
@@ -4767,6 +4785,12 @@ def test_report_chat_imports_only_the_selected_owned_report(client):
     selected, alternate = report_ids
     compose = f"{API}/ai/conversations"
     payload = {"role": "report", "report_id": selected}
+    candidate_path = f"{API}/ai/roles/tarot/reports"
+    assert {item["id"] for item in client.get(candidate_path, headers=owner).json()["items"]} == set(report_ids)
+    assert client.get(candidate_path, headers=stranger).json()["items"] == []
+    assert client.get(f"{API}/ai/roles/astrologer/reports", headers=owner).json()["items"] == []
+    assert client.post(compose, headers=owner, json={**payload, "role": "astrologer"}).status_code == 422
+    assert client.post(compose, headers=owner, json={**payload, "role": "tarot"}).status_code == 201
     assert client.post(compose, headers=stranger, json=payload).status_code == 404
     session = client.post(compose, headers=owner, json=payload).json()
     assert session["report_id"] == selected and session["reading_id"] is None
@@ -4802,6 +4826,68 @@ def test_report_chat_imports_only_the_selected_owned_report(client):
     evidence = f"{path}/{body['client_message_id']}/citation"
     assert client.get(evidence, headers=owner, params={"source_id": selected}).status_code == 200
     assert client.get(evidence, headers=stranger, params={"source_id": selected}).status_code == 404
+
+
+@pytest.mark.parametrize("environment", ["production", "test"])
+def test_unlimited_quota_requires_configured_admin_and_exact_username(environment):
+    owner = uuid4()
+    settings = Settings(_env_file=None, environment=environment, production_admin_account_id=owner,
+                        cookie_secure=True, web_origins=("https://example.test",))
+    assert has_unlimited_quota(Account(id=owner, username="admin", is_development_admin=False), settings)
+    assert not has_unlimited_quota(Account(id=owner, username="another_admin", is_development_admin=False), settings)
+    assert not has_unlimited_quota(Account(id=uuid4(), username="admin", is_development_admin=False), settings)
+
+
+def test_partial_daily_deep_reading_and_default_profile_use_real_facts(client):
+    owner = session_headers(register_user(client))
+    birth = {"year": 1996, "month": 5, "day": 12}
+    profile = client.post(f"{API}/me/profiles", headers=owner, json={"name": "默认资料", "birth": birth}).json()
+    reading_route = f"{API}/readings/personal-daily/{profile['id']}/preview"
+    day = client.post(reading_route, headers=owner, json={"day": "2026-12-04"}).json()
+    snapshot = create_reading(client, "astro-daily", {"profile_id": profile["id"], "day": day["day"],
+                                                     "source_revision": day["source_revision"]}, owner)
+    assert snapshot.status_code == 200, snapshot.text
+    record = snapshot.json()
+    assert record["result"]["event"] is None
+    assert record["result"]["overview"]["natal_signs"]["太阳"] == "金牛座"
+    assert "出生时刻" not in record["result"]["overview"]["action"]
+    compose = f"{API}/ai/conversations"
+    chat = client.post(compose, headers=owner, json={"role": "astrologer", "reading_id": record["id"]}).json()["id"]
+    path = f"{compose}/{chat}/turns"
+
+    def model(messages, info):
+        prompt = json.loads(messages[0].parts[-1].content)
+        if prompt["task"] == "reading":
+            result = prompt["verified_reading"]["snapshot"]["result"]
+            assert result["overview"]["natal_signs"]["太阳"] == "金牛座"
+        elif prompt["question"] == "我最近总是心神不宁":
+            personal = prompt["verified_default_profile"]
+            assert personal["natal_signs"]["太阳"] == "金牛座" and not personal["has_houses"]
+            assert "1996" not in json.dumps(personal, ensure_ascii=False)
+        else:
+            assert "verified_default_profile" not in prompt
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"text": "先挑一件可以核实的小事。"})])
+
+    client.app.state.agent = build_agent(AsyncOpenAI(api_key="unit-testing"), "test-model")
+    benefits = f"{API}/me/benefits"
+    with client.app.state.agent.override(model=FunctionModel(model)):
+        assert client.post(benefits + "/trial", headers=owner).json()["quotas"]["deep"]["limit"] == 5
+        first = {"client_message_id": str(uuid4()), "task": "reading", "text": "请深度解读这一天"}
+        for request in [first, first, *[{**first, "client_message_id": str(uuid4())} for _ in range(4)]]:
+            result = event_payloads(client.post(path, headers=owner, json=request))[-1]
+            assert result["status"] == "complete", result
+            assert result["reply"]["citations"][0]["reading_id"] == record["id"]
+        exhausted = client.post(path, headers=owner, json={**first, "client_message_id": str(uuid4())})
+        assert exhausted.status_code == 429 and exhausted.json()["error"]["code"] == "quota_exhausted"
+        ordinary = f"{API}/ai/roles/astrologer/room/turns"
+        for question in ("我最近总是心神不宁", "什么是本命盘？"):
+            result = event_payloads(client.post(ordinary, headers=owner, json={
+                "client_message_id": str(uuid4()), "task": "general", "text": question,
+            }))[-1]
+            assert result["status"] == "complete", result
+    quotas = client.get(benefits, headers=owner).json()["quotas"]
+    assert quotas["deep"] == {"limit": 5, "used": 5, "pending": 0, "remaining": 0}
+    assert quotas["ai"]["used"] == 2
 
 
 def test_account_avatar_publication_versions_and_restart(client):

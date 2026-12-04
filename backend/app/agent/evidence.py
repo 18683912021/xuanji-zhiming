@@ -182,10 +182,19 @@ def reading_snapshot(reading, dream_context: dict | None = None) -> tuple[dict, 
         overlays = result.get("overlays", [])
         listed(overlays, "/overlays", lambda item: f"{item['from']} · {BODIES.get(item['planet'], item['planet'])}落{item['to']}第 {item['house']} 宫")
         clean["overlays"] = overlays[:10]
+    elif kind == "guide":
+        clean = select(result, ("subject", "title", "summary", "facts"))
+        for index, field in enumerate(clean["facts"]):
+            fact(f"/facts/{index}/value", field["label"], field["value"])
     elif kind == "astro-daily":
-        clean = select(result, ("day", "timezone", "day_start", "day_end", "orb_limit", "ephemeris_version", "event"))
-        event = clean["event"]
-        fact("/event", event["transit_name"] + "与本命" + event["natal_name"] + " · " + event["name"], event)
+        clean = select(result, ("day", "timezone", "day_start", "day_end", "orb_limit", "ephemeris_version", "event", "overview"))
+        if event := clean.get("event"):
+            fact("/event", event["transit_name"] + "与本命" + event["natal_name"] + " · " + event["name"], event)
+        if overview := clean.get("overview"):
+            for body, sign in overview["natal_signs"].items():
+                fact(f"/overview/natal_signs/{body}", "本命" + body + "星座", sign)
+            fact("/overview/theme", "当天的观察重点", overview["theme"])
+            fact("/overview/action", "今天可以试试", overview["action"])
         fact("/timezone", "当日分析时区", result["timezone"])
         fact("/day_start", "当日起点（UTC）", result["day_start"])
         fact("/day_end", "次日起点（UTC）", result["day_end"])
@@ -237,6 +246,15 @@ def reading_snapshot(reading, dream_context: dict | None = None) -> tuple[dict, 
         ]
         clean["cards"] = [select(item, ("id", "title", "text")) for item in result.get("cards", [])[:10]]
         listed(clean["cards"], "/cards", lambda item: item["title"])
+    elif kind == "ziwei":
+        clean = select(result, ("soul_palace", "body_palace", "soul_star", "body_star", "element", "direction"))
+        clean["palaces"] = [select(item, ("name", "branch", "major", "soul", "body", "decade")) for item in result.get("palaces", [])]
+        listed(clean["palaces"], "/palaces", lambda item: item["name"] + "宫")
+        fact("/transformations", "本命四化", result.get("transformations"))
+    elif kind == "mbti":
+        clean = select(result, ("pattern", "axes", "candidates"))
+        fact("/pattern", "本次答卷的偏好组合", clean.get("pattern"))
+        fact("/axes", "四个维度的作答分布", clean.get("axes"))
     elif kind == "dream":
         if dream_context is None:
             clean = {}
@@ -256,8 +274,10 @@ def reading_snapshot(reading, dream_context: dict | None = None) -> tuple[dict, 
     else:
         clean = {}
 
+    situation = reading.request_data.get("situation") or {}
     return {
         "kind": kind, "label": READING_LABELS[kind], "original_question": original_question,
+        "situation": select(situation, ("stage", "horizon", "relationship")) if isinstance(situation, dict) else {},
         "result": clean, "rules_version": reading.rules_version, "sources": sources,
     }, facts
 

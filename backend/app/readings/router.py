@@ -92,7 +92,7 @@ type Sign = Literal[
 ]
 type ReadingKind = Literal[
     "bazi", "match-bazi", "bazi-study", "astro", "astro-transit", "astro-period", "astro-daily", "match-astro", "advanced-astro",
-    "tarot", "daily", "oracle", "liuyao", "dice", "book", "dream", "ziwei", "mbti"
+    "tarot", "daily", "oracle", "liuyao", "dice", "book", "dream", "ziwei", "mbti", "guide"
 ]
 type TarotSpread = Literal["single", "timeline", "relationship", "choices", "review"]
 type TarotSlot = Annotated[int, Field(ge=0, le=len(rules.cards) - 1)]
@@ -109,6 +109,7 @@ READING_TITLES = {
     "ziwei": "紫微斗数",
     "mbti": "四维性格测验",
     "advanced-astro": "进阶星盘",
+    "guide": "页面解读",
 }
 
 
@@ -367,6 +368,27 @@ async def save_reading(
     result = check_replay(item, request_data)
     await db.commit()
     return result
+
+
+GUIDE_LABELS = {"fortune": "星座运势", "zodiac-pair": "星座配对", "mansion": "星宿观察"}
+
+
+class GuideFact(BaseModel):
+    label: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
+    value: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=360)]
+
+
+class GuideInput(BaseModel):
+    subject: Literal["fortune", "zodiac-pair", "mansion"]
+    summary: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=320)]
+    facts: Annotated[list[GuideFact], Field(min_length=1, max_length=8)]
+
+
+@router.post("/guide")
+async def save_guide(payload: GuideInput, key: RequestKey, db: DbSession, account: Member) -> ReadingOut:
+    source = payload.model_dump()
+    result = {**source, "title": GUIDE_LABELS[payload.subject]}
+    return await save_reading(db, account, "guide", key, source, "page-guide-v1", lambda: result)
 
 
 @catalog_router.get("/personality/catalog")

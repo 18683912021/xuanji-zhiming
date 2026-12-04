@@ -77,7 +77,7 @@ const studyRoute = computed(() => ['bazi','match-bazi'].includes(view.value) || 
 const pairRoute = computed(() => ['match', 'match-astro'].includes(view.value))
 const legacyRecord = computed(() => view.value === 'match' ? readings.state.value.find(item =>
   item.kind.startsWith('match') && item.id === (query.value.snapshot || query.value.record || query.value.id)) : undefined)
-const legacySample = computed(() => view.value === 'match' && !legacyRecord.value && !query.value.snapshot && !query.value.record && !query.value.share
+const legacySample = computed(() => routeLoaded.value && !savedProfiles.value.length && view.value === 'match' && !legacyRecord.value && !query.value.snapshot && !query.value.record && !query.value.share
   && (query.value.sample === '1' || query.value.example === '1' || (!query.value.id && !query.value.second)))
 const pairQuery = computed(() => view.value === 'match' && query.value.record ? { ...query.value, snapshot: query.value.record } : query.value)
 const settings = localStore<typeof baseSettings & { baziLayers?: FlowLayer[] }>('chart-settings', { ...baseSettings })
@@ -197,6 +197,18 @@ const periodNames = cycleTypes.slice(1)
 onLoad(async (value) => {
   query.value = { ...value, timezone: decodeRouteValue(value?.timezone), instant: decodeRouteValue(value?.instant),
     time: decodeRouteValue(value?.time), period: decodeRouteValue(value?.period) }
+  if (query.value.sample || query.value.example === '1' || view.value === 'match') {
+    if (live) {
+      await restoreIdentity()
+      await refreshBirthProfiles().catch(() => undefined)
+    }
+    if (savedProfiles.value.length && (query.value.sample || query.value.example === '1')) {
+      const { sample: _sample, example: _example, id, second, members, ...options } = query.value
+      const realId = (value?: string) => value?.startsWith('sample-') ? undefined : value
+      query.value = { ...options, id: realId(id), second: realId(second),
+        members: members?.split(/[,~]/).filter(value => realId(value)).join('~') || undefined }
+    }
+  }
   routeLoaded.value = true
   if (studyRoute.value) {
     const name = view.value === 'match-bazi' || query.value.chapter === 'relations' ? '八字合盘' : '八字运势'

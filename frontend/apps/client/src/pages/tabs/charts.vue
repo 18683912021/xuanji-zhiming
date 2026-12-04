@@ -5,7 +5,7 @@ import AppShell from '../../components/AppShell.vue'
 import NavLink from '../../components/NavLink.vue'
 import { refreshBirthProfiles, savedProfiles } from '../../features/account/state'
 import { apiMessage, restoreIdentity } from '../../shared/api'
-import { chartTabTarget, chartTypes, destination, go, takeChartTabEntry } from '../../shared/navigation'
+import { chartTabTarget, chartTypes, go, takeChartTabEntry } from '../../shared/navigation'
 
 const profile = computed(() => savedProfiles.value[0])
 const loading = ref(true)
@@ -38,7 +38,6 @@ onHide(() => { visit++ })
       <template v-else-if="issue">
         <text role="alert">{{ issue }}</text>
         <button class="btn" @tap="load(true)">重新读取</button>
-        <NavLink class="link" :to="destination('charts', 'astro', { sample: '1', from: 'chart-tab' })">试读公开本命盘</NavLink>
       </template>
       <template v-else>
         <text class="panel-head">{{ profile?.name || '公开例盘' }}</text>

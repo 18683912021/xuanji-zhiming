@@ -28,6 +28,10 @@ export type DailyEventSnapshot = Pick<PersonalDaily, 'day' | 'timezone' | 'day_s
   name: string
   event: DailyAspect
 }
+export type DailyOverviewSnapshot = Omit<DailyEventSnapshot, 'event'> & {
+  event: null
+  overview: { theme: string; action: string; natal_signs: Record<string, string>; missing: string[] }
+}
 
 export const markLabels = { start: '开始', ongoing: '进行中', exact: '精确', ended: '已过' }
 export const phaseLabels = { applying: '入相', exact: '精确', separating: '出相', stationary: '接近停滞' }

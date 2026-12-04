@@ -2,8 +2,8 @@
 import FortuneCulture from '../../features/calendar/FortuneCulture.vue'
 import FortuneDateRail from '../../features/calendar/FortuneDateRail.vue'
 import { fortuneDateOffset } from '../../features/calendar/fortuneDates'
-import InterpretationPanel from '../../features/divination/InterpretationPanel.vue'
-import { fortuneReading } from '../../features/calendar/todayInterpretation'
+import ResultQuestion from '../../features/ai/ResultQuestion.vue'
+import { usePageReading } from '../../features/ai/pageReading'
 import { computed, ref, watch } from 'vue'
 import { beijingStamp } from '../../shared/beijingTime'
 import ActionDock from '../../components/ActionDock.vue'
@@ -18,6 +18,8 @@ import { validZone } from '../../features/calendar/astronomy'
 import { todayMoment, zonedDay } from '../../features/calendar/todayClock'
 import { supportedCalendarDate } from '../../features/calendar/calendar'
 import { useFortunePeriod, type FortunePeriod } from '../../features/catalog/remote'
+import { useProfileSun } from '../../features/catalog/profileSun'
+import { usePublicHomeSign } from '../../features/calendar/todaySubject'
 import { recordHomeStage } from '../../features/catalog/contentOps'
 import { signById, signOptions } from '../../features/catalog/zodiac'
 import FortuneSignPicker from '../../features/catalog/FortuneSignPicker.vue'
@@ -32,8 +34,12 @@ const periods = [
   { value: 'week', label: '本周' }, { value: 'month', label: '本月' }, { value: 'year', label: '今年' },
 ] satisfies { value: FortunePeriod; label: string }[]
 const period = ref<FortunePeriod>(periods.find(item => item.value === props.query.period)?.value || 'today')
-const sign = ref(signById(props.query.sign || preferences.state.value.sign).id)
-const zodiac = computed(() => signById(sign.value))
+const chosenSign = ref(signOptions.value.find(item => item.value === props.query.sign)?.value || '')
+const profileSun = useProfileSun(!chosenSign.value)
+const randomAllowed = computed(() => !chosenSign.value && !profileSun.checking.value && !profileSun.hasProfile.value && !profileSun.issue.value)
+const { sign: publicSign } = usePublicHomeSign(computed(() => zonedDay(new Date(todayMoment.value), 'Asia/Shanghai')), randomAllowed)
+const sign = computed(() => chosenSign.value || profileSun.sign.value || publicSign.value?.id || '')
+const zodiac = computed(() => sign.value ? signById(sign.value) : undefined)
 const revision = ref(supportedCalendarDate(props.query.date) && /^[1-9]\d{0,5}$/.test(props.query.revision || '') ? Number(props.query.revision) : undefined)
 const contentRevision = ref(/^[1-9]\d{0,8}$/.test(props.query.contentRevision || '') ? Number(props.query.contentRevision) : undefined)
 const requestedZone = ref(validZone(props.query.timezone) ? props.query.timezone : '')
@@ -55,8 +61,6 @@ const openingEdition = revision.value || contentRevision.value ? { revision: rev
   period: period.value, anchor: anchor.value, sign: sign.value } : undefined
 const useCurrentEdition = ref(false)
 void refreshFavorites().catch(() => undefined)
-
-const guide = computed(() => result.value && fortuneReading(result.value))
 
 function localRange() {
   const base = parseDate(anchor.value)
@@ -80,11 +84,19 @@ const source = computed(() => result.value?.source || '命盘说-万象有解星
 const sourceType = computed(() => result.value?.content_kind === 'period_editorial' ? '本期星座运势'
   : result.value?.content_kind === 'transit_theme' ? '天象主题' : '基础资料')
 const sections = computed(() => result.value?.sections || [
-  { id: 'general', title: '基础观察', content: zodiac.value.prompt },
-  { id: 'social', title: '关系观察', content: zodiac.value.relationship },
+  { id: 'general', title: '基础观察', content: zodiac.value?.prompt || '' },
+  { id: 'social', title: '关系观察', content: zodiac.value?.relationship || '' },
 ])
-const summary = computed(() => result.value?.summary || zodiac.value.prompt)
+const summary = computed(() => result.value?.summary || zodiac.value?.prompt || '')
 const action = computed(() => result.value?.action || summary.value)
+const { contextKey, prepare } = usePageReading('fortune', () => {
+  if (!zodiac.value || !summary.value) return
+  return { summary: summary.value, facts: [
+    { label: '太阳星座', value: zodiac.value.name }, { label: '所选周期', value: dateLabel.value },
+    { label: '内容来源', value: sourceType.value }, { label: '行动建议', value: action.value },
+    ...sections.value.filter(item => item.id !== 'general').slice(0, 4).map(item => ({ label: item.title, value: item.content })),
+  ] }
+})
 const reviewPoints = computed(() => result.value?.review_points || [])
 const stageTitle = computed(() => ({ today: '', tomorrow: '', week: '本周进展', month: '本月复盘', year: '年度阶段' })[period.value])
 const topics = computed(() => sections.value.filter(item => item.id !== 'general'))
@@ -111,9 +123,9 @@ function browse() {
 }
 
 function chooseSign(value: string) {
-  if (sign.value === value) return
+  if (chosenSign.value === value) return
   browse()
-  sign.value = value
+  chosenSign.value = value
   preferences.write({ ...preferences.state.value, sign: value, fortuneMode: 'sign' })
 }
 
@@ -158,7 +170,7 @@ async function favorite() {
   if (!target) return
   const value = {
     id: [sign.value, period.value, range.value[0], result.value?.content_revision ? 'editorial-' + result.value.content_revision : result.value?.revision, timezone.value].join(':'),
-    title: [zodiac.value.name, periodLabel.value, dateLabel.value].filter(Boolean).join(' · '),
+    title: [zodiac.value?.name, periodLabel.value, dateLabel.value].filter(Boolean).join(' · '),
     to: target,
   }
   await restoreIdentity()
@@ -172,7 +184,11 @@ async function favorite() {
       <text class="panel-head">太阳星座</text>
       <FortuneSignPicker :selected="sign" @select="chooseSign" />
     </view>
-    <view class="stack">
+    <view v-if="!zodiac" class="panel stack fortune-head">
+      <text class="muted" role="status">{{ profileSun.checking.value ? '正在确认档案星座…' : profileSun.issue.value || '选择一个星座，查看对应运势。' }}</text>
+      <SelectField v-if="!profileSun.checking.value" label="选择星座" :options="signOptions" @update:model-value="chooseSign" />
+    </view>
+    <view v-if="zodiac" class="stack">
       <view class="panel reading-panel stack fortune-head">
         <view class="fortune-sign">
           <view class="fortune-desktop-badge"><ZodiacBadge :sign="zodiac" small /></view>
@@ -211,7 +227,8 @@ async function favorite() {
                 @keydown.enter.prevent="showSource = true" @keydown.space.prevent="showSource = true">查看解读依据</button>
             </ActionDock>
           </view>
-          <InterpretationPanel v-if="guide" :document="guide" button-only label="深入读本期与编辑依据" />
+          <ResultQuestion v-if="summary" role-id="astrologer" :scope="zodiac.name + ' · ' + dateLabel"
+            :context-key="contextKey" :prepare="prepare" :summary="summary" :suggestion="action === summary ? undefined : action" />
           <view class="actions fortune-navigation">
             <button class="btn" role="button" :tabindex="supportedCalendarDate(adjacent(-1)) ? 0 : -1"
               :disabled="!supportedCalendarDate(adjacent(-1))" :aria-disabled="!supportedCalendarDate(adjacent(-1))" @tap="chooseDate(adjacent(-1))"

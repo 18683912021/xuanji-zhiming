@@ -1,8 +1,6 @@
 <script setup lang="ts">
 import { reportEvidenceRows } from '../../shared/readingText'
 import ResultQuestion from '../../features/ai/ResultQuestion.vue'
-import InterpretationPanel from '../../features/divination/InterpretationPanel.vue'
-import { reportInterpretation } from '../../features/divination/interpretation'
 import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import AppIcon from '../../components/AppIcon.vue'
 import ArtworkThumbnail from '../../components/ArtworkThumbnail.vue'
@@ -28,14 +26,14 @@ import {
   allowsReport, deleteRemoteReport, generateRemoteReport, hydrateReport, loadMatchingReports, loadReportExample, loadReportParticipation,
   loadReportHistory, loadReportTemplates, polishRemoteReport, reportEvidenceTarget, reportPageSize, type ReportParticipation, type ReportTemplate,
 } from '../../features/ai/reports'
-import { officialRoles, reports, roleForReading, type Report, type ReportSection } from '../../features/ai/state'
-import { newRemoteSession, roleKinds } from '../../features/ai/remote'
+import { reports, type Report, type ReportSection } from '../../features/ai/state'
 
 import { focusAccountLink } from '../../features/account/returnFocus'
 import { usePageAnchor } from '../../shared/listViewport'
 
 const props = defineProps<{ view: string; query: Query; activation: number; readScroll?: () => number }>()
 const member = computed(() => identity.value && !identity.value.is_guest)
+const showSample = computed(() => !member.value && !props.query.source)
 const templates = ref<ReportTemplate[]>([])
 const editorialCopy = usePublishedCopy('report', computed(() => templates.value.map(item => item.id)))
 const participation = ref<ReportParticipation>()
@@ -45,6 +43,7 @@ const requestedTopic = props.query.topic || ''
 const topic = ref(Object.prototype.hasOwnProperty.call(reportThemes, requestedTopic) ? requestedTopic : '')
 const chapters = ref<InstanceType<typeof ReportChapters>>()
 const chapterMenu = ref(false)
+const reportOptions = ref(false)
 const summaryEvidence = ref<ReportSection>()
 const activeView = computed(() => props.view)
 const search = ref('')
@@ -58,23 +57,6 @@ const sourceError = ref('')
 const sourceChecking = ref(false)
 const sourceId = ref(props.query.source || '')
 const report = computed(() => reports.state.value.find(item => item.id === props.query.id))
-async function askAboutReport(item: Report) {
-  const helper = officialRoles.find(role => role.id === 'report')
-  if (!item.online || !helper || pending.value) return
-  pending.value = true
-  try {
-    const chat = await newRemoteSession(helper, undefined, undefined, undefined, item.id)
-    await go(destination('ai', 'chat', { id: chat.id, from: 'report', sourceReport: item.id }))
-  } catch (cause) {
-    toast(apiMessage(cause))
-  } finally {
-    pending.value = false
-  }
-}
-const followUpRole = computed(() => {
-  const kind = report.value?.sourceMeta?.kind
-  return kind && roleKinds('report').includes(kind) ? 'report' : roleForReading(kind)
-})
 const template = computed(() => templates.value.find(item => item.id === (report.value?.template || props.query.id)))
 const canPolish = computed(() => report.value?.online && report.value.source && !report.value.polish?.length && template.value?.ai_available && report.value.sourceMeta?.template_version)
 const validReadings = computed(() => readings.state.value.filter(item => item.saved && template.value && allowsReport(template.value, item)))
@@ -98,7 +80,7 @@ const sourceOptions = computed(() => [{ value: '', label: '请选择体验记录
 }))])
 const categories = computed(() => props.view === 'my-reports' ? ['全部', '八字', '占星', '紫微', '塔罗', '六爻', '通用']
   : ['全部', ...new Set(templates.value.map(item => item.category))])
-const visibleTemplates = computed(() => templates.value.filter(item => (!topic.value || item.topic === topic.value || reportThemes[topic.value]?.includes(item.id))
+const visibleTemplates = computed(() => templates.value.filter(item => (!member.value || item.base_available) && (!topic.value || item.topic === topic.value || reportThemes[topic.value]?.includes(item.id))
   && (category.value === '全部' || item.category === category.value)))
 const inlineTemplate = computed(() => visibleTemplates.value.find(item => item.id === inlinePreview.value))
 const historyState = accountStore<{ search: string; category: string; trigger: string; loaded?: number }>('report-history-view', { search: '', category: '全部', trigger: '' })
@@ -316,13 +298,14 @@ async function load() {
       }
     }
     if (props.view === 'preview' && template.value) {
-      const jobs: Promise<unknown>[] = [
-        loadReportExample(template.value.id).then(value => { if (current()) example.value = value }),
-      ]
+      example.value = undefined
+      const jobs: Promise<unknown>[] = []
+      if (showSample.value) jobs.push(loadReportExample(template.value.id).then(value => { if (current()) example.value = value }))
       if (member.value) jobs.push(loadSavedSources())
       await Promise.all(jobs)
       if (current() && member.value) {
-        if (!sourceId.value) sourceId.value = reportRequests.state.value.find(entry => entry.data.split(':')[0] === template.value?.id)?.data.split(':')[2] || ''
+        if (!sourceId.value) sourceId.value = reportRequests.state.value.find(entry => entry.data.split(':')[0] === template.value?.id)?.data.split(':')[2]
+          || (validReadings.value.length === 1 ? validReadings.value[0]!.id : '')
         if (sourceId.value) await verifySource(sourceId.value)
       }
       if (current() && props.query.anchor === 'report-source') await nextTick(jumpToSource)
@@ -430,6 +413,7 @@ watch(() => identity.value?.id, (id, before) => {
   confirming.value = undefined
   summaryEvidence.value = undefined
   chapterMenu.value = false
+  reportOptions.value = false
   generationError.value = ''
   pending.value = false
   sourcePagePending.value = false
@@ -580,18 +564,20 @@ function jumpToActions() {
                   <text class="small gold">{{ item.base_available ? '可用记录生成' : '仅开放样章' }}</text>
                 </view>
               </view>
-              <text v-if="item.sample_summary" class="report-tile-sample">样例 · {{ item.sample_summary }}</text>
+              <text v-if="showSample && item.sample_summary" class="report-tile-sample">样例 · {{ item.sample_summary }}</text>
+              <text v-else class="small muted">{{ item.description }}</text>
               <view class="sample-entry">
-                <NavLink class="link sample-route" :to="previewTarget(item.id)">看样例</NavLink>
+                <NavLink v-if="!showSample" class="btn" :to="previewTarget(item.id)">查看报告</NavLink>
+                <NavLink v-else class="link sample-route" :to="previewTarget(item.id)">看样例</NavLink>
                 <!-- #ifdef H5 -->
-                <button class="link sample-inline" :aria-pressed="inlineTemplate?.id === item.id" @tap="showInline(item.id)">看样例</button>
+                <button v-if="showSample" class="link sample-inline" :aria-pressed="inlineTemplate?.id === item.id" @tap="showInline(item.id)">看样例</button>
                 <!-- #endif -->
                 <text v-if="participationLabel(item)" class="muted small">{{ participationLabel(item) }}</text>
               </view>
             </view>
           </view>
           <!-- #ifdef H5 -->
-          <view v-if="inlineTemplate" class="catalog-preview stack">
+          <view v-if="showSample && inlineTemplate" class="catalog-preview stack">
             <view class="panel inline-heading">
               <text class="panel-head">{{ inlineTemplate.name }}</text>
               <NavLink class="link" :to="previewTarget(inlineTemplate.id)">打开模板</NavLink>
@@ -646,7 +632,7 @@ function jumpToActions() {
     </template>
 
     <template v-else-if="activeView === 'preview'">
-      <view v-if="template" class="report-grid report-preview">
+      <view v-if="template" class="report-grid report-preview" :class="{ 'without-example': !showSample }">
         <view class="panel stack report-cover preview-cover">
           <view v-if="!template.topic" class="report-hero">
             <ArtworkThumbnail fill fit="contain" :src="reportPlaceholder"><AppIcon name="note" /></ArtworkThumbnail>
@@ -659,16 +645,15 @@ function jumpToActions() {
           </view>
           <text>{{ editorialCopy[template.id]?.content.text || template.description }}</text>
         </view>
-        <ReportSample v-if="example" class="preview-example" :example="example" :participation="participationLabel(template)" generation-link @conditions="jumpToSource" />
+        <ReportSample v-if="showSample && example" class="preview-example" :example="example" :participation="participationLabel(template)" generation-link @conditions="jumpToSource" />
         <view id="report-source" class="panel stack preview-source">
-          <text class="panel-head">本次资料与消耗</text>
+          <text class="panel-head">{{ query.source ? '这份记录的报告' : '选择报告资料' }}</text>
           <text class="muted small">所需资料 · {{ template.requires }}</text>
           <text v-if="template.base_available && template.quota" class="gold small">{{ template.quota }}</text>
           <text v-if="template.base_available && template.delivery" class="small">{{ template.delivery }}</text>
-          <text v-if="template.chapters?.length" class="muted small">样章目录 · {{ template.chapters.join('、') }}</text>
+          <text v-if="showSample && template.chapters?.length" class="muted small">样章目录 · {{ template.chapters.join('、') }}</text>
           <template v-if="member && template.base_available">
             <AllowanceNotice kind="report" :to="benefitPreview" description="基础报告保存成功后计 1 次报告额度。" />
-            <NavLink class="link" :to="{ ...benefitPreview, view: 'payment' }">支付说明</NavLink>
             <SelectField v-if="validReadings.length && !unsavedSource" v-model="sourceId" label="选择本次使用的已保存记录" :options="sourceOptions" />
             <button v-if="sourceOffset !== null && !unsavedSource" class="link" :disabled="sourcePagePending" @tap="loadSavedSources(sourceOffset)">加载更早保存的记录</button>
             <view v-if="unsavedSource" class="source-pin stack">
@@ -693,7 +678,7 @@ function jumpToActions() {
           </template>
           <NavLink v-else-if="!loading && template.base_available" class="btn primary"
             :to="destination('login', undefined, { next: 'ai', nextView: 'preview', id: template.id, source: sourceId || undefined, topic: query.topic, category: query.category, from: query.from })">登录并选择我的记录</NavLink>
-          <button v-if="!loading && !selected && !unsavedSource && template.base_available" class="link report-evidence-action" role="button" tabindex="0"
+          <button v-if="member && !loading && !selected && !unsavedSource && template.base_available" class="btn primary report-evidence-action" role="button" tabindex="0"
             @tap="openSource(template)" @keydown.enter.prevent="openSource(template)"
             @keydown.space.prevent="openSource(template)">前往取得所需资料</button>
         </view>
@@ -710,16 +695,13 @@ function jumpToActions() {
           <text class="section-title">{{ report.title }}</text>
           <text class="gold small">本人报告 · {{ historyLabel(report) }}</text>
           <text class="report-excerpt" selectable>{{ report.sections[0]?.content }}</text>
-          <InterpretationPanel :document="reportInterpretation(report.id, report.sections, report.sourceMeta?.version || '', reportAction || '')" button-only label="深入读这份报告" />
           <text v-if="reportAction && reportAction !== report.sections[0]?.content" class="report-excerpt"><text class="gold">可以试试</text> {{ reportAction }}</text>
           <view class="actions">
+            <ResultQuestion v-if="report.online" :report-id="report.id" role-id="report" :scope="report.title" />
             <button v-if="report.sections[0]?.evidence?.length" class="link report-evidence-action" role="button" tabindex="0" aria-haspopup="dialog"
               @tap="summaryEvidence = report.sections[0]" @keydown.enter.prevent="summaryEvidence = report.sections[0]"
               @keydown.space.prevent="summaryEvidence = report.sections[0]">查看结论依据</button>
             <button class="link mobile-chapter-index" aria-haspopup="dialog" @tap="chapterMenu = true">章节目录</button>
-            <NavLink class="link" :to="destination('ai', 'my-reports')">我的报告</NavLink>
-            <ResultQuestion v-if="report.online && report.source && template?.id !== 'review'" :reading-id="report.source.id"
-              :role-id="followUpRole" :scope="report.source.title + ' · 这份报告引用的原始体验'" />
           </view>
         </view>
         <view class="stack report-sidebar">
@@ -746,28 +728,28 @@ function jumpToActions() {
         </view>
         <view class="stack report-body">
           <ReportChapters ref="chapters" :initial-chapter="query.chapter" :appearance="activation" :read-scroll="readScroll" :key="report.id" :report-id="report.id" :sections="report.sections" :source="report.source" :version="report.sourceMeta?.version" :polish="report.polish" />
-          <ReportFeedbackPanel v-if="report.online && member" :key="identity?.id + ':' + report.id" :report-id="report.id" />
           <view v-if="canPolish" class="panel stack">
-            <text class="panel-head">AI 阅读提示</text>
+            <text class="panel-head">报告精修</text>
             <AllowanceNotice kind="ai" :to="benefitReport" report-polish
               description="点击生成会将部分报告依据发送给模型，提示生成并保存后计 1 次。" />
-            <view class="actions"><button class="btn" :disabled="pending || polishQuotaBlocked" @tap="polish(report)">{{ pending ? '正在整理依据…' : '生成 AI 阅读提示' }}</button></view>
+            <view class="actions"><button class="btn" :disabled="pending || polishQuotaBlocked" @tap="polish(report)">{{ pending ? '正在整理依据…' : '精修报告' }}</button></view>
           </view>
           <view id="report-actions" class="panel actions report-actions">
-            <button v-if="report.online && member" class="btn" :disabled="pending" @tap="askAboutReport(report)">就这份报告向知微提问</button>
-            <NavLink v-if="report.online && !canPolish" class="link" :to="benefitReport">查看体验权益</NavLink>
-            <NavLink v-if="report.online" class="link" :to="{ ...benefitReport, view: 'payment' }">支付说明</NavLink>
-            <NavLink v-if="template && report.source" class="btn" :to="destination('ai', 'preview', { id: report.template, source: report.source.id })">查看原资料可用版本</NavLink>
-            <NavLink v-if="template" class="btn" :to="destination('ai', 'preview', { id: report.template })">换资料生成</NavLink>
             <NavLink v-if="report.online && report.source" class="btn" :to="destination('account', 'share-preview', { report: report.id })">分享摘要</NavLink>
-            <button class="btn" @tap="remove(report)">删除报告</button>
+            <button class="btn" :aria-expanded="reportOptions" @tap="reportOptions = !reportOptions">{{ reportOptions ? '收起更多操作' : '更多操作' }}</button>
+          </view>
+          <view v-if="reportOptions" class="stack">
+            <view class="panel actions">
+              <NavLink v-if="template" class="btn" :to="destination('ai', 'preview', { id: report.template })">换资料生成</NavLink>
+              <button class="btn" @tap="remove(report)">删除报告</button>
+            </view>
+            <ReportFeedbackPanel v-if="report.online && member" :key="identity?.id + ':' + report.id" :report-id="report.id" />
           </view>
         </view>
       </view>
       <view v-else-if="!loading" class="panel stack">
         <text>{{ error || '请用生成这份报告的账号从我的报告打开。' }}</text>
         <NavLink class="btn primary" :to="destination('ai', 'my-reports')">打开我的报告</NavLink>
-        <NavLink class="link" :to="destination('ai', 'reports', { catalog: '1' })">查看公开样例目录</NavLink>
         <button v-if="member && error" class="link" @tap="load">重试读取</button>
       </view>
     </template>
@@ -866,6 +848,7 @@ function jumpToActions() {
   .sample-entry .sample-route { display:none; }
   .report-grid { grid-template-columns:minmax(245px, .78fr) minmax(0, 2fr); }
   .report-preview { grid-template-areas:"cover example" "cover source"; }
+  .report-preview.without-example { grid-template-areas:"cover source"; }
   .preview-cover { grid-area:cover; }
   .preview-example { grid-area:example; }
   .preview-source { grid-area:source; }

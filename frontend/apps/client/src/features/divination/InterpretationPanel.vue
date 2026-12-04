@@ -45,7 +45,10 @@ async function open(context?: Situation) {
       <text class="gold small">{{ title || '这次怎么看' }}</text><text class="deep-meaning">{{ first.summary }}</text>
       <text class="deep-step"><text class="gold">可以先做的一步　</text>{{ first.action }}</text>
     </template>
-    <button class="btn deep-trigger" aria-haspopup="dialog" @tap="open()">{{ label || '结合我的问题深入看' }}</button>
+    <view class="actions">
+      <slot name="actions" />
+      <button class="btn deep-trigger" aria-haspopup="dialog" @tap="open()">{{ label || '结合我的问题深入看' }}</button>
+    </view>
     <DetailDialog v-if="opened" :title="label || '结合我的问题深入看'" :category="readingScope(base?.scope)" return-label="返回原结果" @close="close">
       <view class="stack">
         <text v-if="loading" role="status">正在读取这份解读…</text>
@@ -67,6 +70,7 @@ async function open(context?: Situation) {
             <button v-if="!editing" class="link" @tap="revision = { ...loaded.context }; editing = true">换个情境再看</button>
             <view v-else class="stack"><QuestionSituation v-model="revision" /><button class="btn" @tap="open(revision)">按此情境另存解读</button></view>
           </template>
+          <slot name="evidence" />
         </template>
       </view>
     </DetailDialog>
