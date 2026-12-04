@@ -12,8 +12,6 @@ import { usePublishedCopy } from '../../features/catalog/contentOps'
 import type { LocalPhoto } from './photoInput'
 // #ifdef H5
 import { browserPhoto, selectBrowserPhoto, takeBrowserPhoto } from './photoInput'
-import palmArt from './static/culture/palm.webp'
-import faceArt from './static/culture/face.webp'
 // #endif
 // #ifdef MP-WEIXIN
 import { miniPhoto, releaseMiniPhoto } from './photoInput'
@@ -29,10 +27,10 @@ const detailId = ref(atlas.value.entries.some(entry => entry.id === props.entry)
 const atlasImageFailed = ref(false)
 const art = computed(() => {
   // #ifdef H5
-  return props.kind === 'palm' ? palmArt : faceArt
+  return '/static/h5/culture/' + props.kind + '.webp'
   // #endif
   // #ifdef MP-WEIXIN
-  return '/pages/divination/static/culture/' + props.kind + '.webp'
+  return '/pages/divination/static/culture/' + props.kind + '.jpg'
   // #endif
 })
 const other = computed(() => props.kind === 'palm' ? 'face' : 'palm')

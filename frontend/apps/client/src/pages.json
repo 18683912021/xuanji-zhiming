@@ -6,9 +6,16 @@
     // #ifndef MP-WEIXIN
     { "path": "pages/today/index", "style": { "navigationBarTitleText": "今日 · 命盘说-万象有解" } },
     // #endif
-    { "path": "pages/ai/index", "style": { "navigationBarTitleText": "AI 对话 · 命盘说-万象有解" } },
-    { "path": "pages/account/index", "style": { "navigationBarTitleText": "我的 · 命盘说-万象有解" } },
     // #ifndef MP-WEIXIN
+    { "path": "pages/ai/index", "style": { "navigationBarTitleText": "AI 对话 · 命盘说-万象有解" } },
+    // #endif
+    // #ifdef MP-WEIXIN
+    // #ifdef XUANJI_LEGACY_TABS
+    { "path": "pages/ai/index", "style": { "navigationBarTitleText": "AI 对话 · 命盘说-万象有解" } },
+    // #endif
+    // #endif
+    // #ifndef MP-WEIXIN
+    { "path": "pages/account/index", "style": { "navigationBarTitleText": "我的 · 命盘说-万象有解" } },
     { "path": "pages/charts/index", "style": { "navigationBarTitleText": "命盘 · 命盘说-万象有解" } },
     { "path": "pages/divination/index", "style": { "navigationBarTitleText": "占卜 · 命盘说-万象有解" } },
     { "path": "pages/social/index", "style": { "navigationBarTitleText": "关系与消息 · 命盘说-万象有解" } },
@@ -28,7 +35,11 @@
   ],
   // #ifdef MP-WEIXIN
   "subPackages": [
+    // #ifndef XUANJI_LEGACY_TABS
+    { "root": "pages/ai", "pages": [{ "path": "index", "style": { "navigationBarTitleText": "AI 对话 · 命盘说-万象有解" } }] },
+    // #endif
     { "root": "pages/today", "pages": [{ "path": "index", "style": { "navigationBarTitleText": "今日 · 命盘说-万象有解" } }] },
+    { "root": "pages/account", "pages": [{ "path": "index", "style": { "navigationBarTitleText": "我的 · 命盘说-万象有解" } }] },
     { "root": "pages/security", "pages": [{ "path": "index", "style": { "navigationBarTitleText": "账号安全 · 命盘说-万象有解" } }] },
     { "root": "pages/charts", "pages": [{ "path": "index", "style": { "navigationBarTitleText": "命盘 · 命盘说-万象有解" } }] },
     { "root": "pages/divination", "pages": [{ "path": "index", "style": { "navigationBarTitleText": "占卜 · 命盘说-万象有解" } }] },

@@ -21,7 +21,8 @@ type Purpose = Literal["bind_email", "reset_password"]
 
 COOLDOWN = 30
 TTL = timedelta(minutes=5)
-MAX_ATTEMPTS = 5
+MAX_CODE_ATTEMPTS = 5
+MAX_PASSWORD_ATTEMPTS = 15
 mail_slots = CapacityLimiter(2)
 LABELS = {"bind_email": "绑定邮箱", "reset_password": "重设密码"}
 
@@ -130,7 +131,7 @@ async def consume_code(
     row = await db.get(EmailChallenge, (email, purpose), with_for_update=True)
     if row is None or row.expires_at <= utc_now():
         raise ApiError(401, "code_expired", "验证码无效或已过期，请重新获取。")
-    if row.attempts >= MAX_ATTEMPTS:
+    if row.attempts >= MAX_CODE_ATTEMPTS:
         raise ApiError(429, "code_attempts_exceeded", "验证码尝试次数已用完，请重新获取。")
     if not hmac.compare_digest(
         row.code_hash, _code_hash(secret, email, purpose, code, row.nonce, owner)
@@ -155,7 +156,7 @@ async def password_window(
     if row.expires_at <= now:
         row.attempts = 0
         row.expires_at = now + TTL
-    if enforce and row.attempts >= MAX_ATTEMPTS:
+    if enforce and row.attempts >= MAX_PASSWORD_ATTEMPTS:
         raise ApiError(
             429, "password_attempts_exceeded", "密码尝试次数过多，请稍后重试或找回密码。"
         )

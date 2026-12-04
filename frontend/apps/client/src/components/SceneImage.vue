@@ -1,14 +1,13 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
-import { mobileArtworkMedia, scenes, type Scene } from '../shared/artwork'
+import { computed, ref, watch } from 'vue'
+import { miniSceneArtwork, mobileArtworkMedia, scenes, type Scene } from '../shared/artwork'
 
 defineOptions({ options: { virtualHost: true } })
-const props = defineProps<{ scene: Scene; priority?: boolean; lazy?: boolean }>()
+const props = defineProps<{ scene: Scene; priority?: boolean; lazy?: boolean; savedResult?: boolean }>()
 const state = ref<'loading' | 'ready' | 'failed'>('loading')
-watch(() => props.scene, () => { state.value = 'loading' })
+watch([() => props.scene, () => props.savedResult], () => { state.value = 'loading' })
 // #ifdef MP-WEIXIN
-import { useMiniArtwork } from '../shared/miniArtwork'
-const miniSource = useMiniArtwork(() => scenes[props.scene].miniProgram)
+const miniSource = computed(() => miniSceneArtwork(props.scene, props.savedResult))
 // #endif
 </script>
 
@@ -23,8 +22,8 @@ const miniSource = useMiniArtwork(() => scenes[props.scene].miniProgram)
     </picture>
     <!-- #endif -->
     <!-- #ifdef MP-WEIXIN -->
-    <image v-if="state !== 'failed' && miniSource" :key="scene" class="scene-image-fill" :src="miniSource" mode="aspectFill"
-      :lazy-load="lazy" :webp="scenes[scene].miniProgram.endsWith('.webp')" @load="state = 'ready'" @error="state = 'failed'" />
+    <image v-if="state !== 'failed' && miniSource" :key="miniSource" class="scene-image-fill" :src="miniSource" mode="aspectFill"
+      :lazy-load="lazy" @load="state = 'ready'" @error="state = 'failed'" />
     <!-- #endif -->
   </view>
 </template>

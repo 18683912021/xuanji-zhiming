@@ -11,13 +11,16 @@ from app.accounts.auth import Member
 from app.agent.models import Conversation, Turn
 from app.benefits.models import BenefitAccount, QuotaEntry, StarEntry
 from app.benefits.quota import (
+    PAID_REPORT_POLISH,
     FREE_LIMITS,
     TRIAL_DAYS,
     TRIAL_LIMITS,
     lock_account,
+    polish_credit_balance,
     quota_rows,
     window,
 )
+from app.payments.service import report_offer
 from app.benefits.rewards import CHECK_IN_COINS, REFERRAL_COINS, post_stars
 from app.core.db import DbSession, utc_now
 from app.core.errors import ApiError
@@ -32,7 +35,10 @@ router = APIRouter(prefix="/me/benefits", tags=["权益与星币"], dependencies
 type Limit = Annotated[int, Query(ge=1, le=60)]
 type Offset = Annotated[int, Query(ge=0, le=10000)]
 
-QUOTA_REASONS = {"assistant_answer": "AI 对话回答", "report_base": "生成基础报告", "report_polish": "AI 阅读提示"}
+QUOTA_REASONS = {
+    "assistant_answer": "AI 对话回答", "report_base": "生成基础报告",
+    "report_polish": "AI 阅读提示", PAID_REPORT_POLISH: "使用已购报告精修次数",
+}
 QUOTA_OUTCOMES = {
     "interrupted": "用户停止生成", "model_timeout": "生成超时", "model_failed": "生成失败",
     "model_limit": "超出本轮分析范围", "model_unverified": "回答依据校验失败",
@@ -40,6 +46,7 @@ QUOTA_OUTCOMES = {
     "report_source_missing": "原始资料已移除", "report_not_found": "报告已删除",
     "report_generation_failed": "报告生成失败，额度已释放", "report_reused": "已回读相同版本",
     "report_timeout": "报告生成超时，额度已释放",
+    "report_credit_refunded": "精修次数已退款",
 }
 STAR_REASONS = {"checkin": "每日签到", "referral": "好友完成新账号注册"}
 
@@ -66,10 +73,14 @@ async def overview(db: DbSession, account: Member, request: Request, now: dateti
     subscription = "unused"
     if info and info.trial_ends_at:
         subscription = "active" if info.trial_ends_at > now else "expired"
+    ai_available = request.app.state.agent is not None
+    offer = report_offer(settings, ai_available)
     return {
         **await quota_rows(db, owner, now),
-        "balance": int(balance or 0), "server_time": now, "payment_enabled": False,
-        "ai_available": request.app.state.agent is not None,
+        "balance": int(balance or 0), "server_time": now, "payment_enabled": offer is not None,
+        "ai_available": ai_available,
+        "wechat_report_offer": offer,
+        "polish_credits": await polish_credit_balance(db, owner, now),
         "trial": {
             "available": settings.benefit_trial_enabled, "status": subscription, "duration_days": TRIAL_DAYS,
             "started_at": info.trial_started_at if info else None, "expires_at": info.trial_ends_at if info else None,

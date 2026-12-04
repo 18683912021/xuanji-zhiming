@@ -8,7 +8,7 @@ from sqlalchemy import JSON, ForeignKey, Index, String, func, select
 from sqlalchemy.dialects.mysql import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.accounts.auth import Member
+from app.accounts.auth import Member, is_administrator
 from app.accounts.models import Account
 from app.core.db import Base, DbSession, UTCDateTime, utc_now
 from app.core.errors import ApiError
@@ -88,8 +88,7 @@ def uncached(response: Response) -> None:
 
 def content_editor(account: Member, request: Request) -> Account:
     settings = request.app.state.settings
-    if not ((account.is_development_admin and settings.development_admin_enabled)
-            or account.id in settings.content_editor_account_ids):
+    if not is_administrator(account, settings) and account.id not in settings.content_editor_account_ids:
         raise ApiError(403, 'content_editor_required', '当前账号没有内容运营权限。')
     return account
 

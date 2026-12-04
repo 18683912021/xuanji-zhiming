@@ -352,7 +352,7 @@ export async function resetPassword(email: string, code: string, password: strin
   clearIdentity()
 }
 
-function wechatCode(): Promise<string> {
+export function wechatCode(): Promise<string> {
   // #ifdef MP-WEIXIN
   return new Promise((resolve, reject) => {
     const failed = () => reject(new ApiError(0, 'wechat_cancelled', '微信验证未完成，请重试或使用账号密码登录。'))

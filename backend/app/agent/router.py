@@ -13,7 +13,7 @@ from sqlalchemy import func, or_, select, update
 
 from app.accounts.auth import Member
 from app.accounts.models import Account
-from app.agent.evidence import citation_reading_id, reading_snapshot
+from app.agent.evidence import citation_reading_id, reading_snapshot, report_snapshot
 from app.agent.models import Conversation, OfficialRoom, Turn
 from app.agent.private_roles import owned_role
 from app.agent.private_roles import router as private_roles_router
@@ -36,6 +36,7 @@ from app.core.db import DbSession, utc_now
 from app.core.errors import ApiError
 from app.core.participation import eligible_accounts
 from app.readings.models import Reading
+from app.readings.reports import own_report
 from app.readings.router import owned_reading
 
 logger = logging.getLogger(__name__)
@@ -98,6 +99,7 @@ def ordinary_conversations(account_id: UUID, role: str):
     return select(Conversation).where(
         Conversation.account_id == account_id, Conversation.role == role,
         Conversation.role_snapshot.is_(None), Conversation.reading_id.is_(None),
+        Conversation.report_id.is_(None),
         Conversation.dream_context.is_(None), ~has_reading_turn,
     )
 
@@ -128,11 +130,26 @@ async def create_conversation(
             Conversation.id == conversation_id, Conversation.account_id == account.id,
         ).with_for_update())
         if previous is not None:
+            if previous.report_id != payload.report_id:
+                raise ApiError(409, "conversation_source_changed", "报告引用已更新，请重新打开对话。")
             return ConversationOut.model_validate(previous)
     if payload.private_role_id is not None:
         await owned_role(payload.private_role_id, db, account)
         raise ApiError(410, "private_role_retired", "可以回看原私有角色对话。请选择官方角色开始对话。")
     domain = payload.role
+    report = None
+    if payload.report_id is not None:
+        if payload.reading_id is not None or payload.dream_context is not None:
+            raise ApiError(422, "conflicting_references", "一次对话可引用一份报告或一条原始记录。")
+        if key is None:
+            await lock_account(db, account.id)
+        report = await own_report(payload.report_id, db, account)
+        existing = await db.scalar(select(Conversation).where(
+            Conversation.account_id == account.id, Conversation.role == domain,
+            Conversation.report_id == report.id,
+        ).order_by(Conversation.updated_at.desc(), Conversation.id.desc()).limit(1))
+        if existing is not None:
+            return ConversationOut.model_validate(existing)
     if payload.dream_context is not None and (domain != "dream" or payload.reading_id is None):
         raise ApiError(422, "invalid_dream_context", "梦境线索需关联一份私人梦境记录。")
     if payload.reading_id is not None:
@@ -143,9 +160,10 @@ async def create_conversation(
         id=conversation_id,
         account_id=account.id,
         role=domain,
-        title=payload.title or ROLES[domain]["name"],
+        title=payload.title or (report.title if report is not None else ROLES[domain]["name"]),
         role_snapshot=None,
         reading_id=payload.reading_id,
+        report_id=payload.report_id,
         dream_context=payload.dream_context.model_dump() if payload.dream_context else None,
     )
     db.add(conversation)
@@ -233,8 +251,9 @@ async def update_conversation(
         if item.reading_id != payload.reading_id:
             item.dream_context = None
         item.reading_id = payload.reading_id
+        item.report_id = None
     room = await db.get(OfficialRoom, (account.id, item.role), with_for_update=True)
-    if room and room.conversation_id == item.id and (item.archived or item.reading_id is not None):
+    if room and room.conversation_id == item.id and (item.archived or item.reading_id is not None or item.report_id is not None):
         await db.delete(room)
     elif room is None and was_archived and not item.archived:
         await db.flush()
@@ -249,8 +268,10 @@ async def update_conversation(
 def turn_out(turn: Turn) -> TurnOut:
     chunks = turn.stream_chunks or []
     reference = (turn.usage or {}).get("reference_reading_id")
+    report_reference = (turn.usage or {}).get("reference_report_id")
     result = TurnOut.model_validate(turn).model_copy(update={
         "reference_reading_id": UUID(reference) if reference else None,
+        "reference_report_id": UUID(report_reference) if report_reference else None,
         "partial_text": "".join(chunks) if turn.status in ("running", "stopped") else "",
         "last_seq": len(chunks),
     })
@@ -292,7 +313,10 @@ class PreparedTurn:
     cursor: int = 0
 
 
-def history_matches(row: Turn, reference: str | None) -> bool:
+def history_matches(row: Turn, reference: str | None, report_reference: str | None = None) -> bool:
+    previous_report = (row.usage or {}).get("reference_report_id")
+    if previous_report or report_reference:
+        return row.task == "reading" and report_reference is not None and previous_report == report_reference
     if row.task == "general":
         # Older clients could label a source-bearing reply as general.
         return not (row.usage or {}).get("reference_reading_id") and not any(
@@ -314,7 +338,7 @@ async def prepare_turn(
 
 
 async def prepare_official_turn(role: Role, payload: TurnInput, request: Request, db: DbSession, account: Member) -> PreparedTurn:
-    if payload.task != "general" or payload.reference_reading_id is not None:
+    if payload.task != "general" or payload.reference_reading_id is not None or payload.reference_report_id is not None:
         raise ApiError(422, "official_room_general_only", "请在原记录里打开专属解读。")
     await lock_account(db, account.id)
     room = await db.get(OfficialRoom, (account.id, role), with_for_update=True)
@@ -370,13 +394,20 @@ async def prepare_conversation_turn(
 
     snapshot, facts = None, {}
     reference_id = conversation.reading_id if payload.task == "reading" else None
+    report_id = conversation.report_id if payload.task == "reading" else None
     if ("reference_reading_id" in payload.model_fields_set and payload.reference_reading_id != reference_id):
         raise ApiError(409, "turn_source_changed", "关联资料已更新。请重新打开会话核对资料后再发送。")
     reference = str(reference_id) if reference_id is not None else None
-    if prior is not None and prior.usage and "reference_reading_id" in prior.usage:
-        if prior.usage["reference_reading_id"] != reference:
+    report_reference = str(report_id) if report_id is not None else None
+    if "reference_report_id" in payload.model_fields_set and payload.reference_report_id != report_id:
+        raise ApiError(409, "turn_source_changed", "报告引用已更新。请重新打开对话后再发送。")
+    if prior is not None and prior.usage:
+        if ("reference_reading_id" in prior.usage and prior.usage["reference_reading_id"] != reference
+                or prior.usage.get("reference_report_id") != report_reference):
             raise ApiError(409, "turn_source_changed", "关联资料已更新。请按当前资料发送一条新消息。")
-    if reference_id is not None:
+    if report_id is not None:
+        snapshot, facts = report_snapshot(await own_report(report_id, db, account))
+    elif reference_id is not None:
         reading = await db.scalar(
             select(Reading).where(
                 Reading.id == reference_id, Reading.account_id == account.id
@@ -393,7 +424,7 @@ async def prepare_conversation_turn(
         history_query = history_query.where((Turn.created_at < prior.created_at)
                                             | ((Turn.created_at == prior.created_at) & (Turn.id < prior.id)))
     rows = await db.scalars(history_query.order_by(Turn.created_at.desc(), Turn.id.desc()).limit(24))
-    authorized = [row for row in rows if history_matches(row, reference if snapshot else None)]
+    authorized = [row for row in rows if history_matches(row, reference if snapshot else None, report_reference)]
     context = TurnContext(
         role=conversation.role,
         task=payload.task,
@@ -403,7 +434,7 @@ async def prepare_conversation_turn(
             for row in reversed(authorized[:6])
         ],
         history_summary=[row.question[:150] for row in reversed(authorized[6:10])],
-        reference_id=reference_id if snapshot else None,
+        reference_id=(report_id or reference_id) if snapshot else None,
         snapshot=snapshot,
         facts=facts,
         private_role=(PrivateRoleSnapshot.model_validate(conversation.role_snapshot).model_dump(mode="json")
@@ -433,6 +464,8 @@ async def prepare_conversation_turn(
     turn.prompt_version = PROMPT_VERSION
     turn.error_code = None
     turn.usage = {"reference_reading_id": reference}
+    if report_reference is not None:
+        turn.usage["reference_report_id"] = report_reference
     turn.updated_at = conversation.updated_at = now
     turn.lease_until = now + timedelta(seconds=state.settings.ai_timeout_seconds + 15)
     if clarification is None:
@@ -502,6 +535,7 @@ async def generate(request: Request, prepared: PreparedTurn) -> TurnOut:
     except TimeoutError:
         return await finish_turn(request, prepared, "failed", error_code="model_timeout")
     except UsageLimitExceeded:
+        logger.info("Agent turn reached its model usage limit for %s chat", prepared.context.task)
         return await finish_turn(request, prepared, "failed", error_code="model_limit")
     except UnexpectedModelBehavior:
         return await finish_turn(request, prepared, "failed", error_code="model_unverified")
@@ -589,7 +623,9 @@ async def get_citation(
         for item in (turn.reply or {}).get("citations", []):
             if item["id"] == source_id:
                 citation = Citation.model_validate(item)
-                if reading_id := citation_reading_id(item):
+                if citation.report_id is not None:
+                    await own_report(citation.report_id, db, account)
+                elif reading_id := citation_reading_id(item):
                     await owned_reading(db, account, UUID(reading_id))
                 return citation
     raise ApiError(404, "citation_not_found", "找不到这条消息的原始依据。")

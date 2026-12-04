@@ -3,6 +3,7 @@ from uuid import UUID
 
 from app.agent.prompts import READING_LABELS
 from app.agent.schemas import Citation
+from app.readings.models import ReadingReport
 
 ASTRO_KEYS = (
     "mode", "time_precision", "zodiac", "ayanamsa", "house_system", "orb", "node_type",
@@ -63,6 +64,26 @@ def evidence_excerpt(value) -> str:
                 item = {"exact": "精确", "applying": "入相", "separating": "出相", "stationary": "变化很小"}.get(item, item)
             rows.append(f"{label} · {item}")
     return "\n".join(rows)[:1100] or evidence_text(value)
+
+
+def report_snapshot(report: ReadingReport) -> tuple[dict, dict[str, Citation]]:
+    version = str(report.source.get("template_version") or "已保存版本")
+    facts = {}
+    for index, section in enumerate(report.sections, start=1):
+        title = str(section.get("title") or f"第 {index} 节")
+        content = section.get("content")
+        if not isinstance(content, str) or not content.strip():
+            continue
+        ident = f"{report.id}#section/{index}"
+        facts[ident] = Citation(
+            id=ident, title=title, source=report.title, version=version, report_id=report.id,
+            pointer=f"/sections/{index - 1}", excerpt=evidence_text(content),
+        )
+    return {
+        "kind": "report", "label": report.title, "rules_version": version,
+        "sources": [{"name": "当前引用的已保存报告"}],
+        "result": {"category": report.category},
+    }, facts
 
 
 def reading_snapshot(reading, dream_context: dict | None = None) -> tuple[dict, dict[str, Citation]]:
@@ -242,6 +263,8 @@ def reading_snapshot(reading, dream_context: dict | None = None) -> tuple[dict, 
 
 
 def citation_reading_id(data: dict) -> str | None:
+    if data.get("report_id"):
+        return None
     if data.get("reading_id"):
         return data["reading_id"]
     try:

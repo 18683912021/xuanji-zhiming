@@ -27,6 +27,9 @@ from app.content_ops import router as content_router
 from app.core.config import Settings, get_settings
 from app.core.db import DbSession, create_database
 from app.core.errors import install_error_handling
+from app.payments.router import router as payment_router
+from app.payments.service import sync_pending_orders
+from app.payments.wechat import WeChatPay
 from app.readings.almanac import router as almanac_router
 from app.readings.bazi_routes import router as bazi_study_router
 from app.readings.reports import router as report_router
@@ -53,6 +56,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if client and settings.ai_enabled
             else None
         )
+        payment_client = WeChatPay(settings) if settings.wechat_payment_configured else None
+        api.state.wechat_pay = payment_client
+        payment_worker = (
+            asyncio.create_task(sync_pending_orders(sessions, payment_client)) if payment_client else None
+        )
         try:
             if settings.development_admin_enabled:
                 async with sessions() as db:
@@ -60,12 +68,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             yield
         finally:
             workers = list(api.state.ai_workers.values())
+            if payment_worker is not None:
+                workers.append(payment_worker)
             for worker in workers:
                 worker.cancel()
             if workers:
                 await asyncio.gather(*workers, return_exceptions=True)
             if client is not None:
                 await client.close()
+            if payment_client is not None:
+                await payment_client.close()
             await engine.dispose()
 
     api = FastAPI(
@@ -100,6 +112,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         auth_router,
         avatar_router,
         commerce_router,
+        payment_router,
         content_router,
         private,
         favorites_router,

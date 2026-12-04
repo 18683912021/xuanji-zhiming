@@ -18,7 +18,7 @@ watch(() => props.src, () => { state.value = 'pending' })
     <!-- #endif -->
     <!-- #ifdef MP-WEIXIN -->
     <image v-if="src && state !== 'failed'" :key="src" class="thumbnail-image" :class="{ loaded: state === 'ready' }"
-      :src="src" :lazy-load="!eager" webp :mode="fit === 'contain' ? 'aspectFit' : 'aspectFill'"
+      :src="src" :lazy-load="!eager" :mode="fit === 'contain' ? 'aspectFit' : 'aspectFill'"
       @load="state = 'ready'" @error="state = 'failed'" />
     <!-- #endif -->
   </view>

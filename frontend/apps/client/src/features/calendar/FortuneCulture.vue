@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import ArtworkThumbnail from '../../components/ArtworkThumbnail.vue'
+import { fortuneIcon } from '../../shared/artwork'
 import type { FortuneCulture } from './fortuneReference'
 
 const props = defineProps<{ items: FortuneCulture }>()
 const fields = computed(() => [
   { label: '幸运色', value: props.items.color, glyph: '●', color: props.items.color_hex },
-  { label: '幸运花', value: props.items.flower, glyph: '❀', art: '/static/fortune/flower-v1.webp' },
-  { label: '幸运石', value: props.items.stone, glyph: '◆', art: '/static/fortune/stone-v1.webp' },
+  { label: '幸运花', value: props.items.flower, glyph: '❀', art: fortuneIcon('flower') },
+  { label: '幸运石', value: props.items.stone, glyph: '◆', art: fortuneIcon('stone') },
   { label: '幸运数字', value: props.items.number },
 ].filter(item => item.value !== undefined && item.value !== ''))
 </script>

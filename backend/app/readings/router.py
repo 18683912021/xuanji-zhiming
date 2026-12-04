@@ -397,7 +397,9 @@ async def submit_personality(
 
 
 @router.put("/{reading_id}/personality-profile")
-async def apply_personality_profile(reading_id: UUID, db: DbSession, account: Member) -> AccountOut:
+async def apply_personality_profile(
+    reading_id: UUID, request: Request, db: DbSession, account: Member
+) -> AccountOut:
     item = await owned_reading(db, account, reading_id)
     pattern = item.result.get("pattern") if item.kind == "mbti" else None
     relation = ((item.snapshot or {}).get("configuration") or {}).get("profile_relation")
@@ -410,7 +412,7 @@ async def apply_personality_profile(reading_id: UUID, db: DbSession, account: Me
     )
     profile.details = {**(profile.details or {}), "mbti": pattern, "public_mbti": False}
     await db.commit()
-    return account_out(profile)
+    return account_out(profile, request.app.state.settings)
 
 
 @catalog_router.get("/zodiac")

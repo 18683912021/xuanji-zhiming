@@ -11,14 +11,14 @@ const profile = computed(() => savedProfiles.value[0])
 const loading = ref(true)
 const issue = ref('')
 let visit = 0
-async function load(openNatal: boolean) {
+async function load(openDefaultChart: boolean) {
   const current = ++visit
   loading.value = true
   issue.value = ''
   try {
     await restoreIdentity(false, true)
     await refreshBirthProfiles()
-    if (current === visit && openNatal) await go(chartTabTarget(chartTypes[0], profile.value?.id))
+    if (current === visit && openDefaultChart) await go(chartTabTarget(chartTypes[0], profile.value?.id))
   } catch (error) {
     if (current === visit) issue.value = apiMessage(error)
   } finally {

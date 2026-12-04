@@ -1,9 +1,6 @@
 import deepEditorial from '../../../../../../backend/app/readings/tarot_deep.json'
 import dailyEditorial from '../../../../../../backend/app/readings/daily_tarot_editorial.json'
 import catalog from '../../../../../../backend/app/readings/tarot_catalog.json'
-// #ifdef MP-WEIXIN
-import { publicAssetUrl } from '../../shared/api'
-// #endif
 
 // #ifdef H5
 declare const __TAROT_DECK_REVISION__: string
@@ -60,7 +57,8 @@ export function tarotImage(index?: number, localDeck = false) {
   const face = index !== undefined && cards[index] ? 'faces/' + String(index).padStart(2, '0') : ''
   // #ifdef MP-WEIXIN
   if (!face) return '/static/mp-weixin/tarot/back.jpg'
-  return localDeck ? '/pages/divination/static/tarot/' + face + '.jpg' : publicAssetUrl('/api/tarot-art/v1/' + face + '.webp')
+  const root = localDeck ? '/pages/divination/static/tarot/' : '/static/mp-weixin/tarot/'
+  return root + face + '.jpg'
   // #endif
   // #ifdef H5
   return import.meta.env.BASE_URL + 'tarot/' + (face || 'back') + '.webp?v=' + __TAROT_DECK_REVISION__

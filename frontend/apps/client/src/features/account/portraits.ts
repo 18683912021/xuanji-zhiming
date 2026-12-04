@@ -1,5 +1,7 @@
 import { shallowRef } from 'vue'
+// #ifdef H5
 import { publicAssetUrl } from '../../shared/api'
+// #endif
 
 export const portraits: { id: string; name: string }[] = [
   { id: 'P01', name: '松庭' }, { id: 'P02', name: '江帆' }, { id: 'P03', name: '砚秋' },
@@ -27,8 +29,13 @@ export const legacyPortraits = [
 
 export function portraitUrl(id: string, size: 96 | 192) {
   if (!portraitById.has(id)) return ''
+  // #ifdef MP-WEIXIN
+  return '/static/mp-weixin/portraits/' + id + '.jpg'
+  // #endif
+  // #ifdef H5
   const path = '/api/v1/avatars/system/' + portraitVersion + '/' + size + '/' + id + '.jpg'
   return publicAssetUrl(path) || path
+  // #endif
 }
 
 export const avatarVisibilityRevision = shallowRef(0)

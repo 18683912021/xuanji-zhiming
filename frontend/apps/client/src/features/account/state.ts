@@ -1,5 +1,5 @@
-import { computed, shallowRef, watch } from 'vue'
-import { ApiError, accountStore, api, apiMessage, identity, live, signOut, type Identity } from '../../shared/api'
+import { computed } from 'vue'
+import { ApiError, accountStore, api, apiMessage, identity, live, type Identity } from '../../shared/api'
 import { toast } from '../../shared/navigation'
 import { birthInput } from './birth'
 import { lunarDateToSolar } from '../charts/bazi'
@@ -85,8 +85,6 @@ export const profileExamples: BirthProfile[] = [
     currentCity: '',
   },
 ]
-const demoAccount = localStore<Account | null>('account', null)
-
 function projectAccount(user: Identity): Account {
   const details = user.details || {}
   return {
@@ -103,30 +101,19 @@ function projectAccount(user: Identity): Account {
 }
 
 export const account = {
-  state: computed(() => live
-    ? identity.value && !identity.value.is_guest ? projectAccount(identity.value) : null
-    : demoAccount.state.value),
+  state: computed(() => identity.value && !identity.value.is_guest ? projectAccount(identity.value) : null),
 }
 function localProfiles() {
-  const owner = () => demoAccount.state.value?.identity || ''
-  const key = () => 'demo-profiles:' + encodeURIComponent(owner())
-  let store = localStore<BirthProfile[]>(key(), [])
+  // Reuse the device's saved profile list after removing the old local login.
+  const owner = readStorage<Pick<Account, 'identity'> | null>('xuanji:client:account', null)?.identity || ''
+  const store = localStore<BirthProfile[]>('demo-profiles:' + encodeURIComponent(owner), [])
   // Before account-scoped demo storage the active device used a single list.
   const legacy = readStorage<BirthProfile[]>('xuanji:client:profiles', [])
   if (legacy.length && !store.state.value.length) {
     if (!legacy.some(profile => profile.isDefault)) legacy[0] = { ...legacy[0]!, isDefault: true }
     if (store.write(legacy)) uni.removeStorageSync('xuanji:client:profiles')
   }
-  const state = shallowRef(store.state.value)
-  watch(owner, () => {
-    store = localStore<BirthProfile[]>(key(), [])
-    state.value = store.state.value
-  }, { flush: 'sync' })
-  return { state, write(value: BirthProfile[]) {
-    if (!store.write(value)) return false
-    state.value = value
-    return true
-  } }
+  return store
 }
 const profileStore = live ? accountStore<BirthProfile[]>('profiles', []) : localProfiles()
 function readStoredProfile(item: BirthProfile): BirthProfile {
@@ -169,30 +156,9 @@ export const savedProfiles = computed(() => {
   return preferred ? [preferred, ...profiles.state.value.filter((item) => item !== preferred)] : profiles.state.value
 })
 
-export function login(identity: string) {
-  const nickname = identity.trim().split('@')[0]!.slice(0, 16)
-  const existing = readStorage<Account | null>('xuanji:client:last-account', null)
-  return demoAccount.write(
-    existing?.identity === identity
-      ? existing
-      : {
-          nickname,
-          identity,
-          bio: '',
-          birth: '',
-          mbti: '',
-          publicBirthday: false,
-          publicSign: false,
-          publicMbti: false,
-          theme: '紫宸夜',
-        },
-  )
-}
-
 export async function updateAccount(changes: Partial<Account>) {
   if (!account.state.value) return false
   const value = { ...account.state.value, ...changes }
-  if (!live) return demoAccount.write(value)
   try {
     identity.value = await api<Identity>('/me', {
       method: 'PUT', body: {
@@ -208,17 +174,6 @@ export async function updateAccount(changes: Partial<Account>) {
     toast(apiMessage(error))
     return false
   }
-}
-
-export async function logoutAccount() {
-  if (live) await signOut()
-  else demoAccount.write(null)
-}
-
-export function clearDemoAccount() {
-  if (live) return
-  uni.removeStorageSync('xuanji:client:last-account')
-  demoAccount.write(null)
 }
 
 interface ApiProfile {

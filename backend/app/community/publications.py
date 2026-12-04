@@ -6,7 +6,7 @@ from fastapi import Request, Response
 from pydantic import BaseModel
 from sqlalchemy import and_, or_
 
-from app.accounts.auth import Member
+from app.accounts.auth import Member, is_administrator
 from app.core.errors import ApiError
 
 type PublicationStatus = Literal["pending", "published", "withdrawn", "removed"]
@@ -18,7 +18,8 @@ def no_store(response: Response) -> None:
 
 
 def can_review(account: Member, request: Request) -> bool:
-    return account.is_development_admin or account.id in request.app.state.settings.community_reviewer_ids
+    settings = request.app.state.settings
+    return is_administrator(account, settings) or account.id in settings.community_reviewer_ids
 
 
 def require_reviewer(account: Member, request: Request) -> None:

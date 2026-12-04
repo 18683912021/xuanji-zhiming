@@ -25,7 +25,7 @@ import { useDailyTarot } from '../../features/divination/dailyTarot'
 import { readings } from '../../features/divination/records'
 import { matchingAvailable, refreshMatchingAvailability } from '../../features/social/availability'
 import { live } from '../../shared/api'
-import { reportArtwork, rolePortrait, silkTexture } from '../../shared/artwork'
+import { reportArtwork, reportPlaceholder, rolePortrait, silkTexture } from '../../shared/artwork'
 import { restorePageViewport } from '../../shared/listViewport'
 import { destination, urlFor } from '../../shared/navigation'
 import { useReducedMotion } from '../../shared/reducedMotion'
@@ -305,7 +305,7 @@ function suggest(value: string) {
         <button v-else-if="reportFailed" class="btn" @tap="refreshReports">重新读取报告目录</button>
         <text v-else-if="!reportList.length" class="notice" role="status">当前没有开放的推荐报告。</text>
         <NavLink v-for="item in reportList" :key="item.id" class="panel shelf-row" :id="'report-' + item.id" :to="reportLink(item)" @tap="remember('#' + urlFor(reportLink(item)), 'report-' + item.id)">
-          <ArtworkThumbnail :src="reportArtwork(item.topic) || '/static/topic-covers/report-folio.webp'"><AppIcon name="note" /></ArtworkThumbnail>
+          <ArtworkThumbnail :src="reportArtwork(item.topic) || reportPlaceholder"><AppIcon name="note" /></ArtworkThumbnail>
           <view class="shelf-copy"><text class="explore-tool-name content-title">{{ item.name }}</text><text>{{ item.sample_summary || item.description }}</text></view>
           <text class="explore-row-action">看样例</text>
         </NavLink>

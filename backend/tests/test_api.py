@@ -6,6 +6,7 @@ from itertools import combinations
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
+from xml.etree import ElementTree
 
 import httpx2
 import pytest
@@ -21,9 +22,12 @@ from app.agent import knowledge
 from app.agent.evidence import reading_snapshot
 from app.agent.models import EMBEDDING_DIMENSIONS, Conversation, KnowledgeChunk, PrivateRole, Turn
 from app.agent.workflow import build_agent
+from app.benefits.models import QuotaEntry
+from app.benefits.quota import FREE_LIMITS, lock_account, reserve, settle, window
 from app.core.config import Settings
 from app.core.db import utc_now
 from app.main import create_app
+from app.payments.wechat import PushCodec, push_digest, sign_payload
 from app.readings import rules
 from app.readings.models import Reading, ReadingShare
 
@@ -365,6 +369,172 @@ def test_development_admin_is_seeded_once_and_disabled_in_production(client):
         assert deployed.get(f"{route}/session", headers=session_headers(entered)).status_code == 401
 
 
+def test_production_admin_signs_in_and_receives_operational_permissions(client):
+    admin = register_user(client).json()["account"]
+    member = register_user(client).json()["account"]
+    origin = "https://production.example.test"
+    settings = client.app.state.settings.model_copy(update={
+        "environment": "production",
+        "cookie_secure": True,
+        "web_origins": (origin,),
+        "production_admin_account_id": UUID(admin["id"]),
+    })
+    route = f"{API}/auth"
+    content = f"{API}/content/home-events/summary"
+    community = f"{API}/community/me/permissions"
+    with TestClient(create_app(settings), base_url=origin) as deployed:
+        for transport in ("web", "bearer"):
+            entered = deployed.post(
+                f"{route}/login",
+                headers={"Origin": origin},
+                json={"identifier": admin["username"], "password": PASSWORD, "transport": transport},
+            )
+            assert entered.status_code == 200, entered.text
+            assert entered.json()["account"]["is_admin"] is True
+            headers = session_headers(entered) if transport == "bearer" else {"Origin": origin}
+            assert deployed.get(f"{route}/session", headers=headers).json()["is_admin"] is True
+            assert deployed.get(content, headers=headers).status_code == 200
+            assert deployed.get(community, headers=headers).json() == {"can_review": True}
+            assert deployed.delete(f"{route}/session", headers=headers).status_code == 204
+
+        ordinary = deployed.post(
+            f"{route}/login",
+            json={"identifier": member["username"], "password": PASSWORD, "transport": "bearer"},
+        )
+        assert ordinary.status_code == 200
+        assert ordinary.json()["account"]["is_admin"] is False
+        headers = session_headers(ordinary)
+        assert deployed.get(content, headers=headers).status_code == 403
+        assert deployed.get(community, headers=headers).json() == {"can_review": False}
+
+
+def test_virtual_payment_signatures_match_reference_values():
+    assert push_digest("AAAAA", "1714036504", "1514711492") == "f464b24fc39322e44b38aa78f5edd27bd1441696"
+    assert sign_payload("Jefe", "what do ya want for nothing?") == (
+        "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+    )
+
+
+def test_virtual_payment_delivers_once_and_revokes_a_refunded_credit(client, monkeypatch):
+    open_id = "test-payment-" + uuid4().hex
+    price = 321
+    settings = client.app.state.settings.model_copy(update={
+        "wechat_virtual_pay_enabled": True, "wechat_virtual_pay_offer_id": "fixture-offer",
+        "wechat_virtual_pay_app_key": SecretStr("fixture-payment-key"),
+        "wechat_virtual_pay_product_id": "fixture-polish",
+        "wechat_virtual_pay_price_fen": price,
+        "wechat_push_token": SecretStr("fixture-push-token"),
+        "wechat_push_encoding_aes_key": SecretStr("A" * 43),
+    })
+    exchange = AsyncMock(return_value=(open_id, "fixture-session-key"))
+    monkeypatch.setattr("app.accounts.wechat.exchange_session", exchange)
+    monkeypatch.setattr("app.payments.router.exchange_session", exchange)
+    query = AsyncMock()
+    ack = AsyncMock()
+    monkeypatch.setattr("app.payments.wechat.WeChatPay.query_order", query)
+    monkeypatch.setattr("app.payments.wechat.WeChatPay.acknowledge_delivery", ack)
+    codec = PushCodec.configured(settings)
+    assert codec is not None
+
+    with TestClient(create_app(settings)) as deployed:
+        deployed.app.state.agent = object()
+        entered = deployed.post(f"{API}/auth/wechat", json={"code": "fixture-login"})
+        assert entered.status_code == 200, entered.text
+        owner = UUID(entered.json()["account"]["id"])
+        headers = session_headers(entered)
+        other = session_headers(register_user(deployed))
+
+        def create():
+            value = deployed.post(f"{API}/pay/order", headers=headers, json={"code": "fixture-pay", "price_fen": price})
+            assert value.status_code == 201, value.text
+            return value.json()
+
+        def credits():
+            return deployed.get(f"{API}/me/benefits", headers=headers).json()["polish_credits"]
+
+        def push(xml, *, tampered=False):
+            body = codec.reply(xml.encode())
+            meta = ElementTree.fromstring(body)
+            response = deployed.post(f"{API}/pay/notify", content=body, params={
+                "timestamp": meta.findtext("TimeStamp"), "nonce": meta.findtext("Nonce"),
+                "msg_signature": "0" * 40 if tampered else meta.findtext("MsgSignature"),
+            })
+            if not tampered and response.status_code == 200:
+                out = ElementTree.fromstring(response.text)
+                clear = codec.read(out.findtext("TimeStamp"), out.findtext("Nonce"),
+                                   out.findtext("MsgSignature"), response.content)
+                assert clear.findtext("ErrCode") == "0"
+            return response
+
+        result = create()
+        number = result["number"]
+        signed = result["payment"]
+        assert signed["mode"] == "short_series_goods"
+        assert json.loads(signed["signData"]) == {
+            "offerId": "fixture-offer", "buyQuantity": 1, "env": 0, "currencyType": "CNY",
+            "productId": "fixture-polish", "goodsPrice": price, "outTradeNo": number, "attach": number,
+        }
+        assert signed["paySig"] == sign_payload("fixture-payment-key", signed["signData"], "requestVirtualPayment")
+        assert signed["signature"] == sign_payload("fixture-session-key", signed["signData"])
+        assert deployed.post(f"{API}/pay/query/{number}", headers=other).status_code == 404
+        assert credits() == 0
+        platform_order = "provider-" + uuid4().hex
+        message = (
+            f"<xml><Event>xpay_goods_deliver_notify</Event><OpenId>{open_id}</OpenId>"
+            f"<OutTradeNo>{number}</OutTradeNo><Env>0</Env><WeChatPayInfo>"
+            f"<MchOrderNo>{platform_order}</MchOrderNo></WeChatPayInfo><GoodsInfo>"
+            f"<ProductId>fixture-polish</ProductId><Quantity>1</Quantity><Attach>{number}</Attach>"
+            f"<OrigPrice>{price}</OrigPrice><ActualPrice>{price}</ActualPrice></GoodsInfo></xml>"
+        )
+        assert push(message, tampered=True).status_code == 403
+        assert push(message.replace("<Quantity>1", "<Quantity>2")).status_code == 503
+        assert credits() == 0
+        assert push(message).status_code == push(message).status_code == 200
+        assert credits() == 1
+
+        async def use_credit():
+            now = utc_now()
+            day = window(now)[0]
+            async with deployed.app.state.sessions.begin() as db:
+                await lock_account(db, owner)
+                for count in range(FREE_LIMITS["ai"]):
+                    db.add(QuotaEntry(
+                        account_id=owner, kind="ai", operation=f"fixture-free:{count}",
+                        day=day, reason="assistant_answer", state="consumed", attempt_id=uuid4(),
+                        lease_until=now, accepted_at=now, updated_at=now,
+                    ))
+            for delivered in (False, True):
+                async with deployed.app.state.sessions.begin() as db:
+                    await lock_account(db, owner)
+                    attempt = uuid4()
+                    slot = await reserve(db, owner, "ai", "test-polish", "report_polish", attempt,
+                                         now + timedelta(minutes=1), now=now)
+                    assert slot.reason == "report_polish_paid"
+                    assert await settle(db, owner, "ai", "test-polish", attempt, delivered=delivered) is delivered
+
+        deployed.portal.call(use_credit)
+        assert credits() == 0
+
+        retry = create()["number"]
+        assert retry != number
+        second_platform_order = "provider-" + uuid4().hex
+        query.return_value = {
+            "order_id": retry, "order_type": 7, "order_fee": price, "paid_fee": price,
+            "status": 2, "env_type": 1, "wx_order_id": second_platform_order,
+        }
+        assert deployed.post(f"{API}/pay/query/{retry}", headers=headers).json()["state"] == "delivered"
+        ack.assert_awaited_once_with(retry)
+        assert credits() == 1
+        refund = (
+            f"<xml><Event>xpay_refund_notify</Event><OpenId>{open_id}</OpenId>"
+            f"<MchOrderId>{retry}</MchOrderId><WxOrderId>{second_platform_order}</WxOrderId>"
+            f"<RetCode>0</RetCode><RefundFee>{price}</RefundFee></xml>"
+        )
+        assert push(refund).status_code == 200
+        assert credits() == 0
+        assert deployed.post(f"{API}/pay/query/{retry}", headers=headers).json()["state"] == "refunded"
+
+
 def bind_member_email(client, headers, email):
     code = request_code(client, email, "bind_email", headers)
     response = client.post(
@@ -515,9 +685,11 @@ def test_registration_username_and_email_login_share_account_and_limits(client):
         )
 
     assert sign_in(email, PASSWORD).json()["account"]["id"] == member["id"]
-    for identifier in [username, email, username.upper(), email.upper(), username]:
+    for identifier in (username, email, username.upper(), email.upper(), username) * 3:
         assert sign_in(identifier, "incorrect-password").status_code == 401
-    assert sign_in(email, PASSWORD).status_code == 429
+    blocked = sign_in(email, PASSWORD)
+    assert blocked.status_code == 429
+    assert blocked.json()["error"]["code"] == "password_attempts_exceeded"
     assert (
         client.post(f"{route}/login-code", json={"email": email, "code": "001200"}).status_code
         == 404
@@ -4553,6 +4725,57 @@ def test_report_chapter_links_resolve_only_saved_owned_evidence(client):
     assert client.delete(f"{API}/readings/{reading['id']}", headers=owner).status_code == 204
     saved = client.get(path, headers=owner).json()
     assert saved["original"] is None and saved["reading_id"] is None and saved["excerpt"] == item["excerpt"]
+
+
+def test_report_chat_imports_only_the_selected_owned_report(client):
+    owner, stranger = (session_headers(register_user(client)) for _ in range(2))
+    report_ids = []
+    for position in (4, 9):
+        reading = create_reading(client, "tarot", {"positions": [position]}, owner).json()
+        response = client.post(
+            f"{API}/reports", headers={**owner, "Idempotency-Key": uuid4().hex},
+            json={"reading_id": reading["id"], "template": "tarot"},
+        )
+        assert response.status_code == 200, response.text
+        report_ids.append(response.json()["id"])
+    selected, alternate = report_ids
+    compose = f"{API}/ai/conversations"
+    payload = {"role": "report", "report_id": selected}
+    assert client.post(compose, headers=stranger, json=payload).status_code == 404
+    session = client.post(compose, headers=owner, json=payload).json()
+    assert session["report_id"] == selected and session["reading_id"] is None
+    assert "sections" not in session
+    assert client.post(compose, headers=owner, json=payload).json()["id"] == session["id"]
+    assert client.post(compose, headers=owner, json={**payload, "report_id": alternate}).json()["id"] != session["id"]
+    path = f"{compose}/{session['id']}/turns"
+    body = {"client_message_id": str(uuid4()), "text": "按报告的第一节讲讲", "task": "reading", "reference_report_id": selected}
+    assert client.post(path, headers=owner, json={**body, "reference_report_id": alternate}).status_code == 409
+
+    def model(messages, info):
+        returned = {
+            part.tool_name: part.content for msg in messages for part in msg.parts
+            if isinstance(part, ToolReturnPart)
+        }
+        assert "measured_aspect" not in {tool.name for tool in info.function_tools}
+        if "read_snapshot" not in returned:
+            return ModelResponse(parts=[ToolCallPart("read_snapshot", {})])
+        snapshot = returned["read_snapshot"]
+        assert snapshot["source_id"] == selected and snapshot["snapshot"]["kind"] == "report"
+        section = snapshot["evidence"][0]
+        assert section["preview"] and section["id"].startswith(selected + "#section/")
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {
+            "text": "先读报告第一节", "source_ids": [selected], "points": [], "follow_up": None,
+        })])
+
+    client.app.state.agent = build_agent(AsyncOpenAI(api_key="unit-testing"), "test-model")
+    with client.app.state.agent.override(model=FunctionModel(model)):
+        result = event_payloads(client.post(path, headers=owner, json=body))[-1]
+    assert result["status"] == "complete", result
+    citations = result["reply"]["citations"]
+    assert citations[0]["report_id"] == selected and citations[0]["reading_id"] is None
+    evidence = f"{path}/{body['client_message_id']}/citation"
+    assert client.get(evidence, headers=owner, params={"source_id": selected}).status_code == 200
+    assert client.get(evidence, headers=stranger, params={"source_id": selected}).status_code == 404
 
 
 def test_account_avatar_publication_versions_and_restart(client):

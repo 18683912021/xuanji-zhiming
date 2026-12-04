@@ -25,12 +25,12 @@
           "bytes": 30554
         },
         "wechat": {
-          "path": "/pages/divination/static/studio/oracle-v1.webp",
+          "path": "/pages/divination/static/studio/oracle-v1.jpg",
           "pixels": [
             390,
             572
           ],
-          "bytes": 8064
+          "bytes": 24297
         }
       },
       "prompt": {
@@ -73,12 +73,12 @@
           "bytes": 35228
         },
         "wechat": {
-          "path": "/pages/divination/static/studio/dice-v1.webp",
+          "path": "/pages/divination/static/studio/dice-v1.jpg",
           "pixels": [
             390,
             572
           ],
-          "bytes": 8774
+          "bytes": 24151
         }
       },
       "prompt": {
@@ -121,12 +121,12 @@
           "bytes": 53320
         },
         "wechat": {
-          "path": "/pages/divination/static/studio/book-v1.webp",
+          "path": "/pages/divination/static/studio/book-v1.jpg",
           "pixels": [
             390,
             572
           ],
-          "bytes": 9316
+          "bytes": 26255
         }
       },
       "prompt": {
@@ -169,12 +169,12 @@
           "bytes": 42044
         },
         "wechat": {
-          "path": "/pages/charts/static/studio/mansion-v1.webp",
+          "path": "/pages/charts/static/studio/mansion-v1.jpg",
           "pixels": [
             390,
             572
           ],
-          "bytes": 8472
+          "bytes": 23642
         }
       },
       "prompt": {
@@ -217,12 +217,12 @@
           "bytes": 34516
         },
         "wechat": {
-          "path": "/static/mp-weixin/studio/room-v1.webp",
+          "path": "/static/mp-weixin/studio/room-v1.jpg",
           "pixels": [
-            390,
-            572
+            347,
+            510
           ],
-          "bytes": 8704
+          "bytes": 15555
         }
       },
       "prompt": {
@@ -265,12 +265,12 @@
           "bytes": 32828
         },
         "wechat": {
-          "path": "/static/mp-weixin/studio/paper-v1.webp",
+          "path": "/static/mp-weixin/studio/paper-v1.jpg",
           "pixels": [
-            390,
-            572
+            347,
+            510
           ],
-          "bytes": 6906
+          "bytes": 13041
         }
       },
       "prompt": {
@@ -305,12 +305,12 @@
         "bytes": 109486
       },
       "wechat": {
-        "path": "/pages/divination/static/studio/vessel-v1.webp",
+        "path": "/pages/divination/static/studio/vessel-v1.png",
         "pixels": [
-          283,
-          332
+          203,
+          238
         ],
-        "bytes": 25342
+        "bytes": 89260
       }
     },
     "die": {
@@ -324,12 +324,12 @@
         "bytes": 84318
       },
       "wechat": {
-        "path": "/pages/divination/static/studio/die-v1.webp",
+        "path": "/static/mp-weixin/studio/die-v1.png",
         "pixels": [
-          323,
-          332
+          151,
+          156
         ],
-        "bytes": 23212
+        "bytes": 7406
       }
     },
     "volume": {
@@ -343,12 +343,12 @@
         "bytes": 46034
       },
       "wechat": {
-        "path": "/pages/divination/static/studio/volume-v1.webp",
+        "path": "/static/mp-weixin/studio/volume-v1.png",
         "pixels": [
-          332,
-          224
+          156,
+          105
         ],
-        "bytes": 11938
+        "bytes": 3833
       }
     }
   },
@@ -364,12 +364,12 @@
         "bytes": 8996
       },
       "wechat": {
-        "path": "/pages/today/static/studio/spring-v1.webp",
+        "path": "/pages/today/static/studio/spring-v1.jpg",
         "pixels": [
           260,
           122
         ],
-        "bytes": 3124
+        "bytes": 7205
       }
     },
     "summer": {
@@ -383,12 +383,12 @@
         "bytes": 5402
       },
       "wechat": {
-        "path": "/pages/today/static/studio/summer-v1.webp",
+        "path": "/pages/today/static/studio/summer-v1.jpg",
         "pixels": [
           260,
           122
         ],
-        "bytes": 1812
+        "bytes": 4959
       }
     },
     "autumn": {
@@ -402,12 +402,12 @@
         "bytes": 8032
       },
       "wechat": {
-        "path": "/pages/today/static/studio/autumn-v1.webp",
+        "path": "/pages/today/static/studio/autumn-v1.jpg",
         "pixels": [
           260,
           122
         ],
-        "bytes": 2836
+        "bytes": 6784
       }
     },
     "winter": {
@@ -421,12 +421,12 @@
         "bytes": 6896
       },
       "wechat": {
-        "path": "/pages/today/static/studio/winter-v1.webp",
+        "path": "/pages/today/static/studio/winter-v1.jpg",
         "pixels": [
           260,
           122
         ],
-        "bytes": 2386
+        "bytes": 5898
       }
     }
   },

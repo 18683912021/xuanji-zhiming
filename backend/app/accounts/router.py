@@ -327,7 +327,7 @@ async def bind_email(
     except IntegrityError as error:
         await db.rollback()
         raise ApiError(409, "email_in_use", "此邮箱已绑定其他账号。") from error
-    return account_out(account)
+    return account_out(account, request.app.state.settings)
 
 
 @router.post("/reset-password", status_code=204)
@@ -407,7 +407,7 @@ async def bind_wechat(
     except IntegrityError as error:
         await db.rollback()
         raise ApiError(409, "wechat_already_linked", "微信已绑定其他账号。") from error
-    return account_out(account)
+    return account_out(account, request.app.state.settings)
 
 
 async def finish_login(
@@ -464,8 +464,8 @@ async def carry_reading(db: DbSession, visitor: Account, account: Account, readi
 
 
 @router.get("/session")
-async def session(current: Identity) -> AccountOut:
-    return account_out(current[1])
+async def session(request: Request, current: Identity) -> AccountOut:
+    return account_out(current[1], request.app.state.settings)
 
 
 @router.delete("/session", status_code=204)
@@ -683,12 +683,14 @@ class AccountUpdate(BaseModel):
 
 
 @private.put("")
-async def update_account(payload: AccountUpdate, db: DbSession, account: Member) -> AccountOut:
+async def update_account(
+    payload: AccountUpdate, request: Request, db: DbSession, account: Member
+) -> AccountOut:
     account = await db.get(Account, account.id, with_for_update=True, populate_existing=True)
     account.display_name = payload.display_name
     account.details = {**(account.details or {}), **payload.details.model_dump(mode="json")}
     await db.commit()
-    return account_out(account)
+    return account_out(account, request.app.state.settings)
 
 
 class JournalInput(BaseModel):

@@ -37,6 +37,9 @@ class Conversation(Base):
     reading_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("readings.id", ondelete="SET NULL"), index=True
     )
+    report_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("reading_reports.id", name="fk_conversation_report", ondelete="SET NULL"), index=True
+    )
     dream_context: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)

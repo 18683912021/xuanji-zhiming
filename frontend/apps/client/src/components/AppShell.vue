@@ -177,6 +177,11 @@ const sectionArtwork: Record<Section, string> = {
       <view class="site-footer content-width">
         <text>命盘说-万象有解</text>
         <NavLink class="link" :to="destination('account', 'settings')">设置与隐私</NavLink>
+        <!-- #ifdef H5 -->
+        <view class="site-registration">
+          <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">蜀ICP备2026045754号</a>
+        </view>
+        <!-- #endif -->
       </view>
     </view>
     <view class="mobile-tabs" aria-label="主导航">
@@ -198,6 +203,11 @@ const sectionArtwork: Record<Section, string> = {
 </template>
 
 <style scoped>
+/* #ifdef H5 */
+.site-footer { flex-wrap: wrap; }
+.site-registration { flex: 0 0 100%; text-align: center; }
+.site-registration a { display: inline-flex; align-items: center; min-height: 32px; color: inherit; }
+/* #endif */
 .illustrated-heading { position:relative; isolation:isolate; overflow:hidden; }
 .heading-art { position:absolute; inset:0; z-index:-1; opacity:.54; background:#21172b; }
 .heading-art::after { content:''; position:absolute; inset:0; background:linear-gradient(90deg,#1c1426e8,#1c142630); }

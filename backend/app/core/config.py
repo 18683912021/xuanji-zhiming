@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     session_days: int = Field(default=14, ge=1, le=30)
     db_pool_size: int = Field(default=4, ge=1, le=12)
     development_admin_password: SecretStr | None = None
+    production_admin_account_id: UUID | None = None
     content_editor_account_ids: tuple[UUID, ...] = ()
     community_reviewer_ids: tuple[UUID, ...] = ()
     community_matching_enabled: bool | None = None
@@ -41,6 +42,14 @@ class Settings(BaseSettings):
     smtp_security: Literal["starttls", "tls", "plain"] = "starttls"
     wechat_app_id: str = ""
     wechat_app_secret: SecretStr | None = None
+    wechat_virtual_pay_enabled: bool = False
+    wechat_virtual_pay_ios_enabled: bool = False
+    wechat_virtual_pay_offer_id: str = Field(default="", max_length=64)
+    wechat_virtual_pay_app_key: SecretStr | None = None
+    wechat_virtual_pay_product_id: str = Field(default="", max_length=64)
+    wechat_virtual_pay_price_fen: int = Field(default=0, ge=0)
+    wechat_push_token: SecretStr | None = None
+    wechat_push_encoding_aes_key: SecretStr | None = None
 
     ai_provider: Literal["openai", "deepseek"] = "openai"
     ai_base_url: str | None = None
@@ -91,6 +100,17 @@ class Settings(BaseSettings):
             self.wechat_app_id
             and self.wechat_app_secret
             and self.wechat_app_secret.get_secret_value()
+        )
+
+    @property
+    def wechat_payment_configured(self) -> bool:
+        return bool(
+            self.wechat_login_enabled
+            and self.wechat_virtual_pay_offer_id.strip()
+            and self.wechat_virtual_pay_product_id.strip()
+            and self.wechat_virtual_pay_price_fen
+            and self.wechat_virtual_pay_app_key
+            and self.wechat_virtual_pay_app_key.get_secret_value().strip()
         )
 
     @property

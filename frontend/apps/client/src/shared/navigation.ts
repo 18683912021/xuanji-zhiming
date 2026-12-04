@@ -27,8 +27,8 @@ export function destination(section: Page, view?: string, query?: Query): Destin
 }
 
 export const chartTypes = [
-  { view: 'astro', title: '西洋本命盘', sample: '1' },
   { view: 'bazi', title: '八字命盘', sample: '1' },
+  { view: 'astro', title: '西洋本命盘', sample: '1' },
   { view: 'ziwei', title: '紫微斗数', sample: 'rat' },
 ] as const
 

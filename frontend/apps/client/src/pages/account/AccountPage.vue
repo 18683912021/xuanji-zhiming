@@ -8,10 +8,10 @@ import { findConcern } from '../../features/catalog/concerns'
 import AccountPanel from '../../features/account/AccountPanel.vue'
 import { account } from '../../features/account/state'
 import { identity } from '../../shared/api'
-import RecordsPanel from '../../features/account/RecordsPanel.vue'
-import JournalPanel from '../../features/account/JournalPanel.vue'
-import SharePanel from '../../features/account/SharePanel.vue'
-import CalendarEventsPanel from '../../features/calendar/CalendarEventsPanel.vue'
+import RecordsPanel from './RecordsPanel.vue'
+import JournalPanel from './JournalPanel.vue'
+import SharePanel from './SharePanel.vue'
+import CalendarEventsPanel from './CalendarEventsPanel.vue'
 import { calendarEventReturn } from '../../features/calendar/events'
 import { accountProfileOrigin, chartAfterProfile, returnFromProfileEditor, returnToAccountProfiles } from '../../features/account/profileFlow'
 import { destination, type Query } from '../../shared/navigation'
@@ -105,7 +105,7 @@ const resultScene = computed(() => {
     :title="view === 'index' ? undefined : view === 'records' && query.kind === 'bazi-study' && query.chapter === 'relations' ? '八字合盘记录' : view === 'result' && example ? '公开示例' : tarotResult ? '塔罗解读' : view === 'profile-edit' && !query.id ? '新增出生档案' : accountPages[view] || recordsPages[view]"
     :detail="view !== 'index'"
   >
-    <template v-if="tarotResult || resultScene" #backdrop><TarotBackdrop v-if="tarotResult" /><view v-else-if="resultScene" class="saved-scene"><SceneImage :scene="resultScene" /></view></template>
+    <template v-if="tarotResult || resultScene" #backdrop><TarotBackdrop v-if="tarotResult" /><view v-else-if="resultScene" class="saved-scene"><SceneImage :scene="resultScene" saved-result /></view></template>
     <AccountPanel v-if="Object.prototype.hasOwnProperty.call(accountPages, view)" :key="[view, query.id, identity?.id || account.state.value?.identity].join('/')" :view="view" :query="query" :entering="entering" :appearance="appearance" />
     <JournalPanel v-else-if="view.startsWith('journal')" :key="view + (query.id || '')" :view="view" :query="query" :appearance="appearance" />
     <SharePanel :appearance="appearance" v-else-if="['shares', 'share', 'share-preview'].includes(view)" :key="view + (query.id || query.report || '')" :view="view" :query="query" />

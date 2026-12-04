@@ -40,6 +40,7 @@ class ConversationInput(BaseModel):
         Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=96)] | None
     ) = None
     reading_id: UUID | None = None
+    report_id: UUID | None = None
     dream_context: DreamContext | None = None
 
 
@@ -50,6 +51,7 @@ class ConversationOut(BaseModel):
     role: Role
     title: str
     reading_id: UUID | None
+    report_id: UUID | None
     dream_context: DreamContext | None
     role_snapshot: PrivateRoleSnapshot | None
     created_at: datetime
@@ -71,6 +73,7 @@ class TurnInput(BaseModel):
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1500)]
     task: Task = "general"
     reference_reading_id: UUID | None = None
+    reference_report_id: UUID | None = None
     retry: bool = False
     stream_version: Literal[1] | None = None
     after_seq: int = Field(default=0, ge=0, le=3000)
@@ -83,6 +86,7 @@ class Citation(BaseModel):
     source: str
     version: str
     reading_id: UUID | None = None
+    report_id: UUID | None = None
     pointer: str | None = None
     excerpt: str | None = None
     method: str | None = None
@@ -121,6 +125,7 @@ class TurnOut(BaseModel):
     task: Task
     status: Literal["running", "complete", "failed", "stopped"]
     reference_reading_id: UUID | None = None
+    reference_report_id: UUID | None = None
     reply: Reply | None
     partial_text: str = ""
     last_seq: int = 0

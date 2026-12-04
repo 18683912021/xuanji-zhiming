@@ -2,6 +2,15 @@
 import type { CoinRound } from './liuyao'
 
 defineProps<{ faces?: CoinRound | null; moving?: boolean }>()
+
+let coinRoot = '/static/h5/liuyao/'
+let coinExtension = '.webp'
+// #ifdef MP-WEIXIN
+coinRoot = '/pages/divination/static/liuyao/'
+coinExtension = '.png'
+// #endif
+const obverse = coinRoot + 'casting-coin-obverse' + coinExtension
+const reverse = coinRoot + 'casting-coin-reverse' + coinExtension
 </script>
 
 <template>
@@ -11,8 +20,8 @@ defineProps<{ faces?: CoinRound | null; moving?: boolean }>()
       <view class="coin-flight">
         <view class="coin-roll" :class="{ 'back-up': face === 3 }">
           <view class="coin-edge" />
-          <view class="coin-side coin-front"><image src="/static/liuyao/casting-coin-obverse.webp" mode="aspectFit" webp /></view>
-          <view class="coin-side coin-back"><image src="/static/liuyao/casting-coin-reverse.webp" mode="aspectFit" webp /></view>
+          <view class="coin-side coin-front"><image :src="obverse" mode="aspectFit" /></view>
+          <view class="coin-side coin-back"><image :src="reverse" mode="aspectFit" /></view>
         </view>
       </view>
     </view>

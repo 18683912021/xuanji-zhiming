@@ -82,7 +82,17 @@ docker compose exec api python -m scripts.seed_knowledge --embed
 
 发送传入 `client_message_id`、`text` 和 `task`。同一会话同时生成一轮；中断或失败后可用相同消息 ID 和 `retry: true` 重试。Agent 在发消息的请求内运行，支持超时与断开取消。SSE 先发 `status`，再发带引用的 `result`。 [FastAPI SSE](https://fastapi.tiangolo.com/tutorial/server-sent-events/)
 
-## 4. 开发与验证
+## 4. 微信小程序虚拟支付
+
+首个道具提供额外 1 次报告精修。用户在微信小程序的体验权益页购买，到账后账号可跨端使用。每日免费 AI 次数优先，报告精修保存成功后扣除，生成失败时释放暂占次数。已确认的全额退款会收回该订单的剩余权益。
+
+- 微信公众平台开通个人主体虚拟支付、发布道具并核对道具单价。iOS 购买还需要设置小程序简称和开通 Apple IAP。 [微信个人主体接入指引](https://developers.weixin.qq.com/miniprogram/dev/platform-capabilities/business-capabilities/virtual-payment/person.html)
+- 后端私有环境配置使用 `WECHAT_APP_ID`、`WECHAT_APP_SECRET`、`WECHAT_VIRTUAL_PAY_OFFER_ID`、`WECHAT_VIRTUAL_PAY_APP_KEY`、`WECHAT_VIRTUAL_PAY_PRODUCT_ID` 与 `WECHAT_VIRTUAL_PAY_PRICE_FEN`。支付金额以分保存，现网环境标记为 0。
+- 在微信公众平台的消息推送设置中使用 HTTPS 地址 `/api/v1/pay/notify`，消息格式选择 XML，加密方式选择安全模式。服务器配置对应的 `WECHAT_PUSH_TOKEN` 和 `WECHAT_PUSH_ENCODING_AES_KEY`。 [微信消息推送](https://developers.weixin.qq.com/miniprogram/dev/framework/server-ability/message-push.html)
+- 在独立 MySQL 库预演迁移，正式部署前备份。应用通过发货推送或签名查单确认到账。同一微信订单只发放一次，查单补发后回告微信。 [微信查单接口](https://developers.weixin.qq.com/miniprogram/dev/server/API/VirtualPayment/api_query_order.html)
+- 核对消息推送和商户配置后，以 `WECHAT_VIRTUAL_PAY_ENABLED=true` 开放入口。开通 iOS 后另设 `WECHAT_VIRTUAL_PAY_IOS_ENABLED=true`。用获授权的小额真机订单核对支付、发货、额度和后台账单金额，验收后再提交小程序正式审核。
+
+## 5. 开发与验证
 
 ```sh
 uv sync

@@ -51,7 +51,17 @@ class SessionOut(BaseModel):
     invitation: Literal["credited", "inactive", "existing"] | None = None
 
 
-def account_out(account: Account) -> AccountOut:
+def is_administrator(account: Account, settings: Settings) -> bool:
+    if account.is_development_admin:
+        return settings.development_admin_enabled
+    return (
+        settings.environment == "production"
+        and not account.is_guest
+        and account.id == settings.production_admin_account_id
+    )
+
+
+def account_out(account: Account, settings: Settings) -> AccountOut:
     return AccountOut(
         id=str(account.id),
         display_name=account.display_name,
@@ -60,7 +70,7 @@ def account_out(account: Account) -> AccountOut:
         is_guest=account.is_guest,
         wechat_linked=account.wechat_open_id is not None,
         password_set=account.password_hash is not None,
-        is_admin=account.is_development_admin,
+        is_admin=is_administrator(account, settings),
         details=account.details,
     )
 
@@ -169,7 +179,7 @@ async def issue_session(
             path="/api",
         )
     return SessionOut(
-        account=account_out(account),
+        account=account_out(account, settings),
         access_token=token if transport == "bearer" else None,
         expires_in=int(ttl.total_seconds()),
     )

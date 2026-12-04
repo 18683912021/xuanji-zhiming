@@ -987,6 +987,9 @@ uni-button.button-hover {
 .nav-link:active, navigator.pressed {
   box-shadow: inset 0 0 0 1px #c29a6780;
 }
+.mobile-tab.nav-link:active, .mobile-tab.nav-link.pressed {
+  box-shadow: none;
+}
 .has-page-return .page-heading { padding-top: 10px; min-height: 112px; }
 @media (max-width: 767px) {
   .has-page-return { --page-return-height: 49px; }

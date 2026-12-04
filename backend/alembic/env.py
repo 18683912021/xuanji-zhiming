@@ -11,6 +11,7 @@ from app import (
 from app.accounts import models as account_models  # noqa: F401
 from app.agent import models as agent_models  # noqa: F401
 from app.benefits import models as benefit_models  # noqa: F401
+from app.payments import models as payment_models  # noqa: F401
 from app.community import match_models  # noqa: F401
 from app.community import models as community_models  # noqa: F401
 from app.core.config import get_settings

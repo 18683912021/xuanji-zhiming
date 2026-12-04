@@ -6,7 +6,6 @@ import { useReducedMotion } from '../../shared/reducedMotion'
 import { restorePageViewport, useListViewport } from '../../shared/listViewport'
 import { refreshBenefits } from '../../features/commerce/benefits'
 import { benefitDestination } from '../../features/commerce/benefitFlow'
-import AllowanceNotice from '../../features/commerce/AllowanceNotice.vue'
 import { computed, getCurrentInstance, nextTick, onBeforeMount, onMounted, onUnmounted, ref, toRef, watch } from 'vue'
 import AppIcon from '../../components/AppIcon.vue'
 import SceneImage from '../../components/SceneImage.vue'
@@ -20,7 +19,7 @@ import { account } from '../../features/account/state'
 import { ApiError, accountStore, api, apiMessage, identity, live, requestId, restoreIdentity, type StreamHandle } from '../../shared/api'
 import { acceptOfficialRoom, cloudRole, locateOfficialRoom, newRemoteSession, roleKinds, getRemoteTurn, getTurnCitation, hydrateConversation, olderRemoteTurns, refreshAgentRoles, remoteRoles, removeRemoteSession, searchConversations, sendRemoteTurn, stopRemoteTurn, updateRemoteSession } from '../../features/ai/remote'
 import { fetchReading, loadReadingSummaries, type Reading } from '../../features/divination/records'
-import ReportCenter from '../../features/ai/ReportCenter.vue'
+import ReportCenter from './ReportCenter.vue'
 import {
   credits,
   firstConversation,
@@ -82,7 +81,10 @@ const roleId = ref('astrologer')
 const linkedReading = ref<Reading>()
 const sourceRemoved = ref(false)
 const readingIssue = ref('')
-const sourceTarget = computed(() => query.value.source ? destination('account', 'result', { id: query.value.source }) : undefined)
+const sourceTarget = computed(() => {
+  if (query.value.sourceReport) return destination('ai', 'report', { id: query.value.sourceReport })
+  return query.value.source ? destination('account', 'result', { id: query.value.source }) : undefined
+})
 const pendingContext = computed(() => sourceRemoved.value ? undefined : readingContext(linkedReading.value?.id))
 const requestedContext = computed(() => !!query.value.source && !sourceRemoved.value)
 const pendingRoleCompatible = computed(() => !linkedReading.value || !requestedContext.value || roleKinds(roleId.value).includes(linkedReading.value.kind))
@@ -137,7 +139,7 @@ async function openReferences() {
 }
 async function detachReference() {
   const current = session.value
-  if (!current?.readingId || chatBusy.value || detachingReference.value) return
+  if (!(current?.readingId || current?.reportId) || chatBusy.value || detachingReference.value) return
   detachingReference.value = true
   status.value = ''
   try {
@@ -208,6 +210,7 @@ const rosterUnavailable = computed(() => Object.keys(remoteRoles.value).length >
 const chatRole = computed(() => remoteRoles.value[session.value?.roleSnapshot?.domain || session.value?.roleId || ''])
 const citationTarget = computed(() => {
   const ids = visibleCitation.value
+  if (ids?.report_id) return destination('ai', 'report', { id: ids.report_id })
   const id = ids?.reading_id || (ids?.id.match(/^[0-9a-f-]{36}$/i) ? ids.id : undefined)
   return id ? destination('account', 'result', { id, fact: ids?.pointer || undefined,
     from: 'ai-chat', chat: chatId.value, message: citationMessage.value || undefined }) : undefined
@@ -221,6 +224,12 @@ const isMember = computed(() => !!identity.value && !identity.value.is_guest)
 const activeTurn = computed(() => session.value?.messages.find(item => item.status === 'running' || item.status === 'sending'))
 const stopping = ref(false)
 const chatBusy = computed(() => pending.value || stopping.value || detachingReference.value || !!activeTurn.value)
+const canStopReply = computed(() => !!activeTurn.value?.attempt || (!!session.value && !session.value.online && pending.value))
+
+function submitComposer() {
+  if (canStopReply.value) void stopRun()
+  else begin(input.value)
+}
 const archive = ref(historyFilters.state.value.archived)
 const historyIds = ref<string[]>()
 const moreHistory = ref(false)
@@ -339,18 +348,28 @@ watch(() => session.value?.messages.at(-1), async () => {
   await nextTick()
   if (followLatest.value) jumpToLatest()
 }, { flush: 'post' })
-watch(draftText, async text => {
+let scrollFollowTimer: ReturnType<typeof setTimeout> | undefined
+watch(draftText, text => {
   if (!text || !active) return
-  if (followLatest.value) {
-    await nextTick()
-    if (followLatest.value) jumpToLatest()
-  } else newReply.value = true
+  if (!followLatest.value) {
+    newReply.value = true
+    return
+  }
+  if (scrollFollowTimer !== undefined) return
+  scrollFollowTimer = setTimeout(() => {
+    scrollFollowTimer = undefined
+    if (active && followLatest.value) jumpToLatest()
+  }, 85)
 })
+onUnmounted(() => clearTimeout(scrollFollowTimer))
 onMounted(() => { if (view.value === 'chat' && !query.value.message) jumpToLatest() })
 const resultHistory = computed(() => Boolean(session.value?.roleSnapshot ||
   session.value?.roleId === 'dream' && (session.value.readingId || session.value.dreamSourceRemoved ||
     session.value.messages.some(item => item.task === 'reading'))))
 function canRetry(message: Message) {
+  if (message.task === 'reading' && (message.referenceReportId || session.value?.reportId)) {
+    return message.referenceReportId === session.value?.reportId
+  }
   return message.task !== 'reading' || ((message.referenceId ?? message.context?.id) || '') === (session.value?.readingId || '')
 }
 const sessionRoleAvailable = computed(() => roles.value.some(item => item.id === session.value?.roleId))
@@ -660,7 +679,7 @@ async function sendFirstOfficialTurn(selected: Role, question: string, key: stri
 const turnErrors: Record<string, string> = {
   model_timeout: '生成超时，可以重试。',
   model_unverified: '本轮回答的依据未通过核对。可以重试或查看原始记录。',
-  model_limit: '本轮超出分析范围。可以缩小问题后再试。',
+  model_limit: '本轮生成未完成。可以重试这条问题，或先问最关心的一点。',
   quota_exhausted: '今日额度已用完，恢复后可重试。',
   quota_all_reserved: '额度暂被正在生成的请求占用，稍后可重试。',
   model_not_configured: '模型暂不可用，仍可回看已完成的消息。',
@@ -718,8 +737,9 @@ async function beginRemote(current: Session, question: string, retryId?: string,
   const message: Message = resume || {
     id: previous?.id || firstKey || requestId(), question, status: 'sending',
     remote: previous?.remote,
-    task: previous?.task || (current.readingId ? 'reading' : 'general'),
+    task: previous?.task || (current.readingId || current.reportId ? 'reading' : 'general'),
     referenceId: previous?.referenceId ?? current.readingId ?? null,
+    referenceReportId: previous?.referenceReportId ?? current.reportId ?? null,
   }
   if (!resume && !storeMessage(current.id, message)) { error.value = '消息保存失败，请检查本机存储。'; return }
   if (firstKey && firstConversation.state.value?.key === firstKey) firstConversation.write(null)
@@ -992,14 +1012,15 @@ async function saveTitle(id: string) {
 
 <template>
   <AppShell
-    :class="{ 'ai-first-shell': view === 'new' }"
+    :class="{ 'ai-conversation-shell': view === 'new' || view === 'chat' }"
     :entering="entering"
     section="ai"
     :nav-section="['chat', 'history', 'report', 'my-reports'].includes(view) ? 'account' : 'explore'"
-    :back-label="query.from === 'reading' && sourceTarget ? '返回原记录' : query.from === 'explore-reports' || previewCatalog ? '返回报告目录' : query.from === 'explore' ? '返回探索' : query.from === 'home' ? '返回首页' : sourceConcern ? '返回' + findConcern(query.topic)?.title : view === 'chat' ? '返回历史对话' : view === 'report' ? '返回我的报告' : view === 'preview' ? '返回我的报告' : '返回 AI 对话'"
-    :back-to="query.from === 'reading' && sourceTarget ? sourceTarget : previewCatalog ? previewCatalog : query.from === 'explore-reports' ? destination('explore', 'directory', { shelf: 'reports' }) : query.from === 'explore' ? destination('explore') : query.from === 'home' ? destination('home') : sourceConcern || destination('ai', view === 'chat' && requestedView !== 'new' ? 'history' : view === 'report' ? 'my-reports' : view === 'preview' ? 'my-reports' : undefined,
+    :back-label="query.from === 'report' && sourceTarget ? '返回原报告' : query.from === 'reading' && sourceTarget ? '返回原记录' : query.from === 'explore-reports' || previewCatalog ? '返回报告目录' : query.from === 'explore' ? '返回探索' : query.from === 'home' ? '返回首页' : sourceConcern ? '返回' + findConcern(query.topic)?.title : view === 'chat' ? '返回历史对话' : view === 'report' ? '返回我的报告' : view === 'preview' ? '返回我的报告' : '返回 AI 对话'"
+    :back-to="(query.from === 'reading' || query.from === 'report') && sourceTarget ? sourceTarget : previewCatalog ? previewCatalog : query.from === 'explore-reports' ? destination('explore', 'directory', { shelf: 'reports' }) : query.from === 'explore' ? destination('explore') : query.from === 'home' ? destination('home') : sourceConcern || destination('ai', view === 'chat' && requestedView !== 'new' ? 'history' : view === 'report' ? 'my-reports' : view === 'preview' ? 'my-reports' : undefined,
       view === 'preview' ? { topic: query.topic, category: query.category } : undefined)"
     :title="view === 'chat' ? session?.roleName || '对话' : view === 'new' ? promptRole?.name : ['index', 'reports', 'preview', 'report'].includes(view) ? undefined : titles[view]"
+    :heading-scene="view === 'chat' ? 'room' : undefined"
     :detail="view !== 'index'"
     :conversation="view === 'new' || (view === 'chat' && !!session)"
   >
@@ -1119,13 +1140,18 @@ async function saveTitle(id: string) {
               </view>
             </scroll-view>
             <view class="chat-compose">
-              <text v-if="selectedRole?.model_available === false" class="muted small" role="status">模型暂不可用，可回看历史对话。</text>
-              <NavLink v-if="!requestedContext && questionUsesReading(input)" class="link" :to="destination('account', 'records')">到原结果解读这次体验</NavLink>
-              <text v-if="error" class="error small" role="alert">{{ error }}</text>
+              <view class="compose-meta">
+                <text v-if="error" class="compose-status error small" role="alert">{{ error }}</text>
+                <text v-else-if="selectedRole?.model_available === false" class="compose-status muted small" role="status">模型暂不可用，可回看历史对话。</text>
+                <NavLink v-else-if="!requestedContext && questionUsesReading(input)" class="link" :to="destination('account', 'records')">到原结果解读这次体验</NavLink>
+              </view>
               <view class="compose-entry">
                 <textarea v-model="input" :adjust-position="false" :disabled="creating" class="field area" maxlength="1500"
                   placeholder="写下第一句话" aria-label="第一句想问什么？" />
-                <button class="btn primary" :disabled="!canStartChat" @tap="openNew">{{ creating ? '正在开聊…' : live && !isMember ? '登录后发送' : '发送' }}</button>
+                <button class="btn primary send-button" :disabled="!canStartChat" @tap="openNew">
+                  <view class="send-mark" aria-hidden="true" />
+                  <text>{{ creating ? '正在开聊…' : live && !isMember ? '登录后发送' : '发送' }}</text>
+                </button>
               </view>
             </view>
           </view>
@@ -1139,17 +1165,8 @@ async function saveTitle(id: string) {
         >
         <NavLink v-if="!session && live && !isMember && !loadingHistory" class="btn" :to="destination('login', undefined, { next: 'ai', nextView: 'chat', id: query.id })">登录后继续此对话</NavLink>
         <view v-if="session" class="workspace chat" :class="{ 'settings-open': chatOptionsOpen }">
-          <view class="chat-heading room-heading" :class="'room-' + (sessionRole?.domain || sessionRole?.id || '')"><view class="room-art"><SceneImage scene="room" /></view>
-            <view class="chat-identity">
-              <text class="panel-head">{{ session.title }}</text>
-              <view class="chat-origin small muted"><text class="chat-origin-role">{{ session.roleName }}</text>
-                <NavLink v-if="session.context" class="link chat-source-name" :to="attachedTarget(session.context)">{{ session.context.title }}</NavLink>
-                <text v-else-if="session.readingId || session.dreamSourceRemoved">关联资料暂不可读取</text>
-              </view>
-            </view>
-            <button class="btn chat-settings-toggle" :aria-expanded="chatOptionsOpen" @tap="chatOptionsOpen = !chatOptionsOpen">{{ chatOptionsOpen ? '收起设置' : '会话设置' }}</button>
-          </view>
-          <view class="panel stack chat-options" :class="{ open: chatOptionsOpen }">
+          <scroll-view scroll-y class="panel chat-options" :class="{ open: chatOptionsOpen }">
+            <view class="stack chat-option-items">
             <ArtworkThumbnail round class="chat-role-icon role-icon" :class="'chat-role-' + (sessionRole?.domain || session.roleId)"
               :src="rolePortrait(session.roleId, sessionRole?.privateRole)">
               <AppIcon :glyph="sessionRole?.glyph || '✦'" />
@@ -1158,13 +1175,13 @@ async function saveTitle(id: string) {
             ><text class="muted">{{ session.online ? '云端对话' : '今日体验剩余 ' + localCredit + ' 次' }}</text>
             <text v-if="session.roleSnapshot?.version" class="muted small">历史私有 AI 角色 · 第 {{ session.roleSnapshot.version }} 版</text>
             <text v-if="sessionRole?.specialty" class="muted small">{{ sessionRole.specialty }}</text>
-            <view v-if="session.context" class="stack reading-reference">
-              <text class="gold small">本次引用 · {{ session.context.object || '本次体验' }}</text>
-              <NavLink class="link" :to="attachedTarget(session.context)">{{ session.context.title }}</NavLink>
-              <text class="muted small">{{ session.context.provenance }}</text>
+            <view v-if="session.reportId || session.context" class="chat-reference">
+              <text class="gold small">{{ session.reportId ? '已引用报告' : '已引用原记录' }}</text>
+              <NavLink v-if="session.reportId" class="link" :to="destination('ai', 'report', { id: session.reportId })">查看原报告</NavLink>
+              <NavLink v-else-if="session.context" class="link" :to="attachedTarget(session.context)">查看原记录</NavLink>
             </view>
-            <button v-if="session.online && session.readingId && !resultHistory" class="link" :disabled="chatBusy" @tap="detachReference">移除当前引用</button>
-            <SelectField v-if="session.online && !resultHistory" hide-label label="选择另一份已保存的结果" display="换一份记录开新会话"
+            <button v-if="session.online && (session.readingId || session.reportId) && !resultHistory" class="link" :disabled="chatBusy" @tap="detachReference">移除当前引用</button>
+            <SelectField v-if="session.online && !session.reportId && !resultHistory" hide-label label="选择另一份已保存的结果" display="换一份记录开新会话"
               :options="referenceChoices.map(item => ({value: item.id, label: item.profileName || item.title, description: item.date + ' · ' + item.title}))"
               :empty-text="referenceLoading ? '正在读取你的记录…' : referenceError || '还没有其他可用于这个角色的记录。'" :disabled="chatBusy"
               @open="openReferences" @update:model-value="go(destination('ai', 'new', { source: $event, role: session?.roleId }))">
@@ -1187,7 +1204,8 @@ async function saveTitle(id: string) {
             <NavLink class="link" :to="destination('ai', 'history')">历史对话</NavLink>
             <button class="link" @tap="archiveSession(session)">{{ session.archived ? '恢复会话' : '归档会话' }}</button>
             <button class="link" @tap="removeSession(session.id)">删除会话</button>
-          </view>
+            </view>
+          </scroll-view>
           <view class="panel chat-main">
             <image class="chat-texture" :src="silkTexture" mode="aspectFill" aria-hidden="true" />
             <scroll-view id="chat-transcript" scroll-y class="chat-transcript" :scroll-into-view="scrollTarget" :scroll-top="transcriptTop"
@@ -1250,26 +1268,30 @@ async function saveTitle(id: string) {
               </view>
             </scroll-view>
             <view class="chat-compose">
-              <AllowanceNotice v-if="session.online" class="chat-allowance" kind="ai" :to="allowanceTarget"
-                description="回复成功保存后计 1 次，停止或失败会释放暂占次数。" />
-              <button v-if="!followLatest" class="link chat-latest" aria-live="polite" @tap="jumpToLatest">{{ newReply ? '有新回复，查看最新消息' : '回到最新消息' }}</button>
-              <text v-if="status" class="muted small" role="status">{{ status }}</text>
-              <text v-if="error" class="error">{{ error }}</text>
+              <view class="compose-meta">
+                <text v-if="error || status" class="compose-status small" :class="error ? 'error' : 'muted'" role="status">{{ error || status }}</text>
+                <NavLink v-else-if="!session.archived && !resultHistory && !session.roleSnapshot && !session.readingId && !session.reportId && questionUsesReading(input)"
+                  class="link" :to="destination('account', 'records')">到原结果解读这次体验</NavLink>
+                <NavLink v-else-if="session.online" class="link chat-allowance" :to="allowanceTarget">额度明细</NavLink>
+                <button v-if="!followLatest" class="link chat-latest" aria-live="polite" @tap="jumpToLatest">{{ newReply ? '查看新回复' : '回到最新消息' }}</button>
+              </view>
               <view v-if="session.archived" class="actions">
                 <text class="muted small">会话已归档</text>
                 <button class="btn" @tap="archiveSession(session)">恢复并继续</button>
               </view>
               <text v-else-if="session.roleSnapshot" class="notice">这段私有角色对话可以回看。</text>
               <NavLink v-else-if="resultHistory" class="btn primary" :to="destination('ai', 'new', { role: session.roleId })">打开这个角色的普通会话</NavLink>
-              <NavLink v-else-if="!session.readingId && questionUsesReading(input)" class="link" :to="destination('account', 'records')">到原结果解读这次体验</NavLink>
               <view v-if="!session.archived && !resultHistory" class="compose-entry">
                 <textarea v-model="input" class="field area" maxlength="1500" :adjust-position="false"
                   :placeholder="session.messages.length ? '写下想追问的内容' : '写下第一句问题'"
                   :aria-label="session.messages.length ? '写下想追问的内容' : '写下第一句问题'" />
-                <button class="btn primary" role="button" tabindex="0" :disabled="chatBusy || !input.trim()"
-                  @tap="begin(input)" @keydown.enter.prevent="begin(input)" @keydown.space.prevent="begin(input)">发送</button>
+                <button class="btn primary send-button" role="button" tabindex="0"
+                  :disabled="canStopReply ? stopping : chatBusy || !input.trim()"
+                  @tap="submitComposer" @keydown.enter.prevent="submitComposer" @keydown.space.prevent="submitComposer">
+                  <view class="send-mark" :class="{ 'stop-mark': canStopReply }" aria-hidden="true" />
+                  <text>{{ canStopReply ? (stopping ? '正在停止…' : '停止') : '发送' }}</text>
+                </button>
               </view>
-              <button v-if="activeTurn?.attempt || (!session.online && pending)" class="btn stop-turn" :disabled="stopping" @tap="stopRun">{{ stopping ? '正在停止…' : '停止生成' }}</button>
             </view>
           </view>
         </view>
@@ -1290,13 +1312,13 @@ async function saveTitle(id: string) {
         <button class="btn danger" @tap="removeSession(historyMenu.id); historyMenu = undefined">删除</button>
       </view>
     </DetailDialog>
-    <DetailDialog v-if="visibleCitation" :title="visibleCitation.title" :category="citationTarget ? '原始快照依据' : '知识条目'"
+    <DetailDialog v-if="visibleCitation" :title="visibleCitation.title" :category="visibleCitation.report_id ? '报告依据' : citationTarget ? '原始快照依据' : '知识条目'"
       return-label="返回这条消息" @close="closeCitation">
       <view class="stack">
         <text v-if="visibleCitation.excerpt" class="agent-excerpt" selectable>{{ visibleCitation.excerpt }}</text>
         <text class="muted small">{{ readingSource(visibleCitation.source) }}</text>
         <text v-if="visibleCitation.method" class="muted small">{{ visibleCitation.method }}</text>
-        <button v-if="citationTarget && citationAuthorized" class="btn" @tap="openCitationSource">打开原始记录</button>
+        <button v-if="citationTarget && citationAuthorized" class="btn" @tap="openCitationSource">{{ visibleCitation.report_id ? '查看原报告' : '打开原始记录' }}</button>
         <text v-if="citationLoading" class="muted small" role="status">正在核对原始依据…</text>
         <text v-if="citationError" class="muted small" role="status">{{ citationError }}</text>
       </view>
@@ -1336,13 +1358,17 @@ async function saveTitle(id: string) {
   background:
     radial-gradient(ellipse at 24% 18%, #63457957, #21152f00 72%), linear-gradient(140deg, #2b1c38f2, #1d1429a6);
 }
-.chat { height: calc(100vh - var(--shell-header-height) - var(--shell-bottom-inset) - var(--page-return-height, 0px) - 14px); height: calc(100dvh - var(--shell-header-height) - var(--shell-bottom-inset) - var(--page-return-height, 0px) - 14px); min-height: 250px; grid-template-rows: auto minmax(0,1fr); align-items: stretch; }
+.ai-conversation-shell .conversation-content { flex:1; min-height:0; grid-template-rows:minmax(0,1fr); overflow:hidden; }
+.ai-conversation-shell :deep(.page-heading.illustrated-heading) { min-height:58px; margin-bottom:8px; padding:8px 14px; }
+.ai-conversation-shell :deep(.illustrated-heading .page-title) { font-size:clamp(22px,3vw,34px); }
+.ai-conversation-shell :deep(.illustrated-heading .page-ornament) { display:none; }
+.chat { height:100%; min-height:0; grid-template-rows:minmax(0,1fr); align-items:stretch; }
 .chat-heading { grid-column: 1/-1; min-width: 0; display: flex; align-items: center; justify-content: space-between; padding: 10px 0 0; gap: 12px; }
 .chat-heading .panel-head { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .role-portrait { display:grid; align-content:center; padding:10px 4px 10px 12px; }
 .role-open { display:grid; align-content:center; gap:4px; padding:12px; overflow-wrap:anywhere; }
 .role-opening { color:#f1dfbf; }
-.chat.first-chat { grid-template-columns:minmax(0,1fr); width:100%; max-width:760px; margin-inline:auto; }
+.chat.first-chat { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); width:100%; max-width:760px; margin-inline:auto; }
 .chat-heading.first-heading { padding:3px 0 5px; }
 .first-examples { gap:10px; padding:2px 0; }
 .first-examples .response { justify-self:start; }
@@ -1352,49 +1378,58 @@ async function saveTitle(id: string) {
 .first-source .source-caption { min-width:0; min-height:44px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; text-align:left; }
 .first-source .first-action { flex:none; }
 @media (min-width: 768px) {
-  .ai-first-shell :deep(.shell-content) {
+  .ai-conversation-shell :deep(.shell-content) {
     display:flex;
     flex-direction:column;
     min-height:0;
     height:calc(100vh - var(--shell-header-height));
     height:calc(100dvh - var(--shell-header-height));
+    overflow:hidden;
   }
-  .ai-first-shell :deep(.shell-heading) { flex:none; }
-  .ai-first-shell :deep(.site-footer) { display:none; }
-  .ai-first-shell .conversation-content { flex:1; min-height:0; }
-  .chat.first-chat { height:100%; }
+  .ai-conversation-shell :deep(.shell-heading) { flex:none; }
+  .ai-conversation-shell :deep(.site-footer) { display:none; }
 }
-.chat-identity { display:grid; min-width:0; gap:2px; }
-.chat-origin { display:flex; align-items:center; gap:8px; min-width:0; }
-.chat-origin-role { flex:none; }
-.chat-source-name { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.chat-options { min-height: 0; overflow: auto; align-content: start; }
+.chat-options { height:100%; min-height:0; min-width:0; box-sizing:border-box; overflow:hidden; }
+.chat-reference { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; }
 .reading-reference { overflow-wrap:anywhere; }
-.chat-settings-toggle { display: none; }
-.chat-main { display: flex; flex-direction: column; min-height: 0; min-width: 0; gap: 12px; position: relative; overflow: hidden; isolation: isolate; }
+.chat-main { display:grid; grid-template-rows:minmax(0,1fr) auto; min-height:0; min-width:0; gap:8px; position:relative; overflow:hidden; isolation:isolate; }
 .chat-texture { position:absolute; inset:0; width:100%; height:100%; opacity:.12; z-index:-1; pointer-events:none; }
 .chat-role-icon { width:44px; height:44px; color:#fde0a0; background:linear-gradient(135deg,#634a64,#2d1939); }
 .chat-role-diviner { background:linear-gradient(135deg,#765037,#3c223a); }
 .chat-role-astrologer { background:linear-gradient(135deg,#69598a,#2f2040); }
 .chat-role-report { background:linear-gradient(135deg,#776143,#35243c); }
-.chat-transcript { flex: 1; min-height: 0; height: 0; overscroll-behavior: contain; }
-.chat-compose { display:grid; flex:none; min-width:0; gap:6px; border-top:1px solid #725672; padding-top:8px; }
-.compose-entry { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:end; gap:8px; }
-.chat-compose .area { min-height: 0; height: 58px; }
-.chat-latest { justify-self:end; }
-.stop-turn { justify-self: start; }
+.chat-transcript { width:100%; min-height:0; height:100%; overscroll-behavior:contain; }
+/* #ifdef H5 */
+.chat-transcript :deep(.uni-scroll-view) { scrollbar-gutter:stable; }
+/* #endif */
+.chat-compose { --compose-height:56px; --send-width:116px; display:grid; min-width:0; gap:4px; border-top:1px solid #725672; padding-top:4px; }
+.compose-meta { display:flex; align-items:center; height:34px; min-width:0; gap:8px; overflow:hidden; }
+.compose-meta .link { height:auto; min-height:32px; flex:none; }
+.compose-status { min-width:0; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; line-height:16px; }
+.chat-latest { margin-left:auto; }
+.compose-entry { display:grid; grid-template-columns:minmax(0,1fr) var(--send-width); align-items:stretch; gap:8px; }
+.chat-compose .area, .chat-compose .send-button { box-sizing:border-box; height:var(--compose-height); min-height:var(--compose-height); }
+.chat-compose .area { width:100%; padding:8px 10px; line-height:20px; }
+.chat-compose .send-button { margin:0; width:100%; display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:0 7px; white-space:nowrap; }
+.send-mark { position:relative; flex:none; width:22px; height:22px; border:1px solid #78573c; border-radius:6px; background:linear-gradient(145deg,#5c405b,#30203a); color:#ffe6a6; box-shadow:inset 0 1px 0 #fff1,0 1px 2px #23142950; }
+.send-mark::before, .send-mark::after { content:''; position:absolute; }
+.send-mark::before { width:8px; height:8px; border-top:1.5px solid currentColor; border-right:1.5px solid currentColor; top:5px; right:5px; }
+.send-mark::after { background:currentColor; width:12px; height:1.5px; left:4px; top:10px; transform:rotate(-45deg); }
+.stop-mark::before { inset:6px; width:auto; height:auto; border:0; border-radius:1px; background:currentColor; }
+.stop-mark::after { display:none; }
 @media (max-width: 767px) {
   .chat { height: 100%; min-height: 0; gap: 4px; }
-  .chat-settings-toggle { display: block; flex-shrink: 0; }
-  .chat-options { display: none; max-height: 28vh; }
-  .chat-options.open { display: grid; }
+  .chat-options { display:none; }
+  .chat-options.open { display:block; height: min(28vh, 200px); }
   .chat-main { padding: 12px; }
   .first-chat .chat-main { gap:6px; }
+  .chat-compose { --send-width:108px; }
+  .chat-compose .send-button { font-size:13px; }
   .keyboard-open .first-source { display:none; }
   .keyboard-open .chat-options.open,
   .keyboard-open .chat-allowance { display: none; }
   .keyboard-open .chat-main { gap: 4px; padding: 8px; }
-  .keyboard-open .chat-compose .area { height: 46px; }
+  .keyboard-open .chat-compose { --compose-height:46px; }
 }
 .message-pair {
   margin: 4px 0;
@@ -1433,7 +1468,7 @@ async function saveTitle(id: string) {
 @media (max-width:767px) {
   .mobile-role-picker { display:block; }
   .chat .chat-heading { display:none; }
-  .chat { grid-template-rows:minmax(0,1fr); padding-top:3px; }
+  .chat, .chat.first-chat { grid-template-rows:minmax(0,1fr); padding-top:3px; }
   .chat .chat-main { grid-row:1; }
   .chat.settings-open { grid-template-rows:auto minmax(0,1fr); }
   .chat.settings-open .chat-main { grid-row:2; }

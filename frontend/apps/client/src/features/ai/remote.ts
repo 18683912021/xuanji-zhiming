@@ -10,6 +10,7 @@ interface ApiConversation {
   role: string
   title: string
   reading_id: string | null
+  report_id?: string | null
   dream_context?: DreamContext | null
   updated_at: string
   latest_message?: string | null
@@ -32,6 +33,7 @@ interface ApiTurn {
   updated_at?: string
   task: 'general' | 'reading'
   reference_reading_id?: string | null
+  reference_report_id?: string | null
 }
 
 const fallbackKinds: Record<string, string[]> = {
@@ -71,6 +73,7 @@ function fromApi(value: ApiConversation, messages: Message[] = []): Session {
     title: value.title, context: readingContext(value.reading_id || undefined),
     messages, updated: value.updated_at, latestMessage: value.latest_message || undefined, online: true, archived: value.archived,
     readingId: value.reading_id || undefined,
+    reportId: value.report_id || undefined,
     dreamSourceRemoved: value.role === 'dream' && !!value.dream_context && !value.reading_id,
   }
 }
@@ -82,10 +85,12 @@ function setSession(value: Session) {
 
 function mapTurn(value: ApiTurn): Message {
   const citations = value.reply?.citations
-  const context = citations?.map((citation) => readingContext(citation.reading_id || citation.id)).find(Boolean)
+  const context = citations?.filter(citation => !citation.report_id)
+    .map(citation => readingContext(citation.reading_id || citation.id)).find(Boolean)
   return {
     id: value.client_message_id, question: value.question,
     status: value.status, attempt: value.attempt_id, serverId: value.id, errorCode: value.error_code, referenceId: value.reference_reading_id,
+    referenceReportId: value.reference_report_id,
     answer: value.reply?.text, partial: value.partial_text, lastSeq: value.last_seq, citations, context, remote: true, task: value.task, updated: value.updated_at,
     points: value.reply?.points, followUp: value.reply?.follow_up, needsInput: value.reply?.needs_input,
   }
@@ -168,17 +173,17 @@ export function acceptOfficialRoom(id: string, role: Role, reply: Message) {
     updated: reply.updated || new Date().toISOString() })
 }
 
-export async function newRemoteSession(role: Role, readingId?: string, dreamContext?: DreamContext, key?: string) {
+export async function newRemoteSession(role: Role, readingId?: string, dreamContext?: DreamContext, key?: string, reportId?: string) {
   const owner = identity.value?.id
   const item = await api<ApiConversation>('/ai/conversations', {
     method: 'POST', key, body: {
       role: role.domain || role.id, private_role_id: role.privateRole ? role.id : undefined,
       private_role_version: role.privateRole ? role.version : undefined,
-      reading_id: readingId, dream_context: dreamContext, title: readingContext(readingId)?.title,
+      reading_id: readingId, report_id: reportId, dream_context: dreamContext, title: readingContext(readingId)?.title,
     },
   })
   if (identity.value?.id !== owner) throw new ApiError(401, 'session_changed', '登录状态已变更，请重新打开会话。')
-  return setSession(fromApi(item))
+  return setSession(fromApi(item, sessions.state.value.find(existing => existing.id === item.id)?.messages))
 }
 
 export async function updateRemoteSession(item: Session, change: { reading_id?: string | null; title?: string; archived?: boolean }) {
@@ -209,6 +214,7 @@ export function sendRemoteTurn(
   return streamPost<ApiTurn | WireDelta>(path, {
     client_message_id: message.id, text: message.question, task: message.task || 'general',
     reference_reading_id: message.task === 'reading' && 'readingId' in session ? message.referenceId ?? session.readingId ?? null : undefined,
+    reference_report_id: message.task === 'reading' && 'reportId' in session ? message.referenceReportId ?? session.reportId ?? null : undefined,
     retry: !resume && Boolean(message.remote), stream_version: 1, after_seq: resume?.seq, resume_attempt: resume?.attempt,
   }, (event, wire) => {
     if (ended || identity.value?.id !== owner || wire.client_message_id !== message.id

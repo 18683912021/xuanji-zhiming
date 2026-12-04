@@ -1,41 +1,19 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { cards, tarotImage } from './tarot'
-// #ifdef MP-WEIXIN
-import { useMiniArtwork } from '../../shared/miniArtwork'
-// #endif
 
 defineOptions({ options: { virtualHost: true } })
 
 const props = defineProps<{ index?: number; reversed?: boolean; lazy?: boolean; decorative?: boolean; localDeck?: boolean }>()
 const emit = defineEmits<{ ready: [] }>()
-const originalSrc = computed(() => tarotImage(props.index, props.localDeck))
-let src = originalSrc
-// #ifdef MP-WEIXIN
-const tryLocalDeck = ref(false)
-const useLocalDeck = computed(() => !props.localDeck && props.index !== undefined && (tryLocalDeck.value || !originalSrc.value))
-const localArt = useMiniArtwork(() => useLocalDeck.value ? tarotImage(props.index, true) : '')
-src = computed(() => useLocalDeck.value ? localArt.value : originalSrc.value)
-// #endif
+const src = computed(() => tarotImage(props.index, props.localDeck))
 const label = computed(() => props.index === undefined
   ? '塔罗牌背'
   : (cards[props.index]?.[0] || '塔罗牌面') + ' · ' + (props.reversed ? '逆位' : '正位'))
 const failed = ref(false)
-watch(() => [props.index, props.localDeck], () => {
-  failed.value = false
-  // #ifdef MP-WEIXIN
-  tryLocalDeck.value = false
-  // #endif
-})
+watch(src, () => { failed.value = false })
 
 function imageFailed() {
-  // #ifdef MP-WEIXIN
-  if (!props.localDeck && !useLocalDeck.value && props.index !== undefined && cards[props.index]) {
-    tryLocalDeck.value = true
-    emit('ready')
-    return
-  }
-  // #endif
   failed.value = true
   emit('ready')
 }
@@ -61,7 +39,6 @@ function imageFailed() {
       :src="src"
       alt="" aria-hidden="true"
       :lazy-load="lazy"
-      :webp="src.endsWith('.webp')"
       mode="aspectFit"
       @load="emit('ready')"
       @error="imageFailed"

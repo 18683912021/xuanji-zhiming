@@ -22,7 +22,7 @@ import { dateKey, offsetDate, parseDate } from '../../shared/storage'
 const props = defineProps<{ query: Query; currentScroll: () => number }>()
 let groupArt = '/static/h5/mansions/mansion-four.webp'
 // #ifdef MP-WEIXIN
-groupArt = '/pages/charts/static/mansion-four.webp'
+groupArt = '/pages/charts/static/mansion-four.jpg'
 // #endif
 const modes = [
   { id: 'natal', label: '本命星宿' }, { id: 'day', label: '值日星宿' }, { id: 'pair', label: '星宿关系' },

@@ -5,6 +5,9 @@ import ActionDock from '../../components/ActionDock.vue'
 import AppIcon from '../../components/AppIcon.vue'
 import DetailDialog from '../../components/DetailDialog.vue'
 import NavLink from '../../components/NavLink.vue'
+// #ifdef MP-WEIXIN
+import WechatReportPurchase from './WechatReportPurchase.vue'
+// #endif
 import { apiMessage, identity, live, restoreIdentity } from '../../shared/api'
 import { silkTexture } from '../../shared/artwork'
 import { confirmAction, destination, toast, urlFor, type Query } from '../../shared/navigation'
@@ -217,12 +220,16 @@ defineExpose({ refresh:load, sharePath })
               </view>
             </view>
             <text class="muted small">结果保存后扣除次数。停止或失败会释放生成中暂占的额度。</text>
+            <text v-if="benefits.polish_credits" class="gold small">已购报告精修可用 {{ benefits.polish_credits }} 次</text>
             <text v-if="!benefits.ai_available" class="muted small">模型服务暂不可用，可继续阅读历史和基础报告。</text>
             <view v-if="!returnTask" class="actions">
               <NavLink class="btn" :to="destination('ai')">AI 对话</NavLink>
               <NavLink class="btn" :to="destination('ai','my-reports')">生成报告</NavLink>
             </view>
           </view>
+          <!-- #ifdef MP-WEIXIN -->
+          <WechatReportPurchase :offer="benefits.wechat_report_offer" />
+          <!-- #endif -->
           <view class="panel stack benefit-card">
             <view class="section-heading"><text class="section-title">会员试用</text>
               <text class="gold small">{{ {unused:'未领取',active:'试用中',expired:'已到期'}[benefits.trial.status] }}</text></view>

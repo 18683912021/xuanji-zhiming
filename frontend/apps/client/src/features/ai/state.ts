@@ -110,6 +110,7 @@ export interface Message {
   updated?: string
   task?: 'general' | 'reading'
   referenceId?: string | null
+  referenceReportId?: string | null
   citations?: Citation[]
   points?: { text: string; source_ids: string[] }[]
   followUp?: string | null
@@ -121,6 +122,7 @@ export interface Citation {
   source: string
   version: string
   reading_id?: string | null
+  report_id?: string | null
   pointer?: string | null
   excerpt?: string | null
   method?: string | null
@@ -138,6 +140,7 @@ export interface Session {
   online?: boolean
   archived?: boolean
   readingId?: string
+  reportId?: string
   dreamSourceRemoved?: boolean
   hasOlder?: boolean
 }

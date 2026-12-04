@@ -16,8 +16,8 @@ import LunarBirthField from './LunarBirthField.vue'
 import ChartPlaceField from '../charts/ChartPlaceField.vue'
 import { chartBirth, chartSite, type ChartSite } from '../charts/chartBirth'
 import { profileGender } from './state'
-import { account, clearDemoAccount, defaultProfile, deleteBirthProfile, fetchBirthProfile, logoutAccount, makeDefaultBirthProfile, preferences, profiles, refreshBirthProfiles, saveBirthProfile, updateAccount, type BirthProfile } from './state'
-import { api, ApiError, apiMessage, authStatus, identity as signedIdentity, live, restoreIdentity } from '../../shared/api'
+import { account, defaultProfile, deleteBirthProfile, fetchBirthProfile, makeDefaultBirthProfile, preferences, profiles, refreshBirthProfiles, saveBirthProfile, updateAccount, type BirthProfile } from './state'
+import { api, ApiError, apiMessage, authStatus, identity as signedIdentity, live, restoreIdentity, signOut } from '../../shared/api'
 import { BEIJING_TIME_ZONE, birthPurpose, birthTimezoneLabel, clockOccurrences, profileTimeLabel } from './birth'
 import { calculateBazi, lunarDateToSolar, lunarMonthsIn, solarDateToLunar } from '../charts/bazi'
 import { studyQuery } from '../charts/study'
@@ -371,19 +371,11 @@ async function removeProfile(item: BirthProfile) {
 }
 async function logout() {
   try {
-    const current = account.state.value
-    if (!live && current) uni.setStorageSync('xuanji:client:last-account', current)
-    await logoutAccount()
+    await signOut()
     go(destination('account'), 'replace')
   } catch (cause) {
     toast(apiMessage(cause))
   }
-}
-function deactivate() {
-  confirmAction('注销体验账号', '移除本机体验登录信息。', () => {
-    clearDemoAccount()
-    go(destination('account'), 'replace')
-  })
 }
 async function saveAccount() {
   if (!edit.value || !edit.value.nickname.trim() || cardSaving.value) return
@@ -411,7 +403,7 @@ async function saveAccount() {
           <text v-else class="muted">{{ live ? '游客可回看当前会话的体验，登录后查看账号记录。' : '当前为本机体验，记录保存在这台设备。' }}</text>
         </view>
         <NavLink v-if="account.state.value" class="btn" :to="destination('account', 'public-edit')">编辑公开资料</NavLink>
-        <NavLink v-else class="btn primary" :to="destination('login')">{{ live ? '登录或注册' : '体验登录' }}</NavLink>
+        <NavLink v-else class="btn primary" :to="destination('login')">登录或注册</NavLink>
       </view>
       <view v-if="account.state.value" class="panel stack account-reports">
         <text class="panel-head">我的报告</text>
@@ -716,10 +708,7 @@ async function saveAccount() {
             @click="rememberHelp('help-records')" @tap="rememberHelp('help-records')">找回记录</NavLink>
           <NavLink id="help-privacy" class="link" :to="destination('account', 'help', { topic: 'privacy' })"
             @click="rememberHelp('help-privacy')" @tap="rememberHelp('help-privacy')">隐私与分享说明</NavLink>
-          <view v-if="account.state.value" class="actions"
-            ><button class="btn" @tap="logout">退出登录</button
-            ><button v-if="!live" class="btn danger" @tap="deactivate">注销体验账号</button></view
-          >
+          <view v-if="account.state.value" class="actions"><button class="btn" @tap="logout">退出登录</button></view>
           <text v-if="account.state.value" class="muted small">退出仅结束当前设备的登录，已保存的内容可在重新登录后查看。</text>
           <NavLink class="link" :to="destination('account', 'support')">联系客服与使用反馈</NavLink>
           <NavLink v-if="live && account.state.value" class="link" :to="destination('account', 'support', { privacy: '1' })">申请注销账号</NavLink>

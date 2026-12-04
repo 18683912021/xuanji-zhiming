@@ -812,7 +812,10 @@ async def polish_report(report_id: UUID, request: Request, db: DbSession, accoun
     same_source = item is not None and item.reading_id == source_id
     outcome = "report_not_found" if item is None else "report_source_missing"
     if not await settle(db, account.id, "ai", operation, attempt, delivered=same_source, outcome=outcome):
+        quota = await entry_for(db, account.id, "ai", operation)
         await db.commit()
+        if quota is not None and quota.attempt_id == attempt and quota.outcome == "report_credit_refunded":
+            raise ApiError(409, "report_credit_refunded", "本次精修所用的次数已退款，原报告仍可阅读。")
         if not same_source:
             raise ApiError(409, outcome, "报告或原始资料已移除，未消耗 AI 额度。")
         raise ApiError(503, "report_polish_timeout", "本次 AI 阅读提示未能保存，请稍后重试。")

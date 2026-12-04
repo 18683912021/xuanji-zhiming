@@ -9,6 +9,11 @@ interface Quota {
   pending: number
   remaining: number
 }
+export interface WechatReportOffer {
+  title: string
+  price_fen: number
+  ios_enabled: boolean
+}
 export interface Benefits {
   day: string
   timezone: string
@@ -19,6 +24,8 @@ export interface Benefits {
   balance: number
   ai_available: boolean
   payment_enabled: boolean
+  wechat_report_offer?: WechatReportOffer | null
+  polish_credits?: number
   trial: {
     available: boolean
     status: 'unused' | 'active' | 'expired'
@@ -95,6 +102,11 @@ export function quotaStatus(summary: Benefits | undefined, kind: QuotaKind): Quo
   if (!summary) return
   const { remaining, used, limit } = summary.quotas[kind]
   return summary.quota_states?.[kind] || (remaining ? 'available' : used >= limit ? 'exhausted' : 'all_reserved')
+}
+
+export function reportPolishQuotaBlocked(summary: Benefits | undefined) {
+  const state = quotaStatus(summary, 'ai')
+  return state === 'all_reserved' || state === 'exhausted' && !(summary?.polish_credits ?? 0)
 }
 
 export const benefitPageSize = 20

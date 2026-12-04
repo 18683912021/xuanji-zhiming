@@ -68,11 +68,12 @@ function turnGallery(step: number) {
   gallery.value = (gallery.value + step + total) % total
 }
 function artwork(name: string) {
-  let root = '/static/h5/shop/'
   // #ifdef MP-WEIXIN
-  root = '/pages/commerce/static/'
+  return '/pages/commerce/static/shop-' + name + '.jpg'
   // #endif
-  return root + 'shop-' + name + '.webp'
+  // #ifdef H5
+  return '/static/h5/shop/shop-' + name + '.webp'
+  // #endif
 }
 function orderArtwork(item: DemoOrder) { return item.artwork ? artwork(item.artwork) : undefined }
 function changeFavorite() {

@@ -193,6 +193,14 @@ onShareAppMessage(() => {
           :key="[view, query.id, query.draft, identity?.id].join(':')" :view="view" :query="query" :demo="demo" :active="showing && !pending"
           @access-changed="refresh" />
       </template>
+      <view v-else-if="view === 'payment'" class="panel stack task-notice">
+        <text class="panel-head">报告精修</text>
+        <text>在微信小程序的体验权益页查看购买开放状态、价格和订单。微信确认到账后，已购次数随账号同步。</text>
+        <view class="actions">
+          <NavLink v-if="access.benefits" class="btn primary" :to="destination('commerce', 'member', context)">查看体验权益</NavLink>
+          <button v-if="paymentFrom || origin || shopReturn" class="btn" @tap="headerAction">{{ returnLabel }}</button>
+        </view>
+      </view>
       <view v-else class="panel stack task-notice">
         <text class="panel-head">{{ failed && gated ? '暂时无法核对开放状态'
           : activityCatalog ? '当前没有开放的商城活动'

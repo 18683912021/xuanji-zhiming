@@ -4,7 +4,7 @@ import NavLink from '../../components/NavLink.vue'
 import type { Destination } from '../../shared/navigation'
 import { beijingTime, benefits, benefitsIssue, quotaStatus, refreshBenefits } from './benefits'
 
-const props = defineProps<{ kind: 'ai' | 'report'; to: Destination; description: string }>()
+const props = defineProps<{ kind: 'ai' | 'report'; to: Destination; description: string; reportPolish?: boolean }>()
 const label = computed(() => props.kind === 'ai' ? 'AI' : '报告')
 const quota = computed(() => benefits.value?.quotas[props.kind])
 const state = computed(() => quotaStatus(benefits.value, props.kind))
@@ -17,6 +17,7 @@ const state = computed(() => quotaStatus(benefits.value, props.kind))
       <text class="gold small" role="status">{{ quota.remaining ? `今日${label}可用 ${quota.remaining} / ${quota.limit} 次`
         : state === 'exhausted' ? `今日${label}额度已用完` : `剩余${label}次数正在暂占` }}</text>
       <text v-if="quota.pending" class="muted small">生成中暂占 {{ quota.pending }} 次</text>
+      <text v-if="reportPolish && benefits?.polish_credits" class="gold small">已购精修可用 {{ benefits.polish_credits }} 次</text>
       <text class="muted small">北京时间 {{ beijingTime(benefits?.reset_at) }} 恢复</text>
     </template>
     <text class="muted small">{{ description }}</text>
