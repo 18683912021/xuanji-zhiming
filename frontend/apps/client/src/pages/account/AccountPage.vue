@@ -98,6 +98,7 @@ const resultScene = computed(() => {
 <template>
   <AppShell
     section="account" :pinned-actions="view === 'profile-edit'"
+    :class="{ 'settings-shell': view === 'settings' }"
     :back-label="returnLabel" :back-action="chartReturn ? () => returnFromProfileEditor(query) : managedReturn ? () => returnToAccountProfiles(query) : undefined"
     :back-to="chartReturn || managedReturn || eventReturn || resultParent || (view === 'share' ? destination('home') : destination('account', view === 'support' && query.from === 'mine' ? undefined : parentView))"
     :heading-scene="['profiles','public-edit','records','favorites','journal','journal-entry','journal-edit'].includes(view) ? 'paper' : undefined"
@@ -116,4 +117,9 @@ const resultScene = computed(() => {
 
 <style scoped>
 .saved-scene { height:100%; background:#160f20; opacity:.42; }
+.settings-shell :deep(.shell-heading), .settings-shell :deep(.site-footer) { max-width: 820px; }
+@media (min-width: 768px) {
+  .settings-shell :deep(.page-heading) { min-height: 0; padding: 11px 0 18px; }
+  .settings-shell :deep(.page-ornament) { width: 54px; height: 54px; }
+}
 </style>

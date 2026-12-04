@@ -2,6 +2,7 @@
 import { entryNumber } from '../../shared/readingText'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import NavLink from '../../components/NavLink.vue'
+import QuestionInput from '../../components/QuestionInput.vue'
 import SelectField from '../../components/SelectField.vue'
 import { accountStore, apiMessage, identity, live, requireVisitor, restoreIdentity } from '../../shared/api'
 import { confirmAction, destination, go } from '../../shared/navigation'
@@ -21,7 +22,6 @@ const props = defineProps<{ concernId?: string; topic?: string; restart?: boolea
 const concern = findConcern(props.concernId)
 const topic = ref<OracleTopic>(oracleTopic(props.topic, props.concernId))
 const question = ref('')
-const detailsOpen = ref(false)
 const record = ref<Reading>()
 const selected = ref<Reading>()
 const localId = accountStore<string>('oracle-result', '')
@@ -211,7 +211,7 @@ async function save() {
         </view>
         <view class="oracle-result"><view id="oracle-result-anchor" class="page-scroll-anchor" aria-hidden="true" /><CastReading :key="record.id" :reading="record" question-at-side>
           <NavLink class="btn primary" :to="destination('account', 'result', { ...castContext, id: record.id })">查看本次记录</NavLink>
-          <NavLink class="link" :to="historyTarget">问签历史</NavLink>
+          <NavLink class="btn" :to="historyTarget">问签历史</NavLink>
         </CastReading></view>
       </view>
     </template>
@@ -230,26 +230,18 @@ async function save() {
             @tap="draw()" @keydown.enter.prevent="draw()" @keydown.space.prevent="draw()">
             {{ pending ? '正在读取…' : error ? '重试本次抽签' : attempt?.readingId ? '查看上次签文' : attempt ? '继续本次抽签' : '抽一支签' }}
           </button>
-          <button v-if="!attempt && !busy" class="btn" :disabled="!ready" @tap="draw(true)">快速出签</button>
-          <NavLink v-if="!busy" class="link" :to="historyTarget">问签历史</NavLink>
-          <button v-if="attempt && !busy" class="link" @tap="restart">另起一签</button>
+          <view v-if="!busy" class="actions oracle-secondary">
+            <button v-if="!attempt" class="btn" :disabled="!ready" @tap="draw(true)">快速出签</button>
+            <button v-else class="btn" @tap="restart">另起一签</button>
+            <NavLink class="btn" :to="historyTarget">问签历史</NavLink>
+          </view>
           <text v-if="!live" class="muted small">本机示例</text>
         </view>
       </view>
       <view v-if="!attempt" class="panel stack oracle-setup">
         <SelectField :model-value="topic" label="抽签主题" :options="[...oracleTopics]"
           @update:model-value="!busy && (topic = oracleTopic($event))" />
-        <button hover-class="brand-text-press" class="link" :aria-expanded="detailsOpen" @tap="detailsOpen = !detailsOpen">
-          {{ detailsOpen ? '收起问题' : '写下问题（可选）' }}
-        </button>
-        <template v-if="detailsOpen">
-          <view>
-            <text class="field-label">想问的事（可选）</text>
-            <textarea v-model="question" class="field area" aria-label="想问的事" maxlength="160" :disabled="busy"
-              :placeholder="concern?.question || '也可以把问题留在心里'" />
-          </view>
-          <text class="muted small">问题保存在自己的体验记录里。</text>
-        </template>
+        <QuestionInput v-model="question" :disabled="busy" :placeholder="concern?.question || '也可以把问题留在心里'" />
       </view>
     </view>
   </view>
@@ -267,7 +259,8 @@ async function save() {
 .stage-halo { position: absolute; top: 13%; left: 50%; width: min(80%, 310px); aspect-ratio: 1; border-radius: 50%; border: 1px solid #dfb47744; box-shadow: inset 0 0 0 7px #e6b57612, 0 0 26px #d9935920; transform: translateX(-50%); z-index: -1; }
 .oracle-object { display: grid; justify-items: center; margin: 0; width: min(100%, 244px); height: 258px; align-items:center; background: transparent; border: 0; transform-origin: center 72%; }
 .stage-copy { width: min(100%, 240px); text-align: center; gap: 8px; }
-.stage-copy .btn { width: 100%; }
+.stage-copy > .btn { width: 100%; }
+.oracle-secondary { justify-content: center; }
 @media (max-width: 767px) {
   .oracle-workspace, .oracle-result-layout { grid-template-columns: 1fr; }
   .oracle-stage { grid-column: 1; min-height: 0; padding: 12px; gap: 7px; }

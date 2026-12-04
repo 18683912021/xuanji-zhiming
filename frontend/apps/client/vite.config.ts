@@ -4,6 +4,7 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { searchForWorkspaceRoot, defineConfig, loadEnv, type Plugin, type UserConfig } from 'vite'
 import uni from '@dcloudio/vite-plugin-uni'
+import { webPagePaths } from './src/shared/webRoutes'
 
 const proxy = { '/api': 'http://127.0.0.1:8000' }
 const sharedAssets = fileURLToPath(new URL('../../assets', import.meta.url))
@@ -37,14 +38,20 @@ const webTarotAssets: Plugin = {
   },
 }
 
-const preloadRouteComponents: Plugin = {
-  name: 'xuanji:preload-route-components',
+const webRoutes: Plugin = {
+  name: 'xuanji:web-routes',
   enforce: 'post',
   transform(code, id) {
     if (!id.split('?', 1)[0]!.endsWith('/pages-json-js')) return
     // uni.preloadPage calls this record's loader. Resolve Vue's async wrapper as well as the module,
     // so redirectTo and reLaunch can mount it immediately after removing the old page.
-    const resolved = code.replace(/^(\s*loader:\s*)(\w+)Loader,/gm, '$1$2.__asyncLoader,')
+    const resolved = code
+      .replace(/^([ \t]*)path:'(\/pages\/[^']+)',/gm, (record, indent: string, nativePath: string) => {
+        const publicPath = webPagePaths[nativePath]
+        return publicPath ? indent + 'path:' + JSON.stringify(publicPath) + ',\n'
+          + indent + 'alias:' + JSON.stringify(nativePath) + ',' : record
+      })
+      .replace(/^(\s*loader:\s*)(\w+)Loader,/gm, '$1$2.__asyncLoader,')
     if (resolved !== code) return { code: resolved, map: null }
   },
 }
@@ -67,9 +74,9 @@ export default defineConfig(({ mode }): UserConfig => {
   const miniProgram = process.env.UNI_PLATFORM === 'mp-weixin'
   const platformPlugins = miniProgram
     ? [wechatProjectAppId(loadEnv(mode, fileURLToPath(new URL('.', import.meta.url)), 'WECHAT_APP_ID').WECHAT_APP_ID?.trim())]
-    : [webTarotAssets]
+    : [webRoutes, webTarotAssets]
   return {
-    plugins: [uni(), preloadRouteComponents, ...platformPlugins],
+    plugins: [uni(), ...platformPlugins],
     define: miniProgram ? {} : { __TAROT_DECK_REVISION__: JSON.stringify(tarotDeckRevision()) },
     publicDir: miniProgram ? false : sharedAssets,
     server: { proxy, fs: { allow: [searchForWorkspaceRoot(process.cwd()),

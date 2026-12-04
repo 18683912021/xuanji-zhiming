@@ -391,10 +391,12 @@ export async function updateCredentials(fields: { username?: string; password?: 
   setIdentity(result)
 }
 
-export async function bindEmail(email: string, code: string, currentPassword: string, change = false) {
+export async function bindEmail(email: string, code: string, currentPassword?: string, change = false, withWechat = false) {
   const revision = sessionRevision
+  const wechat = withWechat ? await wechatCode() : undefined
+  if (revision !== sessionRevision) throw new ApiError(409, 'account_changed', '账号已切换，请重新验证邮箱。')
   const value = await api<Identity>('/auth/email/bind', {
-    method: 'POST', body: { email, code, current_password: currentPassword, replace_existing: change || undefined },
+    method: 'POST', body: { email, code, current_password: currentPassword, wechat_code: wechat, replace_existing: change || undefined },
   })
   if (revision === sessionRevision) identity.value = value
 }

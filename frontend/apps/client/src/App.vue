@@ -34,10 +34,10 @@ onHide(() => {
 onLaunch(async (launch) => {
   let entry = launch?.path || ''
   // #ifdef H5
-  entry = window.location.hash.slice(1).split('?')[0] || entry
+  entry = window.location.pathname
   // #endif
   void refreshZodiac().catch(() => undefined)
-  if (entry.replace(/^\//, '') === 'pages/ai/index') {
+  if (['ai', 'pages/ai/index'].includes(entry.replace(/^\//, ''))) {
     deferAccountRefresh()
     void restoreIdentity().then(() => refreshCalendarEvents()).catch(() => undefined)
     return

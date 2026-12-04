@@ -107,7 +107,7 @@ export function chartAfterProfile(query: Query, id?: string) {
 export function syncProfileLocation(target: Destination) {
   // #ifdef H5
   const url = urlFor(target)
-  const current = new URL(location.hash.slice(1) || '/', location.origin)
+  const current = new URL(location.href)
   if (current.pathname === url.split('?')[0] && current.searchParams.get('view') === target.view) {
     getApp().$router.options.history.replace(url)
   }

@@ -129,7 +129,14 @@ class BindEmailCodeInput(EmailInput):
 
 class BindEmailInput(BindEmailCodeInput):
     code: Code
-    current_password: CurrentPassword
+    current_password: CurrentPassword | None = None
+    wechat_code: WeChatCode | None = None
+
+    @model_validator(mode="after")
+    def validate_proof(self) -> "BindEmailInput":
+        if (self.current_password is None) == (self.wechat_code is None):
+            raise ValueError("请选择一种身份验证方式。")
+        return self
 
 
 class WeChatInput(BaseModel):
@@ -158,14 +165,22 @@ async def send_reset_code(payload: EmailInput, request: Request, db: DbSession) 
 
 @router.post("/email/code")
 async def send_bind_code(
-    payload: BindEmailCodeInput, request: Request, db: DbSession, member: Member
+    payload: BindEmailCodeInput, request: Request, db: DbSession, current: Identity
 ) -> dict:
+    session, account = current
+    settings = request.app.state.settings
     email = payload.email.casefold()
-    require_email_change(member, email, payload.replace_existing)
+    require_email_change(
+        account, email, payload.replace_existing,
+        passwordless_allowed=bool(
+            session.transport == "bearer" and account.wechat_open_id
+            and settings.wechat_login_enabled and account.wechat_app_id == settings.wechat_app_id
+        ),
+    )
     exists = await db.scalar(select(Account.id).where(Account.email == email)) is not None
     if exists:
         raise ApiError(409, "email_in_use", "此邮箱已绑定其他账号。")
-    await issue_code(db, request.app.state.settings, email, "bind_email", True, owner=member.id)
+    await issue_code(db, settings, email, "bind_email", True, owner=account.id)
     return {"cooldown": COOLDOWN, "expires_in": 300}
 
 
@@ -301,26 +316,40 @@ async def update_credentials(
         raise ApiError(409, "username_in_use", "该用户名已被使用，请换一个。") from error
 
 
-def require_email_change(account: Account, email: str, replace_existing: bool):
+def require_email_change(
+    account: Account, email: str, replace_existing: bool, *, passwordless_allowed: bool = False
+):
+    if account.is_guest:
+        raise ApiError(403, "account_required", "请先登录账号。")
     if account.email is not None and (not replace_existing or account.email == email):
         raise ApiError(409, "email_already_bound", "当前账号已绑定邮箱。")
-    if account.password_hash is None:
+    if account.password_hash is None and not passwordless_allowed:
         raise ApiError(409, "password_required", "请先设置登录密码。")
 
 
 @router.post("/email/bind")
 async def bind_email(
-    payload: BindEmailInput, request: Request, db: DbSession, member: Member
+    payload: BindEmailInput, request: Request, db: DbSession, current: Identity
 ) -> AccountOut:
+    session, member = current
+    settings = request.app.state.settings
+    open_id = None
+    if payload.wechat_code is not None:
+        if session.transport != "bearer" or not member.wechat_open_id:
+            raise ApiError(403, "wechat_required", "请在小程序使用已绑定的微信验证。")
+        open_id = await wechat.exchange_code(settings, payload.wechat_code)
     account = await db.get(Account, member.id, with_for_update=True, populate_existing=True)
     if account is None:
         raise ApiError(401, "session_expired", "当前会话已失效，请重新登录。")
     email = payload.email.casefold()
-    require_email_change(account, email, payload.replace_existing)
-    await verify_account_password(db, account, payload.current_password)
-    await consume_code(
-        db, request.app.state.settings, email, "bind_email", payload.code, owner=account.id
-    )
+    require_email_change(account, email, payload.replace_existing, passwordless_allowed=open_id is not None)
+    if open_id is not None:
+        if account.wechat_app_id != settings.wechat_app_id or account.wechat_open_id != open_id:
+            raise ApiError(403, "wechat_identity_mismatch", "请使用与当前账号绑定的微信授权。")
+    else:
+        assert payload.current_password is not None
+        await verify_account_password(db, account, payload.current_password)
+    await consume_code(db, settings, email, "bind_email", payload.code, owner=account.id)
     account.email = email
     try:
         await db.commit()

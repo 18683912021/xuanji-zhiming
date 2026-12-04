@@ -1,4 +1,5 @@
 import { shallowRef } from 'vue'
+import { webPagePath } from './webRoutes'
 // #ifdef H5
 import { dismissCurrentModal, releaseModalHistory } from './modalHistory'
 // #endif
@@ -70,12 +71,37 @@ export function decodeRouteValue(value?: string) {
   try { return decodeURIComponent(value) } catch { return value }
 }
 
-export function urlFor(target: Destination) {
+function nativePagePath(target: Destination) {
+  return target.section === 'chartTab' ? '/pages/tabs/charts' : '/pages/' + target.section + '/index'
+}
+
+function routeUrl(target: Destination, path: string) {
   const entries = Object.entries({ ...target.query, view: target.view })
     .filter(([, value]) => value !== undefined)
     .map(([key, value]) => encodeURIComponent(key) + '=' + encodeURIComponent(value!))
-  const path = target.section === 'chartTab' ? '/pages/tabs/charts' : '/pages/' + target.section + '/index'
   return path + (entries.length ? '?' + entries.join('&') : '')
+}
+
+export function urlFor(target: Destination) {
+  let path = nativePagePath(target)
+  // #ifdef H5
+  path = webPagePath(path)
+  // #endif
+  return routeUrl(target, path)
+}
+
+export function publicLink(target: Destination) {
+  const path = routeUrl(target, webPagePath(nativePagePath(target)))
+  let origin = ''
+  // #ifdef H5
+  origin = location.origin
+  // #endif
+  // #ifdef MP-WEIXIN
+  const configured = (import.meta.env.VITE_XUANJI_PUBLIC_WEB_URL || import.meta.env.VITE_XUANJI_API_ORIGIN || '')
+    .trim().replace(/\/+$/, '')
+  if (/^https:\/\/[a-z0-9.-]+(?::[0-9]+)?$/i.test(configured)) origin = configured
+  // #endif
+  return origin ? origin + path : ''
 }
 
 type NavigationMode = 'push' | 'replace' | 'root' | 'tab'
@@ -130,25 +156,23 @@ function preloadPage(path: string) {
 }
 
 function isCurrentPage(url: string) {
-  const current = new URL(location.hash.slice(1) || '/', location.origin)
+  const current = new URL(location.href)
   const next = new URL(url, location.origin)
-  const currentPath = current.pathname === '/' ? '/pages/home/index' : current.pathname
-  if (next.pathname !== currentPath) return false
+  if (next.pathname !== webPagePath(current.pathname)) return false
   current.searchParams.sort()
   next.searchParams.sort()
   return current.searchParams.toString() === next.searchParams.toString()
 }
 
-async function goWeb(target: Destination, url: string, mode: NavigationMode) {
+async function goWeb(url: string, mode: NavigationMode) {
   const sequence = ++navigationSequence
   if (isCurrentPage(url)) return
 
-  const from = location.hash
-  // Uni registers the entry page as / and accepts /pages/home/index as a navigation alias.
-  const preloadPath = target.section === 'home' ? '/' : url.split('?', 1)[0]!
+  const from = location.href
+  const preloadPath = url.split('?', 1)[0]!
   await Promise.all([preloadPage(preloadPath), releaseModalHistory()])
   // Keep the current page mounted while the next route loads. Its artwork loads independently.
-  if (sequence !== navigationSequence || location.hash !== from) return
+  if (sequence !== navigationSequence || location.href !== from) return
   try {
     return await openPage(url, mode)
   } catch {
@@ -162,8 +186,8 @@ export function go(target: Destination, mode: NavigationMode = 'push') {
     const current = getCurrentPages().at(-1) as { route?: string; options?: Query } | undefined
     if (target.section === 'chartTab') {
       // #ifdef H5
-      const here = new URL(location.hash.slice(1) || '/', location.origin)
-      if (here.pathname === '/pages/tabs/charts' || (here.pathname === '/pages/charts/index' && here.searchParams.get('from') === 'chart-tab')) return
+      const here = new URL(location.href)
+      if (here.pathname === '/charts/select' || (here.pathname === '/charts' && here.searchParams.get('from') === 'chart-tab')) return
       // #endif
       if (current?.route === 'pages/tabs/charts' || (current?.route === 'pages/charts/index' && current.options?.from === 'chart-tab')) return
       enterDefaultChart = true
@@ -180,7 +204,7 @@ export function go(target: Destination, mode: NavigationMode = 'push') {
   // #endif
   const url = urlFor(target)
   // #ifdef H5
-  return goWeb(target, url, mode === 'tab' && !fourTabs ? 'root' : mode)
+  return goWeb(url, mode === 'tab' && !fourTabs ? 'root' : mode)
   // #endif
   // #ifndef H5
   return openPage(url, mode)
@@ -192,7 +216,16 @@ export async function back(fallback: Destination) {
   navigationSequence++
   if (dismissCurrentModal()) return
   // #endif
-  if (getCurrentPages().length > 1) return uni.navigateBack()
+  const pages = getCurrentPages()
+  const accountHome = fallback.section === 'account' && (!fallback.view || fallback.view === 'index')
+  if (accountHome) {
+    const previous = pages.at(-2) as { route?: string; options?: Query; $page?: { options?: Query } } | undefined
+    const previousView = (previous?.options || previous?.$page?.options)?.view
+    const wasAccountHome = ['account', 'pages/account/index', 'pages/tabs/account'].includes(previous?.route || '')
+      && (!previousView || previousView === 'index')
+    if (!wasAccountHome) return go(destination('account'), 'root')
+  }
+  if (pages.length > 1) return uni.navigateBack()
   return go(fallback, 'root')
 }
 

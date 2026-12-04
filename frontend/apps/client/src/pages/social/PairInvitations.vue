@@ -1,16 +1,16 @@
 <script setup lang="ts">
-import CopyButton from '../../components/CopyButton.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AppIcon from '../../components/AppIcon.vue'
 import AppSwitch from '../../components/AppSwitch.vue'
 import NavLink from '../../components/NavLink.vue'
 import DetailDialog from '../../components/DetailDialog.vue'
+import SharePosterButton from '../../components/SharePosterButton.vue'
 import BirthProfilePicker from '../../features/account/BirthProfilePicker.vue'
 import BaziPairRelations from '../../features/charts/BaziPairRelations.vue'
 import CommunityAvatar from '../../features/social/CommunityAvatar.vue'
 import { refreshBirthProfiles, savedProfiles } from '../../features/account/state'
 import { api, ApiError, apiMessage, identity, live, requestId, restoreIdentity } from '../../shared/api'
-import { confirmAction, destination, go, urlFor, type Query } from '../../shared/navigation'
+import { confirmAction, destination, go, type Query } from '../../shared/navigation'
 import { restorePageViewport, usePageAnchor } from '../../shared/listViewport'
 import {
   pairDirection, pairEndpoint, pairId, pairInbox, pairShare, pairStateLabel, scopes,
@@ -260,13 +260,6 @@ async function previewShare() {
   } catch (cause) { if (epoch === phase) previewError.value = apiMessage(cause) }
 }
 
-// #ifdef H5
-function shareUrl() {
-  const target = shareTarget()
-  return target ? window.location.origin + window.location.pathname + '#' + urlFor(target) : ''
-}
-// #endif
-
 async function resume() {
   const top = pageTop
   await refresh(true)
@@ -439,7 +432,7 @@ onBeforeUnmount(() => { epoch++ })
           <text>{{ result.observation.situation }}</text>
           <text class="gold">可以问对方「{{ result.observation.question }}」</text>
         </view>
-        <button v-if="result" class="link pair-details-toggle" :aria-expanded="detailsOpen" @tap="detailsOpen = !detailsOpen">{{ detailsOpen ? '收起关系依据' : '查看关系依据' }}</button>
+        <button v-if="result" class="btn pair-details-toggle" :aria-expanded="detailsOpen" @tap="detailsOpen = !detailsOpen">{{ detailsOpen ? '收起关系依据' : '查看关系依据' }}</button>
         <template v-if="!result || detailsOpen">
           <view class="pair-counts">
             <view v-for="item in (result || summary)?.counts" :key="item.name" class="pair-count">
@@ -467,12 +460,9 @@ onBeforeUnmount(() => { epoch++ })
         <text v-if="previewError" class="notice" role="alert">{{ previewError }}</text>
         <template v-else-if="preview">
           <view v-for="item in preview.counts" :key="item.name" class="pair-count"><text>{{ item.name }}</text><text>{{ item.count }}</text></view>
-          <!-- #ifdef H5 -->
-          <CopyButton variant="btn primary" :value="shareUrl()" label="复制匿名摘要链接" />
-          <!-- #endif -->
-          <!-- #ifdef MP-WEIXIN -->
-          <button class="btn primary" open-type="share">分享匿名摘要</button>
-          <!-- #endif -->
+          <view class="actions">
+            <SharePosterButton :target="shareTarget()" title="八字关系分享" summary="这是一份匿名的双人关系摘要。" primary />
+          </view>
         </template>
         <text v-else class="muted" role="status">正在核对链接权限…</text>
       </view>

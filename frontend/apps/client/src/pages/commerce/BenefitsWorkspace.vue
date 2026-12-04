@@ -5,6 +5,7 @@ import ActionDock from '../../components/ActionDock.vue'
 import AppIcon from '../../components/AppIcon.vue'
 import DetailDialog from '../../components/DetailDialog.vue'
 import NavLink from '../../components/NavLink.vue'
+import SharePosterButton from '../../components/SharePosterButton.vue'
 // #ifdef MP-WEIXIN
 import WechatReportPurchase from './WechatReportPurchase.vue'
 // #endif
@@ -140,12 +141,6 @@ function tryTrial() {
 function signup(code: string) {
   return destination('register', undefined, { invite:code })
 }
-
-// #ifdef H5
-function signupUrl(code?: string | null) {
-  return code ? location.origin + location.pathname + '#' + urlFor(signup(code)) : ''
-}
-// #endif
 
 function sharePath() {
   const invite = benefits.value?.referral
@@ -329,13 +324,8 @@ defineExpose({ refresh:load, sharePath })
             <text class="field-label">我的邀请码</text>
             <text class="referral-code" selectable>{{ benefits.referral.code }}</text>
             <view class="actions">
-              <CopyButton variant="btn" :value="benefits?.referral.code" label="复制邀请码" />
-              <!-- #ifdef H5 -->
-              <CopyButton variant="btn primary" :value="signupUrl(benefits?.referral.code)" label="复制注册链接" />
-              <!-- #endif -->
-              <!-- #ifdef MP-WEIXIN -->
-              <button class="btn primary" open-type="share">分享注册入口</button>
-              <!-- #endif -->
+              <SharePosterButton :target="signup(benefits.referral.code)" title="邀请你体验命盘说" summary="扫码打开好友邀请的注册页面。" primary />
+              <CopyButton variant="btn" :value="benefits.referral.code" label="复制邀请码" />
             </view>
           </template>
           <button v-else class="btn primary benefit-left" :disabled="changing"

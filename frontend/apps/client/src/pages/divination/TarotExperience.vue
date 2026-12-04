@@ -2,11 +2,9 @@
 import ResultQuestion from '../../features/ai/ResultQuestion.vue'
 import InterpretationPanel from '../../features/divination/InterpretationPanel.vue'
 import { computed, getCurrentInstance, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-// #ifdef H5
-import { defineComponent, h } from 'vue'
-// #endif
 import ActionDock from '../../components/ActionDock.vue'
 import NavLink from '../../components/NavLink.vue'
+import QuestionInput from '../../components/QuestionInput.vue'
 import { recordHomeStage } from '../../features/catalog/contentOps'
 import ResultCardFrame from '../../components/ResultCardFrame.vue'
 import { ApiError, api, apiMessage, identity, live, requestId, requireVisitor, restoreIdentity } from '../../shared/api'
@@ -120,22 +118,6 @@ watch(question, () => {
   questionApproval.value = undefined
   questionNotice.value = ''
 }, { flush: 'sync' })
-// #ifdef H5
-const NativeQuestion = defineComponent({
-  props: { modelValue: String, placeholder: String, disabled: Boolean },
-  emits: ['update:modelValue'],
-  setup: (field, { emit }) => () => h('textarea', {
-    class: 'field area',
-    'aria-label': '我的问题',
-    value: field.modelValue,
-    disabled: field.disabled,
-    placeholder: field.placeholder,
-    maxlength: 160,
-    onInput: (event: Event) => emit('update:modelValue', (event.target as HTMLTextAreaElement).value),
-  }),
-})
-// #endif
-
 const spread = ref<Spread>(spreads[0]!)
 const deck = ref(live ? [] : deal())
 const picks = ref<{ slot: number; card: DrawnCard }[]>([])
@@ -726,13 +708,7 @@ function closeCard() {
           <text class="panel-head settings-title">你想了解什么？</text>
           <view class="chips topic-list"><button v-for="c in questionTopics" :key="c.id" class="chip tarot-topic" :class="{selected:chosenTopic===c.id}" :aria-pressed="chosenTopic===c.id" :disabled="settingsLocked" @tap="changeTopic(c.id)">{{ c.title }}</button></view>
           <view class="question-field">
-            <text class="field-label">我的问题 <text class="optional">选填</text></text>
-            <!-- #ifdef H5 -->
-            <NativeQuestion v-model="question" :disabled="settingsLocked" :placeholder="exampleQuestion" />
-            <!-- #endif -->
-            <!-- #ifdef MP-WEIXIN -->
-            <textarea v-model="question" class="field area" aria-label="我的问题" :cursor-spacing="90" :disabled="settingsLocked" maxlength="160" :placeholder="exampleQuestion" />
-            <!-- #endif -->
+            <QuestionInput v-model="question" :disabled="settingsLocked" :placeholder="exampleQuestion" />
             <text v-if="questionNotice" class="notice error" role="alert">{{ questionNotice }}</text>
           </view>
           <QuestionSituation v-if="!settingsLocked" v-model="situation" />
@@ -954,9 +930,7 @@ function closeCard() {
 .tarot-experience .chip { margin: 0; padding: 7px 13px; border: 1px solid #c59a7157; background: #25182d8c; color: #f0dfe8; border-radius: 6px; }
 .tarot-experience .chip.selected { background: linear-gradient(125deg, #805b408a, #42283b9c); color: #ffe6ad; border-color: #d1aa75; box-shadow: inset 0 1px #f8dfba50; }
 .field-label { margin: 0; color: #f7e9e2; }
-.optional { margin-left: 4px; font-size: 12px; color: #d3bfd2; font-weight: 400; }
 .tarot-experience .field { background: #1a11277d; border: 1px solid #b191777c; box-shadow: inset 0 2px 6px #120a1a45; color: #fbf2ec; }
-.question-field .area { height: 82px; min-height: 0; }
 .spread-choice { gap: 5px; padding-top: 15px; border-top: 1px solid #c09a6d55; }
 .spread-line { display: flex; justify-content: space-between; align-items: center; }
 .spread-name { font: 600 21px/1.4 var(--serif); color: #f5dba9; }

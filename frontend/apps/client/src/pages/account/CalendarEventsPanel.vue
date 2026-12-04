@@ -222,7 +222,7 @@ function status(date: string | undefined, timezone?: string) {
       <text v-if="sourceName" class="muted small">导入来源 · {{ sourceName }} · 出生日期、时区及闰月标记 · 每年重复</text>
       <view class="actions">
         <button class="btn primary" :disabled="!title.trim() || pending || loading" @tap="save">{{ pending ? '正在保存…' : '保存事件' }}</button>
-        <button class="link" :aria-expanded="detailsOpen" @tap="detailsOpen = !detailsOpen">{{ detailsOpen ? '收起事件选项' : '生日导入、农历与提醒' }}</button>
+        <button class="btn" :aria-expanded="detailsOpen" @tap="detailsOpen = !detailsOpen">{{ detailsOpen ? '收起事件选项' : '生日导入、农历与提醒' }}</button>
       </view>
       <template v-if="detailsOpen">
       <view v-if="!query.id && profile" class="stack">

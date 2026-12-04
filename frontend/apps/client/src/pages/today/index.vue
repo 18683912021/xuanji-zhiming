@@ -17,24 +17,24 @@ onLoad((value) => {
 })
 onShow(activateToday)
 // #ifdef H5
-// The browser may reactivate an existing Today page when only the hash query changes.
+// The browser may reactivate an existing Today page when its query changes.
 let frame = 0
+let unlisten: (() => void) | undefined
 function syncAddress() {
   cancelAnimationFrame(frame)
   frame = requestAnimationFrame(() => {
-    const address = window.location.hash.slice(1)
-    const at = address.indexOf('?')
-    if ((at < 0 ? address : address.slice(0, at)) !== '/pages/today/index') return
-    const values = routeQuery(Object.fromEntries(new URLSearchParams(at < 0 ? '' : address.slice(at + 1))))
+    if (location.pathname !== '/today') return
+    const values = routeQuery(Object.fromEntries(new URLSearchParams(location.search)))
     const current = query.value || {}
     if (Object.keys({ ...values, ...current }).some(key => values[key] !== current[key])) query.value = values
   })
 }
 function stopSync() {
   cancelAnimationFrame(frame)
-  window.removeEventListener('hashchange', syncAddress)
+  unlisten?.()
+  unlisten = undefined
 }
-onShow(() => { window.addEventListener('hashchange', syncAddress); syncAddress() })
+onShow(() => { unlisten ||= getApp().$router.afterEach(syncAddress); syncAddress() })
 onHide(stopSync)
 onBeforeUnmount(stopSync)
 // #endif

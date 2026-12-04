@@ -900,6 +900,32 @@ def test_wechat_sign_in_session_rotation_and_explicit_binding(client, monkeypatc
     )
 
 
+def test_wechat_only_account_binds_email_with_matching_fresh_proof(client, monkeypatch):
+    open_id = f"wx-email-{uuid4().hex}"
+    codes = {"sign-in": open_id, "other-account": open_id + "-other", "bind-email": open_id}
+
+    async def exchange(_, code):
+        return codes.pop(code)
+
+    monkeypatch.setattr("app.accounts.wechat.exchange_code", exchange)
+    auth = f"{API}/auth"
+    signed_in = client.post(f"{auth}/wechat", json={"code": "sign-in"})
+    assert signed_in.status_code == 200 and not signed_in.json()["account"]["password_set"]
+    headers = session_headers(signed_in)
+    email = f"{uuid4().hex}@example.com"
+    code = request_code(client, email, "bind_email", headers=headers)
+    payload = {"email": email, "code": code}
+
+    missing = client.post(f"{auth}/email/bind", headers=headers, json=payload)
+    assert missing.status_code == 422
+    mismatch = client.post(f"{auth}/email/bind", headers=headers, json={**payload, "wechat_code": "other-account"})
+    assert mismatch.status_code == 403
+    bound = client.post(f"{auth}/email/bind", headers=headers, json={**payload, "wechat_code": "bind-email"})
+    assert bound.status_code == 200, bound.text
+    assert bound.json()["email"] == email and bound.json()["id"] == signed_in.json()["account"]["id"]
+    assert not codes
+
+
 def test_core_endpoints_and_concurrent_idempotency(client, monkeypatch, question_model):
     owner = headers_for(client)
     draw = rules.draw_tarot

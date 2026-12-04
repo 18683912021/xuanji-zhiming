@@ -187,7 +187,7 @@ defineExpose({ rememberDeparture })
 
 function rememberTap(event: Event) {
   // #ifdef H5
-  const link = event.target instanceof Element ? event.target.closest('a[href^="#"]') : null
+  const link = event.target instanceof Element ? event.target.closest('a.nav-link[href^="/"]') : null
   if (link) remember(link.getAttribute('href') || undefined, link.id)
   // #endif
 
@@ -279,14 +279,14 @@ function suggest(value: string) {
       <view v-if="directoryHome" class="shelf-navigation">
         <view class="chips"><button v-for="item in shelves" :key="item.id" class="chip" :class="{ selected: shelf === item.id && !words.length }"
           :aria-pressed="shelf === item.id && !words.length" @tap="selectShelf(item.id)">{{ item.title }}</button></view>
-        <NavLink class="btn primary shelf-chat" :to="independentChat" @tap="remember('#' + urlFor(independentChat))"><AppIcon name="ai" />问一件事 · AI 对话</NavLink>
+        <NavLink class="btn primary shelf-chat" :to="independentChat" @tap="remember(urlFor(independentChat))"><AppIcon name="ai" />问一件事 · AI 对话</NavLink>
       </view>
 
       <view v-if="directoryHome && !toolsVisible && shelf === 'roles'" class="shelf-list">
         <SectionHeading title="AI 角色" />
         <button v-if="rolesFailed" class="btn" @tap="refreshRoles">重新读取 AI 角色</button>
         <text v-else-if="!availableRoles.length" role="status" class="notice">{{ rolesPending ? '正在读取角色…' : '当前没有开放对话的角色。' }}</text>
-        <NavLink v-for="role in availableRoles" :key="role.id" class="panel shelf-row" :to="roleLink(role.id)" @tap="remember('#' + urlFor(roleLink(role.id)))">
+        <NavLink v-for="role in availableRoles" :key="role.id" class="panel shelf-row" :to="roleLink(role.id)" @tap="remember(urlFor(roleLink(role.id)))">
           <ArtworkThumbnail round :src="rolePortrait(role.id)"><AppIcon :glyph="role.glyph" /></ArtworkThumbnail>
           <view class="shelf-copy"><text class="explore-tool-name content-title">{{ role.name }}</text><text>{{ role.specialty }}</text></view>
           <text class="explore-row-action">开始对话</text>
@@ -304,7 +304,7 @@ function suggest(value: string) {
         <text v-if="reportPending && !templates.length" class="notice" role="status">正在读取报告目录…</text>
         <button v-else-if="reportFailed" class="btn" @tap="refreshReports">重新读取报告目录</button>
         <text v-else-if="!reportList.length" class="notice" role="status">当前没有开放的推荐报告。</text>
-        <NavLink v-for="item in reportList" :key="item.id" class="panel shelf-row" :id="'report-' + item.id" :to="reportLink(item)" @tap="remember('#' + urlFor(reportLink(item)), 'report-' + item.id)">
+        <NavLink v-for="item in reportList" :key="item.id" class="panel shelf-row" :id="'report-' + item.id" :to="reportLink(item)" @tap="remember(urlFor(reportLink(item)), 'report-' + item.id)">
           <ArtworkThumbnail :src="reportArtwork(item.topic) || reportPlaceholder"><AppIcon name="note" /></ArtworkThumbnail>
           <view class="shelf-copy"><text class="explore-tool-name content-title">{{ item.name }}</text><text>{{ item.sample_summary || item.description }}</text></view>
           <text class="explore-row-action">看样例</text>
@@ -334,7 +334,7 @@ function suggest(value: string) {
           <view class="explore-body stack">
             <text v-if="!matchingAvailable && (view === 'relationships' || (collection?.id || filter) === 'connections')" class="notice">心动和同生日匹配当前暂停开放。</text>
             <NavLink v-if="activeExample" class="link" :to="activeExample.to"
-              @tap="remember('#' + urlFor(activeExample.to))">{{ activeExample.label }}</NavLink>
+              @tap="remember(urlFor(activeExample.to))">{{ activeExample.label }}</NavLink>
             <NavLink v-if="reportDirectory && !words.length && sampleTemplate" class="panel stack explore-report" :to="destination('ai', 'preview', { id: sampleTemplate.id, source: reportSource?.id, topic: sampleTemplate.topic || undefined })">
               <text class="explore-tool-name content-title">{{ sampleTemplate.name }}</text>
               <text>样例 · {{ sampleTemplate.sample_summary }}</text>
@@ -350,7 +350,7 @@ function suggest(value: string) {
                 </view>
                 <view class="explore-tool-grid">
                   <NavLink v-for="(tool, index) in result.tools" :key="urlFor(tool.to)" class="explore-card-link" :id="'tool-' + result.id + '-' + index" :to="toolTarget(tool)"
-                    @tap="remember('#' + urlFor(toolTarget(tool)), 'tool-' + result.id + '-' + index)">
+                    @tap="remember(urlFor(toolTarget(tool)), 'tool-' + result.id + '-' + index)">
                     <view class="explore-tool" hover-class="explore-pressed">
                       <image class="explore-tool-texture" :src="silkTexture" mode="aspectFill" aria-hidden="true" />
                       <view class="explore-tool-icon"><AppIcon :glyph="tool.glyph" /></view>

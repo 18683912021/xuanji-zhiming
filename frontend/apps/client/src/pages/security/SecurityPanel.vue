@@ -28,19 +28,21 @@ const needsNewPassword = computed(() => recovering.value || (setting.value && (!
 const wechatProof = ref(false)
 const canWechatVerify = computed(() => {
   // #ifdef MP-WEIXIN
-  return setting.value && Boolean(status.value?.wechat_login && member.value?.wechat_linked)
+  return (setting.value || binding.value) && Boolean(status.value?.wechat_login && member.value?.wechat_linked)
   // #endif
   // #ifndef MP-WEIXIN
   return false
   // #endif
 })
-const withWechat = computed(() => setting.value && (!member.value?.password_set || wechatProof.value))
-const needsCurrentPassword = computed(() => binding.value || (setting.value && !withWechat.value))
+const withWechat = computed(() => (setting.value || binding.value) && (!member.value?.password_set || wechatProof.value))
+const needsCurrentPassword = computed(() => (binding.value || setting.value) && !withWechat.value)
 const title = computed(() => recovering.value ? '找回密码' : linking.value ? '绑定微信' : binding.value ? changingEmail.value ? '更换邮箱' : '绑定邮箱' : needsUsername.value ? '设置登录账号' : '更新密码')
 const description = computed(() => {
   if (recovering.value) return '通过已绑定的邮箱验证身份。微信用户也可在小程序的账号设置中通过微信验证更新密码。'
   if (linking.value) return '验证当前微信后，可在小程序用它登录这个账号。'
-  if (binding.value) return '绑定后可用此邮箱登录，也可通过它重设密码。'
+  if (binding.value) return member.value?.password_set
+    ? '绑定后可用此邮箱登录，也可通过它重设密码。'
+    : '绑定后可通过此邮箱设置登录密码，再用邮箱和密码登录。'
   if (needsUsername.value) return '设置用户名和密码，即可在 PC、H5 和小程序登录同一账号。'
   return '更新密码后，其他设备需重新登录。'
 })
@@ -147,7 +149,7 @@ async function submit() {
     }
     if (binding.value) {
       const changing = changingEmail.value
-      await bindEmail(emailKey.value, code.value, currentPassword.value, changing)
+      await bindEmail(emailKey.value, code.value, withWechat.value ? undefined : currentPassword.value, changing, withWechat.value)
       toast(changing ? '邮箱已更换。' : '邮箱已绑定。')
     } else {
       const newUsername = needsUsername.value
@@ -194,7 +196,7 @@ async function confirmWechat() {
       <text v-if="error" class="auth-error" role="alert">{{ error }}</text>
       <NavLink class="auth-secondary" :to="settingsPage" mode="redirect">返回设置</NavLink>
     </view>
-    <view v-else-if="binding && !member?.password_set" class="credential-form">
+    <view v-else-if="binding && !member?.password_set && !canWechatVerify" class="credential-form">
       <text class="auth-advice">请先设置登录密码。</text>
       <NavLink class="auth-secondary" :to="destination('security', 'credentials')" mode="redirect">设置登录账号</NavLink>
     </view>
@@ -240,7 +242,7 @@ async function confirmWechat() {
         <text v-if="notice" class="auth-advice" aria-live="polite">{{ notice }}</text>
         <text v-if="error" class="auth-error" role="alert">{{ error }}</text>
         <button class="auth-submit" form-type="submit" @tap="submit" :disabled="pending || sending">
-          {{ pending ? '正在处理…' : binding ? '确认绑定' : withWechat ? '验证微信并保存' : '保存' }}
+          {{ pending ? '正在处理…' : binding ? (withWechat ? '验证微信并绑定' : changingEmail ? '确认更换' : '确认绑定') : withWechat ? '验证微信并保存' : '保存' }}
         </button>
         <view class="auth-options auth-footer">
           <button v-if="onboarding" class="auth-text-link action-button" :disabled="pending"

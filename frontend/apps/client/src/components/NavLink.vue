@@ -23,7 +23,7 @@ const tab = computed(() => miniTabUrl(props.to, props.mode === 'reLaunch'))
 
 <template>
   <!-- #ifdef H5 -->
-  <a class="nav-link" :href="'#' + url" @click="follow"><slot /></a>
+  <a class="nav-link" :href="url" @click="follow"><slot /></a>
   <!-- #endif -->
   <!-- #ifndef H5 -->
   <view v-if="mode === 'tab'" class="nav-link" aria-role="link" :aria-label="label" hover-class="pressed" @tap="go(to, 'tab')"><slot /></view>

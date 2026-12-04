@@ -3,6 +3,8 @@ import smtplib
 import ssl
 from datetime import timedelta
 from email.message import EmailMessage
+from email.utils import formataddr, parseaddr
+from html import escape
 from secrets import randbelow
 from typing import Literal
 from uuid import UUID, uuid4
@@ -42,12 +44,35 @@ def _code_hash(
     return hmac.digest(secret, scope.encode(), "sha256").hex()
 
 
-def _send_smtp(settings: Settings, email: str, purpose: Purpose, code: str):
+def _code_message(sender: str, email: str, purpose: Purpose, code: str) -> EmailMessage:
+    brand = "命盘说-万象有解"
+    label = LABELS[purpose]
     message = EmailMessage()
-    message["Subject"] = "命盘说-万象有解 · " + LABELS[purpose] + "验证码"
-    message["From"] = settings.smtp_sender
+    name, address = parseaddr(sender)
+    message["Subject"] = f"【{brand}】{label}验证码"
+    message["From"] = formataddr((name or brand, address))
     message["To"] = email
-    message.set_content(f"你的{LABELS[purpose]}验证码为 {code}，5 分钟内有效。")
+    message.set_content(
+        f"你的{label}验证码是 {code}，5 分钟内有效。\n"
+        "请妥善保管验证码。如非本人操作，请忽略这封邮件。"
+    )
+    message.add_alternative(
+        f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+        <body style="margin:0;padding:28px 16px;background:#f4eff7;color:#2b2036;font-family:sans-serif">
+        <div style="max-width:420px;margin:auto;padding:26px;background:#fff;border:1px solid #ddd2e5;border-radius:14px">
+        <p style="margin:0;color:#6d527f;font-size:14px">{brand}</p>
+        <h1 style="font-size:22px">{label}</h1>
+        <p>请输入以下验证码完成验证。</p>
+        <p style="padding:12px;background:#f6f0e1;letter-spacing:7px;font-size:32px;font-weight:bold">{escape(code)}</p>
+        <p style="font-size:14px;line-height:1.6">验证码 5 分钟内有效。请妥善保管验证码。如非本人操作，请忽略这封邮件。</p>
+        </div></body></html>""",
+        subtype="html",
+    )
+    return message
+
+
+def _send_smtp(settings: Settings, email: str, purpose: Purpose, code: str):
+    message = _code_message(settings.smtp_sender, email, purpose, code)
     context = ssl.create_default_context()
     if settings.smtp_security == "tls":
         connection = smtplib.SMTP_SSL(
@@ -57,7 +82,9 @@ def _send_smtp(settings: Settings, email: str, purpose: Purpose, code: str):
         connection = smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=6)
     with connection as smtp:
         if settings.smtp_security == "starttls":
+            smtp.ehlo()
             smtp.starttls(context=context)
+            smtp.ehlo()
         if settings.smtp_username and settings.smtp_password:
             smtp.login(settings.smtp_username, settings.smtp_password.get_secret_value())
         smtp.send_message(message)

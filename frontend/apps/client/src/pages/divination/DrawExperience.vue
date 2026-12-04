@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import CastReading from '../../features/divination/CastReading.vue'
 import NavLink from '../../components/NavLink.vue'
+import QuestionInput from '../../components/QuestionInput.vue'
 import BookPage from '../../features/divination/BookPage.vue'
 import DiceBoard from '../../features/divination/DiceBoard.vue'
 import { divinationDrafts } from '../../features/divination/draft'
@@ -20,7 +21,6 @@ const isDice = props.kind === 'dice'
 const liveAttempt = computed(() => live ? readingAttempts.state.value[props.kind] : undefined)
 const localDraws = accountStore<Partial<Record<'dice' | 'book', string>>>('local-draws', {})
 const question = ref('')
-const questionOpen = ref(false)
 const record = ref<Reading>()
 const ready = ref(false)
 const pending = ref(false)
@@ -61,7 +61,6 @@ function hydrate() {
   pending.value = false
   motion.settle()
   previousPage.value = ''
-  questionOpen.value = false
   question.value = divinationDrafts.state.value[props.kind]?.question || ''
   record.value = live ? undefined : readings.state.value.find(item => item.id === localDraws.state.value[props.kind])
   error.value = ''
@@ -168,34 +167,28 @@ async function favoritePage() {
     <view v-if="!ready" class="panel" role="status">正在读取体验进度…</view>
     <view v-else class="draw-layout" :class="{ 'has-draw-result': record && !moving }">
       <view class="panel stack draw-input">
-        <view v-if="pending" class="muted" role="status">{{ isDice ? '正在确定三个骰面…' : '正在抽取这一页…' }}</view>
-        <button v-else-if="moving" class="btn primary" @tap="reveal">跳过动画</button>
-        <template v-else-if="liveAttempt?.readingId && !record">
-          <button class="btn primary" @tap="draw('restore')">重读本次结果</button>
-        </template>
-        <template v-else-if="liveAttempt && !liveAttempt.readingId">
-          <text class="muted">重试会读取这一轮的原结果。</text>
-          <button class="btn primary" @tap="draw('retry')">{{ isDice ? '重试本次投掷' : '重试本次翻页' }}</button>
-          <button class="btn" @tap="discardAttempt">{{ isDice ? '另起一轮' : '重新开始' }}</button>
-        </template>
-        <template v-else>
-          <button class="btn primary" role="button" tabindex="0" @tap="draw()" @keydown.enter.prevent="draw()" @keydown.space.prevent="draw()">
-            {{ isDice ? record ? '再掷一次' : '掷星骰' : record ? '再翻一页' : '翻开一页' }}
-          </button>
-          <button v-if="record" class="btn" @tap="motion.play()">{{ isDice ? '回放本次投掷' : '回放本次翻页' }}</button>
-        </template>
-        <button hover-class="brand-text-press" class="link" :aria-expanded="questionOpen" @tap="questionOpen = !questionOpen">
-          {{ questionOpen ? '收起问题' : '写下问题（可选）' }}
-        </button>
-        <view v-if="questionOpen || (liveAttempt && !liveAttempt.readingId && question)">
-          <text class="field-label">想问的事</text>
-          <textarea v-model="question" class="field area" aria-label="想问的事" maxlength="160"
-            :placeholder="placeholder || '也可以先在心中默念'" :disabled="pending || moving || Boolean(liveAttempt && !liveAttempt.readingId)" />
-          <view v-if="isDice && !pending && !moving && !question && !liveAttempt" class="chips">
-            <button v-for="prompt in dicePrompts" :key="prompt" class="chip" @tap="question = prompt">{{ prompt }}</button>
-          </view>
+        <QuestionInput v-model="question" :placeholder="placeholder || '也可以先在心中默念'"
+          :disabled="pending || moving || Boolean(liveAttempt && !liveAttempt.readingId)" />
+        <view v-if="isDice && !pending && !moving && !question && !liveAttempt" class="chips">
+          <button v-for="prompt in dicePrompts" :key="prompt" class="chip" @tap="question = prompt">{{ prompt }}</button>
         </view>
-        <NavLink class="link draw-history" :to="history">{{ isDice ? '星骰历史' : '答案之书历史' }}</NavLink>
+        <text v-if="!pending && !moving && liveAttempt && !liveAttempt.readingId" class="muted small">重试会读取这一轮的原结果。</text>
+        <view class="actions">
+          <view v-if="pending" class="muted" role="status">{{ isDice ? '正在确定三个骰面…' : '正在抽取这一页…' }}</view>
+          <button v-else-if="moving" class="btn primary" @tap="reveal">跳过动画</button>
+          <button v-else-if="liveAttempt?.readingId && !record" class="btn primary" @tap="draw('restore')">重读本次结果</button>
+          <template v-else-if="liveAttempt && !liveAttempt.readingId">
+            <button class="btn primary" @tap="draw('retry')">{{ isDice ? '重试本次投掷' : '重试本次翻页' }}</button>
+            <button class="btn" @tap="discardAttempt">{{ isDice ? '另起一轮' : '重新开始' }}</button>
+          </template>
+          <template v-else>
+            <button class="btn primary" role="button" tabindex="0" @tap="draw()" @keydown.enter.prevent="draw()" @keydown.space.prevent="draw()">
+              {{ isDice ? record ? '再掷一次' : '掷星骰' : record ? '再翻一页' : '翻开一页' }}
+            </button>
+            <button v-if="record" class="btn" @tap="motion.play()">{{ isDice ? '回放本次投掷' : '回放本次翻页' }}</button>
+          </template>
+          <NavLink v-if="!pending && !moving" class="btn" :to="history">{{ isDice ? '星骰历史' : '答案之书历史' }}</NavLink>
+        </view>
       </view>
       <view class="draw-result" aria-live="polite">
         <view id="draw-result-anchor" class="page-scroll-anchor" aria-hidden="true" />
@@ -203,7 +196,7 @@ async function favoritePage() {
           <button class="btn primary" @tap="go(resultTarget)">查看本次记录</button>
           <template v-if="!isDice">
             <button class="btn" @tap="favoritePage">{{ favorite ? '取消收藏' : '收藏这一页' }}</button>
-            <NavLink class="link" :to="destination('account', 'share-preview', { id: record.id })">分享这一句</NavLink>
+            <NavLink class="btn" :to="destination('account', 'share-preview', { id: record.id })">分享这一句</NavLink>
           </template>
         </CastReading>
         <view v-else class="panel stack draw-stage">
@@ -219,11 +212,9 @@ async function favoritePage() {
 .draw-layout { display: grid; grid-template-columns: minmax(0, .92fr) minmax(0, 1.08fr); gap: 16px; align-items: start; }
 .draw-result { position: relative; min-width: 0; }
 .draw-stage { border-color: #d5ae6d60; background: repeating-linear-gradient(104deg, #271b35 0 2px, #291c37 2px 4px); }
-.draw-input > .btn { justify-self:start; max-width:100%; }
 @media (max-width: 767px) {
   .draw-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .draw-input, .draw-stage { padding: 12px; }
   .has-draw-result .draw-result { grid-row: 1; }
-  .draw-input .field.area { min-height: 69px; height: 69px; }
 }
 </style>

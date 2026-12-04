@@ -42,6 +42,15 @@ const profilesLoading = ref(false)
 const profileError = ref('')
 const makingDefault = ref('')
 const wechatReady = ref(false)
+const canBindEmail = computed(() => {
+  if (signedIdentity.value?.password_set) return true
+  // #ifdef MP-WEIXIN
+  return wechatReady.value && Boolean(signedIdentity.value?.wechat_linked)
+  // #endif
+  // #ifndef MP-WEIXIN
+  return false
+  // #endif
+})
 watch(() => props.view, async (view) => {
   if (!live || view !== 'settings') return
   try {
@@ -391,7 +400,7 @@ async function saveAccount() {
 </script>
 
 <template>
-  <view class="content-width stack">
+  <view class="content-width stack" :class="{ 'settings-width': view === 'settings' }">
     <template v-if="view === 'index'">
       <view class="panel account-overview">
         <view class="account-art" aria-hidden="true"><SceneImage :scene="coverFor(account.state.value?.theme)" priority /></view>
@@ -647,72 +656,77 @@ async function saveAccount() {
       </view>
     </template>
     <template v-else-if="view === 'settings'">
-      <view class="split account-settings">
-        <view class="panel stack">
-          <text class="panel-head">账号安全</text
-          ><text v-if="!live" class="notice">体验数据保存在当前设备。</text>
-          <text v-if="account.state.value">当前账号 · {{ account.state.value.nickname }}</text>
+      <view class="account-settings stack">
+        <view class="panel settings-group settings-account">
+          <text class="panel-head" role="heading" aria-level="2">账号安全</text>
+          <text v-if="!live" class="settings-group-copy muted small">体验数据保存在当前设备。</text>
+          <view v-if="account.state.value" class="settings-row">
+            <view class="settings-copy">
+              <text>当前账号</text><text class="muted small">{{ account.state.value.nickname }}</text>
+            </view>
+            <text v-if="signedIdentity?.is_admin" class="gold small">管理员权限</text>
+          </view>
           <template v-if="live && account.state.value">
-            <text class="muted">{{ signedIdentity?.username ? '用户名 · ' + signedIdentity.username : '用户名 · 未设置' }}</text>
-            <text v-if="signedIdentity?.is_admin" class="gold">账号角色 · 管理员</text>
-            <text class="muted">{{ signedIdentity?.email ? '邮箱 · ' + signedIdentity.email : '邮箱 · 未绑定' }}</text>
-            <text class="muted">{{ signedIdentity?.wechat_linked ? '微信 · 已绑定' : '微信 · 未绑定' }}</text>
-            <NavLink class="link" :to="destination('security', 'credentials')">
-              {{ signedIdentity?.username ? '更新密码' : '设置跨端登录账号' }}
-            </NavLink>
-            <NavLink v-if="signedIdentity?.password_set" class="link" :to="destination('security', 'email')">{{ signedIdentity.email ? '更换邮箱' : '绑定邮箱' }}</NavLink>
-            <!-- #ifdef MP-WEIXIN -->
-            <NavLink v-if="wechatReady && !signedIdentity?.wechat_linked" class="link" :to="destination('security', 'wechat')">绑定微信</NavLink>
-            <!-- #endif -->
+            <view class="settings-row">
+              <view class="settings-copy"><text>用户名</text><text class="muted small">{{ signedIdentity?.username || '未设置' }}</text></view>
+              <NavLink class="btn" :to="destination('security', 'credentials')">{{ signedIdentity?.username ? '更新密码' : '设置登录账号' }}</NavLink>
+            </view>
+            <view class="settings-row">
+              <view class="settings-copy"><text>邮箱</text><text class="muted small">{{ signedIdentity?.email || '未绑定' }}</text></view>
+              <NavLink v-if="canBindEmail" class="btn" :to="destination('security', 'email')">{{ signedIdentity?.email ? '更换邮箱' : '绑定邮箱' }}</NavLink>
+            </view>
+            <view class="settings-row">
+              <view class="settings-copy"><text>微信</text><text class="muted small">{{ signedIdentity?.wechat_linked ? '已绑定' : '未绑定' }}</text></view>
+              <!-- #ifdef MP-WEIXIN -->
+              <NavLink v-if="wechatReady && !signedIdentity?.wechat_linked" class="btn" :to="destination('security', 'wechat')">绑定微信</NavLink>
+              <!-- #endif -->
+            </view>
           </template>
-          <NavLink v-if="!account.state.value" class="link" :to="destination('login')">登录</NavLink>
+          <view v-if="!account.state.value" class="settings-row">
+            <text class="muted">当前未登录</text>
+            <NavLink class="btn primary" :to="destination('login', undefined, { nextView: 'settings' })">登录</NavLink>
+          </view>
         </view>
-        <view class="panel stack">
-          <text class="panel-head">隐私与公开范围</text>
-          <NavLink class="link" :to="destination('social', 'profile-edit')">编辑社区主页公开范围</NavLink>
-          <NavLink class="link" :to="destination('account', 'shares')">管理已公开的分享链接</NavLink>
-          <NavLink class="link" :to="destination('social', 'blocks', { from: 'settings' })">已拉黑的用户</NavLink>
+        <view class="panel settings-group">
+          <text class="panel-head" role="heading" aria-level="2">隐私与公开范围</text>
+          <NavLink class="settings-row settings-nav" :to="destination('social', 'profile-edit')">编辑社区主页公开范围</NavLink>
+          <NavLink class="settings-row settings-nav" :to="destination('account', 'shares')">管理公开分享</NavLink>
+          <NavLink class="settings-row settings-nav" :to="destination('social', 'blocks', { from: 'settings' })">已拉黑的用户</NavLink>
         </view>
-        <view class="panel stack">
-          <text class="panel-head">通知</text>
-          <text class="muted small">这些偏好保存在当前设备，用于应用内提醒。</text>
-          <view class="switch-row"
-            ><text>事件提醒</text
-            ><AppSwitch
-              label="事件提醒"
-              :checked="preferences.state.value.reminders"
-              @change="preferences.write({ ...preferences.state.value, reminders: $event })"
-          /></view>
-          <NavLink v-if="live" class="link" :to="destination('social', 'messages', { settings: '1' })">设置消息提醒</NavLink>
-          <view v-else class="switch-row"
-            ><text>互动消息提醒</text
-            ><AppSwitch
-              label="互动消息提醒"
-              :checked="preferences.state.value.messages"
-              @change="preferences.write({ ...preferences.state.value, messages: $event })"
-          /></view>
+        <view class="panel settings-group">
+          <text class="panel-head" role="heading" aria-level="2">通知与显示</text>
+          <text class="settings-group-copy muted small">事件提醒和动画偏好保存在当前设备。</text>
+          <view class="settings-row">
+            <text>事件提醒</text>
+            <AppSwitch label="事件提醒" :checked="preferences.state.value.reminders"
+              @change="preferences.write({ ...preferences.state.value, reminders: $event })" />
+          </view>
+          <NavLink v-if="live" class="settings-row settings-nav" :to="destination('social', 'messages', { settings: '1' })">设置消息提醒</NavLink>
+          <view v-else class="settings-row">
+            <text>互动消息提醒</text>
+            <AppSwitch label="互动消息提醒" :checked="preferences.state.value.messages"
+              @change="preferences.write({ ...preferences.state.value, messages: $event })" />
+          </view>
+          <view class="settings-row">
+            <text>减少滚动动画</text>
+            <AppSwitch label="减少滚动动画" :checked="preferences.state.value.reducedMotion"
+              @change="preferences.write({ ...preferences.state.value, reducedMotion: $event })" />
+          </view>
         </view>
-        <view class="panel stack">
-          <text class="panel-head">显示偏好</text>
-          <view class="switch-row"
-            ><text>减少滚动动画</text
-            ><AppSwitch
-              label="减少滚动动画"
-              :checked="preferences.state.value.reducedMotion"
-              @change="preferences.write({ ...preferences.state.value, reducedMotion: $event })"
-          /></view>
-        </view>
-        <view class="panel stack">
-          <text class="panel-head">帮助与账户请求</text>
-          <NavLink id="help-records" class="link" :to="destination('account', 'help', { topic: 'records' })"
+        <view class="panel settings-group">
+          <text class="panel-head" role="heading" aria-level="2">帮助与账号请求</text>
+          <NavLink id="help-records" class="settings-row settings-nav" :to="destination('account', 'help', { topic: 'records' })"
             @click="rememberHelp('help-records')" @tap="rememberHelp('help-records')">找回记录</NavLink>
-          <NavLink id="help-privacy" class="link" :to="destination('account', 'help', { topic: 'privacy' })"
+          <NavLink id="help-privacy" class="settings-row settings-nav" :to="destination('account', 'help', { topic: 'privacy' })"
             @click="rememberHelp('help-privacy')" @tap="rememberHelp('help-privacy')">隐私与分享说明</NavLink>
-          <view v-if="account.state.value" class="actions"><button class="btn" @tap="logout">退出登录</button></view>
-          <text v-if="account.state.value" class="muted small">退出仅结束当前设备的登录，已保存的内容可在重新登录后查看。</text>
-          <NavLink class="link" :to="destination('account', 'support')">联系客服与使用反馈</NavLink>
-          <NavLink v-if="live && account.state.value" class="link" :to="destination('account', 'support', { privacy: '1' })">申请注销账号</NavLink>
-          <text v-if="live && account.state.value" class="muted small">注销是独立的隐私请求，提交后可在反馈历史查看处理状态。</text>
+          <NavLink class="settings-row settings-nav" :to="destination('account', 'support')">联系客服与使用反馈</NavLink>
+          <NavLink v-if="live && account.state.value" class="settings-row settings-nav" :to="destination('account', 'support', { privacy: '1' })">
+            <view class="settings-copy"><text>申请注销账号</text><text class="muted small">提交后可在反馈历史查看处理状态。</text></view>
+          </NavLink>
+          <view v-if="account.state.value" class="settings-row">
+            <text class="muted small">退出当前设备后，重新登录可继续查看已保存的内容。</text>
+            <button class="btn" @tap="logout">退出登录</button>
+          </view>
         </view>
       </view>
     </template>
@@ -721,6 +735,38 @@ async function saveAccount() {
   </view>
 </template>
 <style scoped>
+.settings-width { max-width: 820px; }
+.account-settings { gap: 14px; }
+.settings-group { padding: 16px clamp(14px, 3vw, 24px) 8px; }
+.settings-group .panel-head { margin-bottom: 8px; font-size: 20px; }
+.settings-group-copy { display: block; margin-bottom: 7px; }
+.settings-row {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 50px;
+  padding: 7px 0;
+  color: var(--text);
+  text-align: left;
+}
+.settings-row + .settings-row { border-top: 1px solid #a884aa2e; }
+.settings-row > .btn { flex-shrink: 0; }
+.settings-copy { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+.settings-nav::after {
+  flex: 0 0 7px;
+  height: 7px;
+  margin-right: 3px;
+  border-top: 1px solid var(--gold);
+  border-right: 1px solid var(--gold);
+  transform: rotate(45deg);
+  content: '';
+}
+.settings-nav:active { color: var(--gold); }
+@media (min-width: 768px) {
+  .settings-account .settings-copy { grid-template-columns: 88px minmax(0, 1fr); align-items: baseline; column-gap: 16px; }
+}
 .account-overview {
   position:relative; isolation:isolate; overflow:hidden;
   display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:12px;

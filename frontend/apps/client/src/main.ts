@@ -1,12 +1,13 @@
 import { createSSRApp } from 'vue'
 import App from './App.vue'
-import { destination, urlFor, type Destination } from './shared/navigation'
 // #ifdef MP-WEIXIN
 import { notifyDropdownScroll } from './shared/dropdown'
 // #endif
 
 // #ifdef H5
 import { installWebButtons } from './shared/webButtons'
+import { destination, urlFor, type Destination } from './shared/navigation'
+import { webPagePath, webPagePaths } from './shared/webRoutes'
 const oldPages: Record<string, Destination> = {
   tarot: destination('divination', 'tarot'),
   bazi: destination('charts', 'bazi'),
@@ -19,20 +20,26 @@ const oldPages: Record<string, Destination> = {
 }
 
 function upgradeLink() {
-  const url = window.location.hash.match(/^#\/([a-z]+)(?:\/([a-z0-9-]+))?\/?(?:\?(.*))?$/i)
-  if (!url) return
-  const [, name, id, search] = url
-  const path = name!.toLowerCase()
-  const withId = path === 'result' ? destination('account', 'result')
-    : path === 'conversation' ? destination('ai', 'chat')
-    : path === 'share' ? destination('account', 'share') : undefined
-  const target = withId || (Object.prototype.hasOwnProperty.call(oldPages, path) ? oldPages[path] : undefined)
-  if (!target || (withId && !id)) return
-  const params = new URLSearchParams(search)
+  const current = new URL(location.href)
+  const isLegacyHash = /^#\/(?![\/\\])/.test(current.hash)
+  const source = isLegacyHash ? new URL(current.hash.slice(1), current.origin) : current
+  if (source.origin !== current.origin) return
+  const path = webPagePath(source.pathname)
+  const [, name, id] = isLegacyHash ? (source.pathname.match(/^\/([a-z]+)(?:\/([a-z0-9-]+))?\/?$/i) || []) : []
+  const alias = name?.toLowerCase()
+  const withId = alias === 'result' ? destination('account', 'result')
+    : alias === 'conversation' ? destination('ai', 'chat')
+    : alias === 'share' ? destination('account', 'share') : undefined
+  const target = withId || (alias && Object.prototype.hasOwnProperty.call(oldPages, alias) ? oldPages[alias] : undefined)
+  if (withId && !id) return
+  if (!target && !Object.values(webPagePaths).includes(path)) return
+  const params = new URLSearchParams(isLegacyHash ? current.search : '')
+  source.searchParams.forEach((value, key) => params.set(key, value))
   if (withId && id) params.set('id', id)
-  if (target.view && (withId || !params.get('view'))) params.set('view', target.view)
+  if (target?.view && (withId || !params.get('view'))) params.set('view', target.view)
   const suffix = params.toString()
-  window.history.replaceState(window.history.state, '', '#' + urlFor(destination(target.section)) + (suffix ? '?' + suffix : ''))
+  const next = (target ? urlFor(destination(target.section)) : path) + (suffix ? '?' + suffix : '') + source.hash
+  if (next !== current.pathname + current.search + current.hash) history.replaceState(history.state, '', next)
 }
 // Normalize old bookmarks before the router reads a same-document history entry.
 window.addEventListener('popstate', upgradeLink, true)

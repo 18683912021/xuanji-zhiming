@@ -3,6 +3,7 @@ import QuestionSituation from '../../features/divination/QuestionSituation.vue'
 import { usedSituation } from '../../features/divination/situation'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import NavLink from '../../components/NavLink.vue'
+import QuestionInput from '../../components/QuestionInput.vue'
 import CastReading from '../../features/divination/CastReading.vue'
 import CoinToss from '../../features/divination/CoinToss.vue'
 import LiuyaoBoard from '../../features/divination/LiuyaoBoard.vue'
@@ -230,11 +231,7 @@ function restart() {
               :class="{ selected: draft.method === method }" :aria-pressed="draft.method === method"
               :disabled="tossing" @tap="chooseMethod(method)">{{ method === 'coins' ? '三钱模拟' : '手动录入' }}</button>
           </view>
-          <view>
-            <text class="field-label">想问的事（可选）</text>
-            <textarea v-model="question" class="field area cast-question" aria-label="想问的事" maxlength="160"
-              :disabled="tossing" :placeholder="placeholder || '可以写下当下想问的事'" />
-          </view>
+          <QuestionInput v-model="question" :disabled="tossing" :placeholder="placeholder || '可以写下当下想问的事'" />
           <text class="muted small">已录 {{ visibleLines.length }} / 6 爻 · 由初爻向上录入</text>
         </template>
         <template v-if="draft.reviewing">
@@ -257,7 +254,7 @@ function restart() {
               @tap="recordRound()" @keydown.enter.prevent="recordRound()" @keydown.space.prevent="recordRound()">投三枚铜钱</button>
             <view class="actions">
               <button v-if="lines.length < 6 && !tossing" class="btn" @tap="quickCast">{{ lines.length ? '快摇剩余 ' + (6 - lines.length) + ' 爻' : '快摇六爻' }}</button>
-              <button v-if="previous?.coins && !tossing" class="link" @tap="replayRound">回放本轮投钱</button>
+              <button v-if="previous?.coins && !tossing" class="btn" @tap="replayRound">回放本轮投钱</button>
             </view>
           </template>
           <view v-else-if="currentIndex < 6" class="yao-choices">
@@ -274,8 +271,8 @@ function restart() {
           </view>
         </template>
         <view v-if="!draft.reviewing" class="actions cast-options">
-          <button class="link" :aria-expanded="showSettings" @tap="showSettings = !showSettings">{{ showSettings ? '收起高级选项' : '高级选项' }}</button>
-          <NavLink class="link" :to="historyTarget">起卦历史</NavLink>
+          <button class="btn" :aria-expanded="showSettings" @tap="showSettings = !showSettings">{{ showSettings ? '收起高级选项' : '高级选项' }}</button>
+          <NavLink class="btn" :to="historyTarget">起卦历史</NavLink>
           <NavLink class="link" :to="destination('divination', 'liuyao', { example: '1', from: origin, topic })">看公开示例 · 家人之贲</NavLink>
         </view>
         <text v-if="draft.legacy" class="notice">早期草稿仅存爻值，已恢复为手录。</text>
@@ -306,7 +303,6 @@ function restart() {
 .cast-result { position: relative; min-width: 0; }
 .cast-layout { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
 .cast-controls, .cast-board { border-color: #d6b66c52; background: linear-gradient(147deg, #2c1e39f0, #1a1225f5); }
-.cast-question { height: 74px; min-height: 74px; }
 .cast-progress { display: flex; justify-content: space-between; align-items: center; gap: 9px; }
 .cast-options { gap: 8px 12px; }
 .advanced-cast { border-top: 1px solid #b2926550; padding-top: 10px; }

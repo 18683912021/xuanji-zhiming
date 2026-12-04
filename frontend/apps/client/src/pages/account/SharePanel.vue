@@ -4,8 +4,9 @@ import { computed, onMounted, ref, watch } from 'vue'
 import AppIcon from '../../components/AppIcon.vue'
 import AppSwitch from '../../components/AppSwitch.vue'
 import NavLink from '../../components/NavLink.vue'
+import SharePosterButton from '../../components/SharePosterButton.vue'
 import { ApiError, api, apiMessage, identity, live, restoreIdentity } from '../../shared/api'
-import { back, confirmAction, destination, go, toast, urlFor, type Query } from '../../shared/navigation'
+import { back, confirmAction, destination, go, toast, type Query } from '../../shared/navigation'
 import { beijingDay, beijingStamp } from '../../shared/beijingTime'
 import { displayDate } from '../../shared/storage'
 import { hydrateReport } from '../../features/ai/reports'
@@ -143,7 +144,7 @@ async function publish() {
     } else if (!live) {
       id = createShare(shareFields.value.title, shareFields.value.summary)
     }
-    if (id) void go(destination('account', 'share', { id }))
+    if (id) void go(destination('account', 'share', { id, poster: live ? '1' : undefined }))
   } catch (cause) {
     error.value = apiMessage(cause)
   } finally {
@@ -170,19 +171,8 @@ function revoke(item: SharedItem) {
   })
 }
 
-let linkBase = ''
-// #ifdef H5
-linkBase = location.origin + location.pathname
-// #endif
-// #ifdef MP-WEIXIN
-const configuredWeb = (import.meta.env.VITE_XUANJI_PUBLIC_WEB_URL || '').trim().replace(/#.*$/, '')
-if (/^https:\/\/[^/\s?#]+(?:\/[^\s?#]*)?$/i.test(configuredWeb)
-  || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(?:\/[^\s?#]*)?$/i.test(configuredWeb)) linkBase = configuredWeb
-// #endif
-
-function shareUrl(share: SharedItem) {
-  if (!linkBase || !share.online || stateOf(share) !== 'active') return ''
-  return linkBase + '#' + urlFor(destination('account', 'share', { id: share.id }))
+function posterTarget(share: SharedItem) {
+  if (share.online && stateOf(share) === 'active') return destination('account', 'share', { id: share.id })
 }
 </script>
 
@@ -212,7 +202,7 @@ function shareUrl(share: SharedItem) {
           <text v-if="live && member && !source && !error" class="muted small">这份内容还没有可公开的在线记录。</text>
           <text v-if="error" role="alert" class="error">{{ error }}</text>
           <button class="btn primary" :disabled="publishing || (live && member && !preview)" @tap="publish">
-            {{ publishing ? '正在生成…' : !live ? '生成本机预览' : member ? '确认并生成分享链接' : '登录后生成分享' }}
+            {{ publishing ? '正在生成…' : !live ? '生成本机预览' : member ? '确认并生成分享海报' : '登录后生成分享' }}
           </button>
           <CopyButton v-if="reading?.kind === 'book' && shareFields.summary" :value="shareFields.summary" label="复制公开句子" />
           <button v-if="error && !preview && live" class="btn" @tap="refresh">重新读取</button>
@@ -240,7 +230,7 @@ function shareUrl(share: SharedItem) {
           </NavLink>
           <view v-else class="stack"><text>{{ item.title }}</text><text class="muted small">{{ linkStates[stateOf(item)] }} · {{ displayDate(beijingStamp(item.expiresAt || '', true)) }}</text></view>
           <view v-if="stateOf(item) === 'active'" class="actions">
-            <CopyButton v-if="item.online && linkBase" :value="shareUrl(item)" label="复制链接" />
+            <SharePosterButton :target="posterTarget(item)" :title="item.title" :summary="item.summary" />
             <button class="link" @tap="revoke(item)">撤回</button>
           </view>
         </view>
@@ -254,10 +244,8 @@ function shareUrl(share: SharedItem) {
       <text class="muted small">{{ publicShare.online ? '有效至 ' + displayDate(beijingStamp(publicShare.expiresAt || '', true)) : '本机预览' }}</text>
       <text v-if="error" class="error">{{ error }}</text>
       <view class="actions">
-        <CopyButton v-if="publicShare.online && linkBase" :value="shareUrl(publicShare)" variant="btn" label="复制分享链接" />
-        <!-- #ifdef MP-WEIXIN -->
-        <button v-if="publicShare.online" class="btn primary" open-type="share">发给微信好友</button>
-        <!-- #endif -->
+        <SharePosterButton :target="posterTarget(publicShare)" :title="publicShare.title" :summary="publicShare.summary"
+          :auto-open="!!own && query.poster === '1'" primary />
         <button v-if="own" class="btn" @tap="revoke(own)">撤回分享</button>
         <NavLink class="btn" :to="destination('home')" mode="reLaunch">回到首页</NavLink>
       </view>

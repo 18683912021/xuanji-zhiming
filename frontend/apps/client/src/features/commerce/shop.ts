@@ -1,6 +1,6 @@
 import { ref, shallowRef } from 'vue'
 import { accountStore, api, identity, live } from '../../shared/api'
-import { decodeRouteValue, destination, go, type Destination, type Query } from '../../shared/navigation'
+import { back, decodeRouteValue, destination, go, type Destination, type Query } from '../../shared/navigation'
 import { orders, productFavorites, type Catalog, type LegacyStatus, type Product } from './state'
 
 export interface ShopAccess {
@@ -79,11 +79,11 @@ export function catalogContext(query: Query): Query {
 }
 
 export function shopBack(target: Destination) {
+  if (target.section === 'account') return back(target)
   const pages = getCurrentPages()
   for (let delta = 1; delta < pages.length; delta++) {
     const page = pages.at(-1 - delta) as (typeof pages)[number] & { options?: Query; $page?: { options?: Query } }
     const options = page.options || page.$page?.options
-    if (page.route === 'pages/account/index' && target.section === 'account') return uni.navigateBack({ delta })
     if (page.route !== 'pages/commerce/index') break
     if (target.section === 'commerce' && options && options.view === target.view
       && (!target.query?.id || options.id === target.query.id)
