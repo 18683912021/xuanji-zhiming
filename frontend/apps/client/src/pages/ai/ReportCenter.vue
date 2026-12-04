@@ -717,7 +717,7 @@ function jumpToActions() {
               :to="reportEvidenceTarget(report.source, report.id, undefined, undefined, undefined, 'original-reading')"
               @click="originalOpened = true" @tap="originalOpened = true">查看原始体验结果</NavLink>
             <text v-else-if="report.online" class="muted small">原始记录已删除，此报告保留生成时的内容。</text>
-            <button class="link" @tap="jumpToActions">生成、分享与删除</button>
+            <button class="link" @tap="jumpToActions">分享与管理</button>
           </view>
           <view class="panel stack chapter-index">
             <text class="section-title">章节目录</text>
@@ -740,7 +740,6 @@ function jumpToActions() {
           </view>
           <view v-if="reportOptions" class="stack">
             <view class="panel actions">
-              <NavLink v-if="template" class="btn" :to="destination('ai', 'preview', { id: report.template })">换资料生成</NavLink>
               <button class="btn" @tap="remove(report)">删除报告</button>
             </view>
             <ReportFeedbackPanel v-if="report.online && member" :key="identity?.id + ':' + report.id" :report-id="report.id" />

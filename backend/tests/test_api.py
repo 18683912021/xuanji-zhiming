@@ -1637,6 +1637,7 @@ def test_report_share_preview_and_birthday_summary(client):
     source = {"report_id": report.json()["id"]}
     preview = client.post(f"{share}/preview", headers=owner, json=source)
     assert preview.status_code == 200, preview.text
+    assert preview.json()["title"] == "四柱与五行报告"
     assert client.post(f"{share}/preview", headers=other, json=source).status_code == 404
     assert client.post(share, headers=other, json=source).status_code == 404
     assert client.post(share, headers=owner, json={**source, "birthday": True}).status_code == 422

@@ -83,7 +83,7 @@ async def share_contents(
         if report.reading_id is None:
             raise ApiError(409, "report_source_missing", "原始记录已删除，报告摘要无法分享。")
         reading_id = report.reading_id
-        title, excerpt = "解读报告", f"一份{report.category}主题报告，共 {len(report.sections)} 个章节。"
+        title, excerpt = report.title, f"{report.category}主题 · {len(report.sections)} 个章节"
     else:
         if payload.event_id is not None:
             event = await db.get(AccountCalendarEvent, (account.id, payload.event_id))
