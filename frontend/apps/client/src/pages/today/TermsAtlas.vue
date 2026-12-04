@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { BEIJING_TIME_ZONE } from '../../shared/beijingTime'
 import { seasonArtwork } from '../../shared/artwork'
 import { computed, ref, shallowRef, watch } from 'vue'
 import NavLink from '../../components/NavLink.vue'
@@ -14,7 +15,7 @@ import { destination, type Query } from '../../shared/navigation'
 const props = defineProps<{ query: Query }>()
 const calendar = calendarSelection.state.value
 const requestedZone = props.query.timezone || (calendar.date && calendar.timezone) || todayClock.value.timezone
-const timezone = validZone(requestedZone) ? requestedZone : 'Asia/Shanghai'
+const timezone = validZone(requestedZone) ? requestedZone : BEIJING_TIME_ZONE
 const requestedYear = props.query.year || props.query.date?.slice(0, 4)
 const year = ref(requestedYear && /^\d{4}$/.test(requestedYear) && requestedYear >= '1901' && requestedYear <= '2099'
   ? requestedYear : dateInZone(timezone).slice(0, 4))

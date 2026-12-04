@@ -16,7 +16,7 @@ import { createReading, readings, updateReading, type Reading } from '../../feat
 import { prepareAttempt, readingAttempts, setAttempt, submitAttempt } from '../../features/divination/readingAttempts'
 import OracleVessel from './OracleVessel.vue'
 
-const props = defineProps<{ concernId?: string; topic?: string; restart?: boolean }>()
+const props = defineProps<{ concernId?: string; topic?: string; restart?: boolean; origin?: string }>()
 const concern = findConcern(props.concernId)
 const topic = ref<OracleTopic>(oracleTopic(props.topic, props.concernId))
 const question = ref('')
@@ -37,6 +37,8 @@ const chosenTopic = computed(() => {
   const saved = attempt.value?.payload as { topic?: string } | undefined
   return saved?.topic ? oracleTopic(saved.topic) : topic.value
 })
+const castContext = computed(() => ({ from: 'cast-tool', tool: 'oracle', origin: props.origin, topic: props.concernId, oracleTopic: props.topic }))
+const historyTarget = computed(() => destination('account', 'records', { ...castContext.value, kind: 'oracle' }))
 const topicLabel = computed(() => oracleTopics.find(item => item.value === chosenTopic.value)?.label)
 let timer: ReturnType<typeof setTimeout> | undefined
 let finishAnimation: (() => void) | undefined
@@ -106,13 +108,13 @@ function animate() {
   })
 }
 
-async function draw() {
+async function draw(quick = false) {
   if (!ready.value || busy.value || record.value) return
   pending.value = true
   error.value = ''
   const round = ++generation
   const inputs = { question: question.value.trim(), topic: topic.value }
-  const animation = attempt.value ? Promise.resolve() : animate()
+  const animation = attempt.value || quick ? Promise.resolve() : animate()
   try {
     let result: Reading | undefined
     if (live) {
@@ -207,7 +209,8 @@ async function save() {
           <button class="btn" @tap="restart">准备抽下一签</button>
         </view>
         <view class="oracle-result"><view id="oracle-result-anchor" class="page-scroll-anchor" aria-hidden="true" /><CastReading :key="record.id" :reading="record" question-at-side>
-          <NavLink class="btn primary" :to="destination('account', 'result', { id: record.id })">查看体验记录</NavLink>
+          <NavLink class="btn primary" :to="destination('account', 'result', { ...castContext, id: record.id })">查看本次记录</NavLink>
+          <NavLink class="link" :to="historyTarget">问签历史</NavLink>
         </CastReading></view>
       </view>
     </template>
@@ -223,20 +226,22 @@ async function save() {
           <text v-if="error" class="error" role="alert">{{ error }}</text>
           <button v-if="moving" class="btn" @tap="settleMotion">跳过动画</button>
           <button v-else class="btn primary" role="button" tabindex="0" :disabled="!ready || pending"
-            @tap="draw" @keydown.enter.prevent="draw" @keydown.space.prevent="draw">
+            @tap="draw()" @keydown.enter.prevent="draw()" @keydown.space.prevent="draw()">
             {{ pending ? '正在读取…' : error ? '重试本次抽签' : attempt?.readingId ? '查看上次签文' : attempt ? '继续本次抽签' : '抽一支签' }}
           </button>
+          <button v-if="!attempt && !busy" class="btn" :disabled="!ready" @tap="draw(true)">快速出签</button>
+          <NavLink v-if="!busy" class="link" :to="historyTarget">问签历史</NavLink>
           <button v-if="attempt && !busy" class="link" @tap="restart">另起一签</button>
           <text v-if="!live" class="muted small">本机示例</text>
         </view>
       </view>
       <view v-if="!attempt" class="panel stack oracle-setup">
+        <SelectField :model-value="topic" label="抽签主题" :options="[...oracleTopics]"
+          @update:model-value="!busy && (topic = oracleTopic($event))" />
         <button hover-class="brand-text-press" class="link" :aria-expanded="detailsOpen" @tap="detailsOpen = !detailsOpen">
-          {{ detailsOpen ? '收起主题与问题' : '调整主题或写下问题' }}
+          {{ detailsOpen ? '收起问题' : '写下问题（可选）' }}
         </button>
         <template v-if="detailsOpen">
-          <SelectField :model-value="topic" label="抽签主题" :options="[...oracleTopics]"
-            @update:model-value="topic = oracleTopic($event)" />
           <view>
             <text class="field-label">想问的事（可选）</text>
             <textarea v-model="question" class="field area" aria-label="想问的事" maxlength="160" :disabled="busy"
@@ -257,6 +262,7 @@ async function save() {
 .oracle-setup { grid-column: 1; grid-row: 1; align-self: start; }
 .oracle-stage { grid-column: 2; position: relative; isolation: isolate; display: grid; justify-items: center; gap: 16px; overflow: hidden; min-height: 386px; padding: 25px 18px; border: 1px solid #d6ba775b; border-radius: 15px; background: radial-gradient(ellipse at 50% 36%, #73516e52, #1b102871 67%); box-shadow: inset 0 0 0 4px #b88a4d14, 0 22px 48px #10091685; }
 .oracle-stage:only-child { grid-column: 1 / -1; width: min(100%, 620px); justify-self: center; }
+@media (max-height:520px) and (min-width:768px) { .oracle-stage { min-height:0; padding:12px; gap:8px; } }
 .stage-halo { position: absolute; top: 13%; left: 50%; width: min(80%, 310px); aspect-ratio: 1; border-radius: 50%; border: 1px solid #dfb47744; box-shadow: inset 0 0 0 7px #e6b57612, 0 0 26px #d9935920; transform: translateX(-50%); z-index: -1; }
 .oracle-object { display: grid; justify-items: center; margin: 0; width: min(100%, 244px); height: 258px; align-items:center; background: transparent; border: 0; transform-origin: center 72%; }
 .stage-copy { width: min(100%, 240px); text-align: center; gap: 8px; }

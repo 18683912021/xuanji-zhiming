@@ -1,6 +1,8 @@
+import json
 from datetime import date as calendar_date
 from datetime import timedelta
 from hashlib import sha256
+from pathlib import Path
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -22,12 +24,21 @@ from app.readings.rules import light_catalog
 router = APIRouter(prefix="/me/favorites", tags=["收藏"])
 
 
+with (Path(__file__).parents[1] / "readings" / "culture_atlas_v1.json").open(encoding="utf-8") as file:
+    _atlases = json.load(file)
+CULTURE_TITLES = {
+    (kind, entry["id"]): atlas["title"] + " · " + entry["term"]
+    for kind, atlas in _atlases.items() for entry in atlas["entries"]
+}
+
+
 class FavoriteTarget(BaseModel):
     category: Literal["reading", "catalog", "fortune", "calendar"]
     id: UUID | None = None
     sign: Sign | None = None
     topic: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9-]{0,31}$")] | None = None
-    view: Literal["calendar", "star", "perpetual", "almanac", "auspicious", "terms", "fortune", "personal"] | None = None
+    entry: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9-]{0,31}$")] | None = None
+    view: Literal["face", "palm", "calendar", "star", "perpetual", "almanac", "auspicious", "terms", "fortune", "personal"] | None = None
     date: calendar_date | None = None
     period: FortunePeriod | None = None
     revision: Annotated[int, Field(ge=1, le=999999)] | None = None
@@ -40,7 +51,10 @@ class FavoriteTarget(BaseModel):
 
     @model_validator(mode="after")
     def check_target(self):
-        if self.category == "reading":
+        if self.entry is not None:
+            valid = (self.category == "catalog" and self.view in ("face", "palm")
+                     and self.sign is self.topic is self.id is self.date is None)
+        elif self.category == "reading":
             valid = self.id is not None and self.view is self.sign is self.date is None
         elif self.category == "catalog":
             valid = (self.sign is None) != (self.topic is None) and self.view is self.id is self.date is None
@@ -71,6 +85,8 @@ class FavoriteTarget(BaseModel):
 
     @property
     def key(self) -> str:
+        if self.entry:
+            return f"atlas:{self.view}:{self.entry}"
         if self.topic:
             return "topic:" + self.topic
         key = ":".join(str(value) for value in (self.view, self.date, self.id, self.sign, self.period) if value is not None)
@@ -111,7 +127,7 @@ async def favorites(db: DbSession, account: Member) -> list[FavoriteOut]:
         FavoriteOut(target=target, title=row.title, available=(
             target.id in owned_readings if target.category == "reading"
             else target.id in owned_profiles if target.view == "personal"
-            else True
+            else (not target.entry or (target.view, target.entry) in CULTURE_TITLES)
         ))
         for row, target in zip(rows, targets, strict=True)
     ]
@@ -120,6 +136,12 @@ async def favorites(db: DbSession, account: Member) -> list[FavoriteOut]:
 @router.put("", status_code=204)
 async def change_favorite(payload: FavoriteChange, db: DbSession, account: Member):
     target = payload.target
+    title = payload.title
+    if target.entry:
+        canonical = CULTURE_TITLES.get((target.view, target.entry))
+        if payload.active and not canonical:
+            raise ApiError(404, "favorite_target_not_found", "图鉴条目已更新，请重新选择。")
+        title = canonical or "已下架图鉴条目"
     if payload.active and target.topic and not any(item["id"] == target.topic for item in light_catalog["topics"]):
         raise ApiError(404, "favorite_target_not_found", "专题不可访问。")
     if payload.active and target.id:
@@ -130,10 +152,10 @@ async def change_favorite(payload: FavoriteChange, db: DbSession, account: Membe
 
     statement = insert(AccountFavorite).values(
         account_id=account.id, category=target.category, target_id=target.key,
-        target=target.model_dump(mode="json"), title=payload.title, active=payload.active, updated_at=utc_now(),
+        target=target.model_dump(mode="json", exclude_none=True), title=title, active=payload.active, updated_at=utc_now(),
     )
     updates = {"target_id": AccountFavorite.target_id} if payload.migrate else {
-        "active": payload.active, "title": payload.title, "updated_at": utc_now(),
+        "active": payload.active, "title": title, "updated_at": utc_now(),
     }
     await db.execute(statement.on_duplicate_key_update(**updates))
     await db.commit()

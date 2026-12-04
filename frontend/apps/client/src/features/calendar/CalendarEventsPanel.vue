@@ -7,11 +7,11 @@ import NavLink from '../../components/NavLink.vue'
 import SelectField from '../../components/SelectField.vue'
 import BirthProfilePicker from '../account/BirthProfilePicker.vue'
 import LunarBirthField from '../account/LunarBirthField.vue'
-import { deviceTimezone } from '../account/birth'
+import { BEIJING_TIME_ZONE } from '../account/birth'
 import { defaultProfile, preferences, refreshBirthProfiles, savedProfiles } from '../account/state'
 import { apiMessage, identity, live, requestId, restoreIdentity } from '../../shared/api'
 import { back, confirmAction, decodeRouteValue, destination, go, toast, type Query } from '../../shared/navigation'
-import { dateKey, displayDate, parseDate } from '../../shared/storage'
+import { dateKey, displayDate } from '../../shared/storage'
 import { solarDateToLunar } from '../charts/bazi'
 import {
   calendarEventReturn, countdown, events, eventSolarDate, nextOccurrence, refreshCalendarEvents, removeCalendarEvent, saveCalendarEvent,
@@ -19,6 +19,7 @@ import {
 } from './events'
 import { checkEventReminders, readReminderPermission, reminderDelivery, reminderLog, requestCalendarPermission } from './eventReminders'
 import { validZone } from './astronomy'
+import { supportedCalendarDate } from './calendar'
 
 const props = defineProps<{ view: string; query: Query }>()
 const eventId = ref(props.query.id || requestId())
@@ -30,9 +31,9 @@ const detailsOpen = ref(false)
 const title = ref('')
 const note = ref('')
 const initialZone = decodeRouteValue(props.query.timezone)
-const timeZone = ref(validZone(initialZone) ? initialZone : deviceTimezone())
+const timeZone = ref(validZone(initialZone) ? initialZone : BEIJING_TIME_ZONE)
 const initialDate = props.query.date || ''
-const chosenDate = ref(/^\d{4}-\d{2}-\d{2}$/.test(initialDate) && dateKey(parseDate(initialDate)) === initialDate ? initialDate : dateKey())
+const chosenDate = ref(supportedCalendarDate(initialDate) ? initialDate : dateKey())
 const calendar = ref<'solar' | 'lunar'>('solar')
 const lunar = ref({ year: '', month: '', day: '' })
 const repeat = ref<Repeat>('单次')
@@ -86,7 +87,7 @@ function useEvent(item: CalendarEvent) {
   overflow.value = item.overflow || 'skip'
   reminder.value = item.reminder
   birthday.value = item.birthday
-  timeZone.value = item.timezone || deviceTimezone()
+  timeZone.value = item.timezone || BEIJING_TIME_ZONE
   sourceId.value = item.source_profile_id || ''
   sourceName.value = item.source_profile_name || ''
   if (item.lunar) {
@@ -122,7 +123,7 @@ function fromProfile() {
   sourceName.value = selected.name
   title.value = selected.name + '的生日'
   chosenDate.value = selected.date
-  timeZone.value = selected.timezone || deviceTimezone()
+  timeZone.value = selected.timezone || BEIJING_TIME_ZONE
   repeat.value = '每年'
   birthday.value = true
   if (selected.lunarBirth) {
@@ -139,7 +140,7 @@ async function save() {
     const lunarDate = calendar.value === 'lunar' ? lunarParts() : undefined
     const date = lunarDate ? eventSolarDate(lunarDate) : chosenDate.value
     const value = await saveCalendarEvent({
-      id: eventId.value, title: title.value.trim(), note: note.value.trim(), date, timezone: timeZone.value.trim() || deviceTimezone(),
+      id: eventId.value, title: title.value.trim(), note: note.value.trim(), date, timezone: timeZone.value.trim() || BEIJING_TIME_ZONE,
       repeat: repeat.value, overflow: overflow.value, birthday: birthday.value, reminder: reminder.value, lunar: lunarDate,
       source_profile_id: sourceId.value || undefined, source_profile_name: sourceName.value || undefined,
     })
@@ -230,11 +231,6 @@ function status(date: string | undefined, timezone?: string) {
         <button v-else class="btn" @tap="fromProfile">导入 {{ profile.name }} 的生日</button>
       </view>
       <view><text class="field-label">私人备注</text><textarea v-model="note" class="field area" aria-label="私人备注" maxlength="500" placeholder="写下想记住的细节" /></view>
-      <view>
-        <text class="field-label">事件时区</text>
-        <input v-model="timeZone" class="field" aria-label="事件时区" maxlength="64" placeholder="Asia/Shanghai" />
-        <text class="muted small">全天事件保留所选日期，倒数和提醒按此时区计算。</text>
-      </view>
       <SelectField label="重复方式" :model-value="repeat" :options="['单次', '每周', '每月', '每年'].map(value => ({ value, label: value }))"
         @update:model-value="repeat = $event as Repeat" />
       <SelectField v-if="repeat === '每月' || repeat === '每年'" label="遇到没有对应日的月份" :model-value="overflow"

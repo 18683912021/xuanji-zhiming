@@ -27,16 +27,28 @@ def describe(doc):
     method = doc.request.get("method")
     method_ref = doc.fact("/method", "起卦方式", {"mixed": "三钱与手录混合", "manual": "手动录入", "coins": "三钱模拟"}.get(method),
                           source="request") if method else None
-    candidates = []
-    positions = [n for n in focus.get("positions", []) if isinstance(n, int) and 1 <= n <= 6]
-    for n in positions:
-        candidates.extend([refs[n - 1], doc.fact(f"/analysis/base/lines/{n - 1}/kin", YAO_NAMES[n - 1] + "六亲",
-                                                  kind="传统取用", rule=focus.get("reason", ""))])
+    kin = focus.get("kin")
+    field, label = ("kin", "六亲") if kin else ("role", "所处位置")
+    candidates, names = [], []
+    rows = (analysis.get("base") or {}).get("lines") or []
+    for n in dict.fromkeys(n for n in focus.get("positions", []) if type(n) is int and 1 <= n <= len(rows) and n <= 6):
+        row = rows[n - 1]
+        value = row.get(field) if isinstance(row, dict) else None
+        if (kin and value != kin) or (not kin and value not in ("世", "应")):
+            continue
+        names.append(YAO_NAMES[n - 1] + ("" if kin else "（" + value + "）"))
+        candidates.extend([refs[n - 1], doc.fact(f"/analysis/base/lines/{n - 1}/{field}", YAO_NAMES[n - 1] + label,
+                                                kind="传统取用" if kin else "世应", rule=focus.get("reason", ""))])
     category = doc.fact("/analysis/focus/topic", "所问事项", focus.get("label"))
-    evidence = [category, *candidates] if category else [method_ref, *refs]
-    sentence = ("、".join(YAO_NAMES[n - 1] for n in positions) + f"同属{focus.get('kin')}，都可用来观察{focus.get('label')}。"
-                if positions else "本卦没有这类明现候选，现有材料只够核对原值。" if focus.get("kin")
-                else "一般问题先看所记六值和动静。" if focus else "这份记录能还原六个爻值及其动静。")
+    evidence = [category, *candidates] if candidates else [category, method_ref, *refs]
+    if names and kin:
+        sentence = "、".join(names) + f"同属{kin}，都可用来观察{focus.get('label')}。"
+    elif names:
+        sentence = "先看本卦的" + "和".join(names) + "。把手里能确认的事实与需要进一步核实的条件分开记录。"
+    elif kin:
+        sentence = "本卦没有这类明现候选，现有材料只够核对原值。"
+    else:
+        sentence = "这份记录能还原六个爻值及其动静，缺少可核对的世应位置。"
     doc.section("focus", "这件事主要看哪里", doc.summary, sentence, "", evidence)
     changes = "、".join(YAO_NAMES[i] for i in moving)
     base, changed = doc.result.get("hexagram"), doc.result.get("changed_hexagram")
@@ -60,4 +72,4 @@ def describe(doc):
         ("local", "起卦地方时"), ("timezone", "排盘时区"), ("day_boundary", "换日口径"),
         ("month_pillar", "月建"), ("day_pillar", "日辰"))]
     doc.section("verify", "现在能核实什么", doc.action,
-                "把自己能核实的一项与需要请对方确认的一项各写在一行。", "", evidence + roles + clock_refs + [method_ref])
+                "把已经确认的一项与仍需核实的一项各写在一行。", "", evidence + roles + clock_refs + [method_ref])

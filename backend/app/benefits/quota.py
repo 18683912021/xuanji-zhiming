@@ -11,6 +11,7 @@ from app.core.db import DbSession, utc_now
 from app.core.errors import ApiError
 
 type QuotaKind = Literal["ai", "report"]
+type QuotaStatus = Literal["available", "all_reserved", "exhausted"]
 ZONE = ZoneInfo("Asia/Shanghai")
 FREE_LIMITS = {"ai": 8, "report": 3}
 TRIAL_LIMITS = {"ai": 12, "report": 5}
@@ -32,6 +33,14 @@ def limits(account: BenefitAccount | None, now: datetime) -> dict[str, int]:
     return TRIAL_LIMITS if account and account.trial_ends_at and account.trial_ends_at > now else FREE_LIMITS
 
 
+def quota_status(limit: int, used: int, pending: int) -> QuotaStatus:
+    if used >= limit:
+        return "exhausted"
+    if used + pending >= limit:
+        return "all_reserved"
+    return "available"
+
+
 async def quota_rows(db: DbSession, owner: UUID, now: datetime) -> dict:
     day, reset = window(now)
     plan = await db.get(BenefitAccount, owner)
@@ -41,11 +50,13 @@ async def quota_rows(db: DbSession, owner: UUID, now: datetime) -> dict:
     ).group_by(QuotaEntry.kind, QuotaEntry.state))
     counts = {(kind, state): total for kind, state, total in rows}
     quotas = {}
+    states = {}
     for kind, limit in limits(plan, now).items():
         used = counts.get((kind, "consumed"), 0)
         pending = counts.get((kind, "reserved"), 0)
         quotas[kind] = {"limit": limit, "used": used, "pending": pending, "remaining": max(0, limit - used - pending)}
-    return {"day": day, "reset_at": reset, "timezone": ZONE.key, "quotas": quotas}
+        states[kind] = quota_status(limit, used, pending)
+    return {"day": day, "reset_at": reset, "timezone": ZONE.key, "quotas": quotas, "quota_states": states}
 
 
 async def entry_for(db: DbSession, owner: UUID, kind: QuotaKind, operation: str) -> QuotaEntry | None:
@@ -65,9 +76,10 @@ async def reserve(
     if row and row.state == "reserved" and row.lease_until > now:
         raise ApiError(409, "quota_in_progress", "该请求正在处理，请稍后查看或沿用原编号重试。")
     status = await quota_rows(db, owner, now)
-    if status["quotas"][kind]["remaining"] == 0:
+    state = status["quota_states"][kind]
+    if state != "available":
         label = "AI" if kind == "ai" else "报告"
-        if status["quotas"][kind]["used"] < status["quotas"][kind]["limit"]:
+        if state == "all_reserved":
             raise ApiError(429, "quota_all_reserved", f"{label}的剩余次数正在处理其他请求，完成或失败后可刷新核对。")
         reset = status["reset_at"].strftime("%m月%d日 %H:%M")
         raise ApiError(429, "quota_exhausted", f"今日{label}额度已用完，北京时间{reset}恢复。")

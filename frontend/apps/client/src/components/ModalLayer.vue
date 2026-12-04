@@ -25,7 +25,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { trackModalHistory } from '../shared/modalHistory'
 // #endif
 
-const props = defineProps<{ label: string; skipHistory?: boolean; preventClose?: boolean }>()
+const props = defineProps<{ label: string; skipHistory?: boolean; preventClose?: boolean; passThrough?: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 
 // #ifdef H5
@@ -113,11 +113,30 @@ onBeforeUnmount(() => {
   if (!layers.length) pageLayers.delete(owner)
 })
 
+let leaving = false
+let finishRelease: (() => void) | undefined
 function didLeave() {
+  if (leaving) { finishRelease?.(); return }
   layers.at(-1)?.()
-  void nextTick(() => { shown.value = true })
+  void nextTick(() => { if (!leaving) shown.value = true })
 }
 // #endif
+
+async function releaseNativeScroll() {
+  // #ifdef MP-WEIXIN
+  leaving = true
+  if (!hasPageContainer || rank.value !== 0 || !shown.value) return
+  // Native page-container restores the page offset on hide. Removing it while
+  // shown can leave the underlying page clipped to a single viewport.
+  await new Promise<void>(resolve => {
+    const timer = setTimeout(done, 350)
+    function done() { clearTimeout(timer); finishRelease = undefined; resolve() }
+    finishRelease = done
+    shown.value = false
+  })
+  // #endif
+}
+defineExpose({ releaseNativeScroll })
 </script>
 
 <template>
@@ -129,10 +148,10 @@ function didLeave() {
   <!-- #ifdef MP-WEIXIN -->
   <root-portal>
     <page-container v-if="hasPageContainer && rank === 0" :show="shown" :overlay="false" :duration="0" :z-index="1999"
-      position="bottom" custom-style="height:1px;background:transparent" lock-scroll
+      position="bottom" custom-style="height:1px;background:transparent" :lock-scroll="!passThrough"
       @beforeleave="shown = false" @afterleave="didLeave" />
-    <view class="portal-layer" :style="{ zIndex: 2100 + rank, pointerEvents: rank === layers.length - 1 ? 'auto' : 'none' }"
-      :aria-hidden="rank !== layers.length - 1" @touchmove.self.stop.prevent>
+    <view class="portal-layer" :style="{ zIndex: 2100 + rank, pointerEvents: rank === layers.length - 1 && !passThrough ? 'auto' : 'none' }"
+      :aria-hidden="rank !== layers.length - 1 || passThrough">
       <slot />
     </view>
   </root-portal>

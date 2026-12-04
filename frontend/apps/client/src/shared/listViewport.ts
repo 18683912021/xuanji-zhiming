@@ -1,5 +1,5 @@
 import { getCurrentInstance, nextTick, onActivated, onBeforeUnmount, ref, type ComponentPublicInstance } from 'vue'
-import { onHide, onPageScroll, onShow } from '@dcloudio/uni-app'
+import { onHide, onShow } from '@dcloudio/uni-app'
 
 // uni-app detaches cached H5 pages during navigation. Browsers can reset the
 // scrollTop of an overflow container even when Vue retains its component state.
@@ -31,8 +31,9 @@ export function usePageViewport(rememberOnHide?: (top: number) => void) {
   let top = 0
   onShow(() => { appearance.value++ })
   onHide(() => rememberOnHide?.(top))
-  onPageScroll(({ scrollTop }) => { top = scrollTop })
-  return { appearance, readScroll: () => top }
+  // Register this handler in the page SFC so uni includes the native WeChat scroll hook.
+  function trackScroll({ scrollTop }: { scrollTop: number }) { top = scrollTop }
+  return { appearance, readScroll: () => top, trackScroll }
 }
 
 export async function restorePageViewport(top: number) {
@@ -46,14 +47,14 @@ export function usePageAnchor() {
   onShow(() => { visible = true })
   onHide(() => { visible = false })
   onBeforeUnmount(() => { visible = false })
-  return (selector: string) => {
+  return (selector: string, inset = 0) => {
     if (!component || !visible) return
     const query = uni.createSelectorQuery().in(component)
     let top: number | undefined
     query.select(selector).boundingClientRect(node => { top = !Array.isArray(node) ? node?.top : undefined })
     query.selectViewport().scrollOffset(viewport => {
       if (visible && top !== undefined && !Array.isArray(viewport)) {
-        uni.pageScrollTo({ scrollTop: Math.max(0, (viewport?.scrollTop || 0) + top), duration: 0 })
+        uni.pageScrollTo({ scrollTop: Math.max(0, (viewport?.scrollTop || 0) + top - inset), duration: 0 })
       }
     })
     query.exec()

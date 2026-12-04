@@ -9,6 +9,7 @@ from lunar_python.util import LunarUtil
 
 from app.core.errors import ApiError
 from app.readings.bazi import (
+    ELEMENTS,
     PAIR_RULES,
     PILLAR_LABELS,
     TERM_ZONE,
@@ -275,7 +276,7 @@ def natal_cards(member):
             [month_fact, *strength, *modifiers, climate],
         )
     )
-    count = "、".join(f"{k}{v}" for k, v in chart["elements"].items())
+    count = "、".join(f"{element}{chart['elements'][element]}" for element in ELEMENTS)
     hidden_facts = [
         evidence(
             "藏干", f"{PILLAR_LABELS[k]}{p['ganzhi']}藏{'、'.join(p['hidden_stems'])}。", (mid, k)
@@ -323,7 +324,8 @@ def period_facts(member, column, label):
     )
     refs = [(mid, "day")] if day else []
     facts = [evidence("岁" if label == "流年" else "运", text, *refs)]
-    for k, p in chart["pillars"].items():
+    for k in PILLAR_LABELS:
+        p = chart["pillars"][k]
         if p and (hits := interactions(p["ganzhi"], column)):
             facts.append(
                 evidence(
@@ -568,8 +570,7 @@ def pair_cards(left, right, hits, scene):
                 *(
                     (m["id"], k)
                     for m in (left, right)
-                    for k, p in m["chart"]["pillars"].items()
-                    if p
+                    for k in PILLAR_LABELS if m["chart"]["pillars"][k]
                 ),
             )
         )
@@ -629,7 +630,7 @@ def relationship_overview(left, right, hits, scene, interaction):
         )]
     else:
         text = "目前的已知柱位没有重叠的干支五行，可以先各自说出对同一件事的期待。"
-        refs = [(m["id"], key) for m in (left, right) for key, p in m["chart"]["pillars"].items() if p]
+        refs = [(m["id"], key) for m in (left, right) for key in PILLAR_LABELS if m["chart"]["pillars"][key]]
         facts = [evidence("五行", f"已知干支的五行分别为{'、'.join(first)}和{'、'.join(second)}。", *refs)]
     common = card("shared", "共同点", text, "回想一个双方都认可的安排，核对当时各自重视什么。", facts)
     priority = next((index for kind in ("地支六冲", "地支六害")

@@ -6,7 +6,7 @@ ROLES = {
         "legacy_name": "AI 占星师",
         "opening": "你想先看平时的反应，还是最近这段时间的变化？",
         "scope": "西洋本命盘、比较盘与行运的盘面证据",
-        "reading_kinds": ("astro", "match-astro", "astro-transit", "astro-daily"),
+        "reading_kinds": ("astro", "match-astro", "astro-transit", "astro-daily", "astro-period"),
         "legacy_kinds": ("dice",),
         "example": "这组相位的实际角距是多少？",
         "missing": "请先关联一份本命盘、比较盘或行运记录，再核对该星体和相位。",
@@ -57,7 +57,7 @@ ROLES = {
 READING_LABELS = {
     "tarot": "塔罗牌阵", "daily": "每日塔罗", "liuyao": "六爻", "oracle": "问签",
     "dice": "星骰", "book": "答案之书", "astro": "本命盘", "match-astro": "比较盘",
-    "astro-transit": "行运", "astro-daily": "个人每日行运相位", "dream": "梦境记录", "bazi": "八字", "match-bazi": "八字合盘",
+    "astro-transit": "行运", "astro-daily": "个人每日行运相位", "astro-period": "个人周期行运", "dream": "梦境记录", "bazi": "八字", "match-bazi": "八字合盘",
     "bazi-study": "八字解读", "advanced-astro": "进阶星盘",
 }
 

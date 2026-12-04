@@ -2,7 +2,7 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Annotated
 from uuid import UUID, uuid4, uuid5
 
@@ -14,10 +14,9 @@ from sqlalchemy import func, or_, select, update
 from app.accounts.auth import Member
 from app.accounts.models import Account
 from app.agent.evidence import citation_reading_id, reading_snapshot
-from app.agent.models import Conversation, Turn
+from app.agent.models import Conversation, OfficialRoom, Turn
 from app.agent.private_roles import owned_role
 from app.agent.private_roles import router as private_roles_router
-from app.agent.private_roles import snapshot as private_role_snapshot
 from app.agent.prompts import PROMPT_VERSION, READING_LABELS, ROLES, supports_reading
 from app.agent.schemas import (
     Citation,
@@ -26,6 +25,7 @@ from app.agent.schemas import (
     ConversationUpdate,
     PrivateRoleSnapshot,
     Reply,
+    Role,
     TurnInput,
     TurnOut,
     TurnStop,
@@ -93,6 +93,28 @@ async def role_participation(request: Request, response: Response, db: DbSession
     return dict(rows.all())
 
 
+def ordinary_conversations(account_id: UUID, role: str):
+    has_reading_turn = select(Turn.id).where(Turn.conversation_id == Conversation.id, Turn.task == "reading").exists()
+    return select(Conversation).where(
+        Conversation.account_id == account_id, Conversation.role == role,
+        Conversation.role_snapshot.is_(None), Conversation.reading_id.is_(None),
+        Conversation.dream_context.is_(None), ~has_reading_turn,
+    )
+
+
+@router.get("/roles/{role}/room")
+async def official_room(role: Role, db: DbSession, account: Member, response: Response) -> dict:
+    response.headers["Cache-Control"] = "private, no-store"
+    room = await db.get(OfficialRoom, (account.id, role))
+    archived = None
+    if room is None:
+        archived = await db.scalar(ordinary_conversations(account.id, role).where(
+            Conversation.archived.is_(True),
+            select(Turn.id).where(Turn.conversation_id == Conversation.id).exists(),
+        ).order_by(Conversation.updated_at.desc(), Conversation.id.desc()).limit(1))
+    return {"conversation_id": room.conversation_id if room else None, "archived_id": archived.id if archived else None}
+
+
 @router.post("/conversations", status_code=201)
 async def create_conversation(
     payload: ConversationInput, db: DbSession, account: Member,
@@ -107,12 +129,10 @@ async def create_conversation(
         ).with_for_update())
         if previous is not None:
             return ConversationOut.model_validate(previous)
-    private = None
     if payload.private_role_id is not None:
-        private = private_role_snapshot(await owned_role(payload.private_role_id, db, account, lock=True))
-        if payload.private_role_version is not None and payload.private_role_version != private.version:
-            raise ApiError(409, "private_role_version_changed", "此角色已有更新。请重新选择角色再开聊。")
-    domain = private.domain if private else payload.role
+        await owned_role(payload.private_role_id, db, account)
+        raise ApiError(410, "private_role_retired", "可以回看原私有角色对话。请选择官方角色开始对话。")
+    domain = payload.role
     if payload.dream_context is not None and (domain != "dream" or payload.reading_id is None):
         raise ApiError(422, "invalid_dream_context", "梦境线索需关联一份私人梦境记录。")
     if payload.reading_id is not None:
@@ -123,8 +143,8 @@ async def create_conversation(
         id=conversation_id,
         account_id=account.id,
         role=domain,
-        title=payload.title or (private.name if private else ROLES[domain]["name"]),
-        role_snapshot=private.model_dump(mode="json") if private else None,
+        title=payload.title or ROLES[domain]["name"],
+        role_snapshot=None,
         reading_id=payload.reading_id,
         dream_context=payload.dream_context.model_dump() if payload.dream_context else None,
     )
@@ -141,6 +161,8 @@ async def list_conversations(
     offset: Annotated[int, Query(ge=0, le=10000)] = 0,
     archived: bool = False,
     search: Annotated[str, Query(max_length=96)] = "",
+    before_id: UUID | None = None,
+    before_at: datetime | None = None,
 ) -> list[ConversationOut]:
     latest_message = (
         select(func.left(func.coalesce(Turn.reply["text"].as_string(), Turn.question), 160))
@@ -150,6 +172,9 @@ async def list_conversations(
     query = select(Conversation, latest_message).where(
         Conversation.account_id == account.id, Conversation.archived == archived
     )
+    if before_at is not None and before_id is not None:
+        query = query.where((Conversation.updated_at < before_at)
+                            | ((Conversation.updated_at == before_at) & (Conversation.id < before_id)))
     if term := search.strip():
         matching_roles = [key for key, spec in ROLES.items() if any(
             term.casefold() in name.casefold() for name in (spec["name"], spec["legacy_name"])
@@ -193,7 +218,9 @@ async def get_conversation(
 async def update_conversation(
     conversation_id: UUID, payload: ConversationUpdate, db: DbSession, account: Member
 ) -> ConversationOut:
+    await lock_account(db, account.id)
     item = await owned_conversation(db, account, conversation_id, lock=True)
+    was_archived = item.archived
     if payload.title is not None:
         item.title = payload.title
     if payload.archived is not None:
@@ -206,6 +233,14 @@ async def update_conversation(
         if item.reading_id != payload.reading_id:
             item.dream_context = None
         item.reading_id = payload.reading_id
+    room = await db.get(OfficialRoom, (account.id, item.role), with_for_update=True)
+    if room and room.conversation_id == item.id and (item.archived or item.reading_id is not None):
+        await db.delete(room)
+    elif room is None and was_archived and not item.archived:
+        await db.flush()
+        ordinary = await db.scalar(ordinary_conversations(account.id, item.role).where(Conversation.id == item.id))
+        if ordinary and await db.scalar(select(Turn.id).where(Turn.conversation_id == item.id).limit(1)):
+            db.add(OfficialRoom(account_id=account.id, role=item.role, conversation_id=item.id))
     item.updated_at = utc_now()
     await db.commit()
     return ConversationOut.model_validate(item)
@@ -213,7 +248,9 @@ async def update_conversation(
 
 def turn_out(turn: Turn) -> TurnOut:
     chunks = turn.stream_chunks or []
+    reference = (turn.usage or {}).get("reference_reading_id")
     result = TurnOut.model_validate(turn).model_copy(update={
+        "reference_reading_id": UUID(reference) if reference else None,
         "partial_text": "".join(chunks) if turn.status in ("running", "stopped") else "",
         "last_seq": len(chunks),
     })
@@ -273,6 +310,27 @@ async def prepare_turn(
 ) -> PreparedTurn:
     await lock_account(db, account.id)
     conversation = await owned_conversation(db, account, conversation_id, lock=True)
+    return await prepare_conversation_turn(conversation, payload, request, db, account)
+
+
+async def prepare_official_turn(role: Role, payload: TurnInput, request: Request, db: DbSession, account: Member) -> PreparedTurn:
+    if payload.task != "general" or payload.reference_reading_id is not None:
+        raise ApiError(422, "official_room_general_only", "请在原记录里打开专属解读。")
+    await lock_account(db, account.id)
+    room = await db.get(OfficialRoom, (account.id, role), with_for_update=True)
+    if room:
+        conversation = await owned_conversation(db, account, room.conversation_id, lock=True)
+    else:
+        conversation = Conversation(id=uuid4(), account_id=account.id, role=role, title=ROLES[role]["name"])
+        db.add(conversation)
+        await db.flush()
+        db.add(OfficialRoom(account_id=account.id, role=role, conversation_id=conversation.id))
+    return await prepare_conversation_turn(conversation, payload, request, db, account)
+
+
+async def prepare_conversation_turn(
+    conversation: Conversation, payload: TurnInput, request: Request, db: DbSession, account: Member
+) -> PreparedTurn:
     now = utc_now()
     prior = await db.scalar(
         select(Turn).where(
@@ -296,6 +354,8 @@ async def prepare_turn(
     elif payload.retry:
         raise ApiError(404, "turn_not_found", "待重试的消息不存在。")
 
+    if conversation.role_snapshot is not None:
+        raise ApiError(409, "private_role_retired", "私有角色对话可回看。请选择官方角色开始对话。")
     if conversation.archived:
         raise ApiError(409, "conversation_archived", "请先恢复此会话再继续发送。")
     active = await db.scalar(
@@ -456,6 +516,20 @@ async def send(
     request: Request,
     prepared: Annotated[PreparedTurn, Depends(prepare_turn, scope="function")],
 ) -> AsyncIterator[ServerSentEvent]:
+    async for event in stream_turn(request, prepared):
+        yield event
+
+
+@router.post("/roles/{role}/room/turns", response_class=EventSourceResponse)
+async def send_to_official_room(
+    request: Request,
+    prepared: Annotated[PreparedTurn, Depends(prepare_official_turn, scope="function")],
+) -> AsyncIterator[ServerSentEvent]:
+    async for event in stream_turn(request, prepared):
+        yield event
+
+
+async def stream_turn(request: Request, prepared: PreparedTurn) -> AsyncIterator[ServerSentEvent]:
     if not prepared.incremental:
         if prepared.worker is not None:
             yield ServerSentEvent(event="status", data=prepared.output)

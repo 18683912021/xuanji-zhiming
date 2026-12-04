@@ -95,13 +95,13 @@ export async function miniPhoto(path: string, bytes: number, node: MiniCanvas): 
     success: ({ data }) => resolve(data), fail: () => reject(new Error('无法读取临时照片，请重新选择。')),
   }))
   const size = photoHeader(header)
-  const info = await new Promise<UniApp.GetImageInfoSuccessData>((resolve, reject) => uni.getImageInfo({
+  const info = typeof uni.getImageInfo === 'function' ? await new Promise<UniApp.GetImageInfoSuccessData>((resolve, reject) => uni.getImageInfo({
     src: path, success: resolve, fail: () => reject(new Error('图片无法解码，请重新导出后再试。')),
-  }))
+  })) : undefined
   const image = node.createImage()
   await new Promise<void>((resolve, reject) => {
     image.onload = () => resolve()
-    image.onerror = () => reject(new Error('当前设备无法检查这张图片，请换一张。'))
+    image.onerror = () => reject(new Error('图片无法解码，请重新导出后再试。'))
     image.src = path
   })
   const sample = sampleSize(image.width || size.width, image.height || size.height)
@@ -111,9 +111,9 @@ export async function miniPhoto(path: string, bytes: number, node: MiniCanvas): 
     const ctx = node.getContext('2d')
     ctx.drawImage(image, 0, 0, sample.width, sample.height)
     const quality = assessPhoto(ctx.getImageData(0, 0, sample.width, sample.height).data, sample.width, sample.height)
-    const swap = info.orientation?.startsWith('left') || info.orientation?.startsWith('right')
-    const display = swap ? { width: size.height, height: size.width } : size
-    return { src: path, ...display, quality, release: () => releaseMiniPhoto(path) }
+    const swap = info?.orientation?.startsWith('left') || info?.orientation?.startsWith('right')
+    const display = info ? size : { width: image.width || size.width, height: image.height || size.height }
+    return { src: path, width: swap ? size.height : display.width, height: swap ? size.width : display.height, quality, release: () => releaseMiniPhoto(path) }
   } finally {
     node.width = node.height = 1
   }

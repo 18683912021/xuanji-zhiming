@@ -32,7 +32,7 @@ const titles: Record<string, string> = {
   index: '关系与社区',
   matching: '心动匹配',
   birthday: '找同生日的人',
-  feed: '关注动态',
+  feed: '社区动态',
   person: '个人主页',
   publish: '发布动态',
   post: '动态详情',
@@ -53,10 +53,10 @@ const view = computed(() => (query.value.view && Object.prototype.hasOwnProperty
 const messagesView = computed(() => view.value === 'messages' || view.value === 'chat' || view.value === 'blocks' ? view.value : undefined)
 const inbox = ref<{ resume: () => void; pause: () => void; rememberScroll: (scrollTop: number) => void }>()
 const noticeCount = computed(() => Object.values(socialStats.value?.unread || {}).some(Boolean))
-onHide(() => { inbox.value?.pause(); community.value?.rememberPosition() })
-onPageScroll(({ scrollTop }) => { inbox.value?.rememberScroll(scrollTop); community.value?.rememberScroll(scrollTop); pairing.value?.rememberScroll(scrollTop) })
+onHide(() => { inbox.value?.pause(); community.value?.rememberPosition(); matching.value?.rememberPosition() })
+onPageScroll(({ scrollTop }) => { inbox.value?.rememberScroll(scrollTop); community.value?.rememberScroll(scrollTop); pairing.value?.rememberScroll(scrollTop); matching.value?.rememberScroll(scrollTop) })
 const tab = ref('私聊')
-const matching = ref<{ refresh: () => void }>()
+const matching = ref<{ resume: () => void; rememberPosition: () => void; rememberScroll: (top: number) => void }>()
 const matchingView = computed(() => view.value === 'matching' || view.value === 'birthday' ? view.value : undefined)
 const community = ref<{ resume: () => void; rememberPosition: () => void; rememberScroll: (top: number) => void }>()
 const communityView = computed(() => ['feed', 'person', 'publish', 'post', 'profile-edit', 'following', 'blocks', 'reports', 'moderation'].includes(view.value))
@@ -65,16 +65,24 @@ const pairView = computed(() => pairViews.some(item => item === view.value))
 const matchingReturn = computed(() => {
   const from = query.value.from
   if (from !== 'birthday' && from !== 'matching') return undefined
-  if (!['chat', 'person', 'profile-edit', 'invite'].includes(view.value)) return undefined
+  if (!['chat', 'person', 'profile-edit', 'invite', 'pair-result'].includes(view.value)) return undefined
   return destination('social', from, { matchTab: query.value.matchTab === 'saved' ? 'saved' : undefined, matchPeer: query.value.matchPeer })
 })
 const communityReturn = computed(() => {
   const { from, scope, post, tab, author } = query.value
   if (view.value === 'blocks' && from === 'settings') return destination('account', 'settings')
-  if (view.value === 'person' && from === 'following') return destination('social', 'following', { tab })
+  if (view.value === 'person' && from === 'following') return destination('social', 'following', { tab, anchor: query.value.id })
+  if (view.value === 'chat' && from === 'person' && (query.value.peer || query.value.roomPeer)) return destination('social', 'person', { id: query.value.peer || query.value.roomPeer })
+  if (from === 'chat' && ['person','invite','pair-result'].includes(view.value) && query.value.room)
+    return destination('social', 'chat', { id: query.value.room })
+  if (from === 'messages' && ['chat', 'post', 'person', 'invite', 'pair-result'].includes(view.value))
+    return destination('social', 'messages', { category: query.value.category, messageRef: query.value.messageRef,
+      inboxKind: query.value.inboxKind })
+  if (view.value === 'messages' && from === 'mine') return destination('account')
   if (view.value === 'publish' && post) return destination('social', 'post', { id: post, from: 'feed', scope })
   if (view.value === 'post' && from === 'person' && author) return destination('social', 'person', { id: author })
-  if (view.value === 'post' || view.value === 'publish') return destination('social', 'feed', { scope })
+  if (view.value === 'post' || view.value === 'publish') return destination('social', 'feed', { scope, anchor: view.value === 'post' ? query.value.id : undefined, from: query.value.entryFrom })
+  if (view.value === 'feed' && from === 'explore') return destination('explore')
 })
 const reviewer = ref<string>()
 const canReview = computed(() => Boolean(reviewer.value && reviewer.value === identity.value?.id))
@@ -107,7 +115,7 @@ async function refreshReviewAccess() {
   if (permission?.can_review && identity.value?.id === member.id) reviewer.value = member.id
   invitationOwner.value = incoming?.some(item => item.status === 'pending') ? member.id : undefined
 }
-onShow(() => { community.value?.resume(); matching.value?.refresh(); pairing.value?.resume(); inbox.value?.resume(); void refreshSocialStats().catch(() => undefined); void refreshReviewAccess(); if (view.value === 'index') void refreshMatchingAvailability() })
+onShow(() => { community.value?.resume(); matching.value?.resume(); pairing.value?.resume(); inbox.value?.resume(); void refreshSocialStats().catch(() => undefined); void refreshReviewAccess(); if (view.value === 'index') void refreshMatchingAvailability() })
 // #ifdef MP-WEIXIN
 onShareAppMessage(() => {
   const share = pairing.value?.shareTarget()
@@ -206,8 +214,8 @@ function shareCard() {
     :conversation="live && view === 'chat'"
     :back-to="matchingReturn || communityReturn || destination('social', pairView && view !== 'pair-share' && view !== 'pair-invites'
       ? 'pair-invites' : view === 'chat' || view === 'blocks' ? 'messages' : view === 'post' || view === 'publish' ? 'feed' : undefined,
-      pairView ? { direction: query.direction } : undefined)"
-    :back-label="matchingReturn ? '返回匹配' : pairView && view !== 'pair-share' && view !== 'pair-invites' ? '返回邀请列表'
+      pairView ? { direction: query.direction, anchor: query.invite } : undefined)"
+    :back-label="matchingReturn ? '返回匹配' : communityReturn?.view === 'messages' ? '返回消息中心' : communityReturn?.view === 'chat' ? '返回真人私聊' : pairView && view !== 'pair-share' && view !== 'pair-invites' ? '返回邀请列表'
       : view === 'blocks' && query.from === 'settings' ? '返回设置与隐私' : view === 'chat' || view === 'blocks' ? '返回消息中心' : undefined"
     :detail="view !== 'index'"
   >
@@ -230,7 +238,7 @@ function shareCard() {
             <NavLink class="panel" :to="destination('social', 'matching')">心动匹配</NavLink>
             <NavLink class="panel" :to="destination('social', 'birthday')">找同生日的人</NavLink>
           </template>
-          <NavLink class="panel" :to="destination('social', 'feed')">关注动态</NavLink
+          <NavLink class="panel" :to="destination('social', 'feed')">社区动态</NavLink
           ><NavLink class="panel" :to="destination('social', 'messages')">
             <text>消息中心</text>
             <text v-if="(live && socialStats?.enabled && noticeCount) || (!live && preferences.state.value.messages && notices.state.value.some(item => item.unread))" class="gold small"> · 有未读消息</text>

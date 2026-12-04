@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import FortuneDateRail from '../../features/calendar/FortuneDateRail.vue'
+import FortuneIndex from '../../features/calendar/FortuneIndex.vue'
+
 import InterpretationPanel from '../../features/divination/InterpretationPanel.vue'
 import { periodReading } from '../../features/calendar/todayInterpretation'
 import { computed, onMounted, ref, shallowRef, watch } from 'vue'
@@ -8,6 +11,7 @@ import DetailDialog from '../../components/DetailDialog.vue'
 import NavLink from '../../components/NavLink.vue'
 import BirthProfilePicker from '../../features/account/BirthProfilePicker.vue'
 import { openChartProfileEditor } from '../../features/account/profileFlow'
+import ResultQuestion from '../../features/ai/ResultQuestion.vue'
 import { defaultProfile, refreshBirthProfiles, savedProfiles } from '../../features/account/state'
 import { supportedCalendarDate } from '../../features/calendar/calendar'
 import { todayClock, zonedDay } from '../../features/calendar/todayClock'
@@ -24,7 +28,10 @@ const props = defineProps<{ query: Query }>()
 const archive = props.query.snapshot
 const timezone = ref(props.query.timezone || todayClock.value.timezone)
 const date = ref(supportedCalendarDate(props.query.date) ? props.query.date : zonedDay(new Date(), timezone.value))
-const zoneDraft = ref(timezone.value)
+const followingToday = ref(!props.query.date && !props.query.snapshot && !props.query.event)
+watch(() => todayClock.value.day, () => {
+  if (followingToday.value) date.value = zonedDay(new Date(), timezone.value)
+})
 const longerPeriods = periods.filter(item => item.value !== 'day')
 const period = ref<Period>(longerPeriods.find(item => item.value === props.query.period)?.value || 'week')
 const selected = ref(props.query.id || '')
@@ -50,7 +57,7 @@ const expanded = ref<Record<string, boolean>>({})
 const cache = new Map<string, PersonalPeriod>()
 const running = new Map<string, Promise<PersonalPeriod>>()
 const title = computed(() => '个人' + (periods.find(item => item.value === (result.value?.period || period.value))?.label || '周') + '行运')
-const target = (view: Period, day = date.value) => personalPeriodTarget(view, day, timezone.value, profile.value?.id, !profile.value)
+const target = (view: Period, day = date.value) => personalPeriodTarget(view, day, timezone.value, profile.value?.id, !profile.value, props.query.from)
 const currentTarget = computed(() => personalPeriodTarget(
   result.value?.period || period.value, date.value, timezone.value, result.value?.subject.profile_id,
 ))
@@ -111,7 +118,6 @@ async function initialize() {
       date.value = result.value.date
       timezone.value = result.value.timezone
       selected.value = result.value.subject.profile_id || ''
-      zoneDraft.value = timezone.value
       savedId.value = entry.id
       savedDate.value = zonedDay(new Date(entry.createdAt), result.value.timezone)
     } else {
@@ -181,7 +187,9 @@ function addProfile() {
 }
 
 function chooseDate(value: string) {
-  if (supportedCalendarDate(value)) date.value = value
+  if (!supportedCalendarDate(value)) return
+  followingToday.value = false
+  date.value = value
 }
 
 function sectionOpen(section: string, index: number) {
@@ -271,6 +279,7 @@ function dayWithEvent(value: PeriodEvent) {
           <text class="gold small">精确 {{ eventLocal(lead.local) }} · 查看依据</text>
         </button>
         <text v-else class="muted small">{{ result.summary }}<text v-if="result.natal.mode !== 'date'"> {{ result.scope }}</text></text>
+        <FortuneIndex v-if="result.index" :index="result.index" />
         <text v-if="result.natal.mode === 'date'" class="notice">出生时刻待补，目前可查出生当天的星体黄经范围。</text>
         <text v-else-if="result.natal.ascendant == null" class="notice">目前可查地心相位。补齐出生地后可核对宫位与上升。</text>
       </template>
@@ -280,24 +289,22 @@ function dayWithEvent(value: PeriodEvent) {
           <button v-for="item in longerPeriods" :key="item.value" class="chip" :class="{ selected: period === item.value }"
             :aria-pressed="period === item.value" @tap="period = item.value">{{ item.label }}</button>
         </view>
+        <FortuneDateRail :date="date" :unit="period" @select="chooseDate" />
         <view class="period-steps">
-          <button class="btn" :disabled="!result?.previous" @tap="date = result!.previous!">上一{{ periods.find(item => item.value === period)?.label }}</button>
+          <button class="btn" :disabled="!result?.previous" @tap="chooseDate(result!.previous!)">上一{{ periods.find(item => item.value === period)?.label }}</button>
           <DateField :model-value="date" label="定位日期" start="1901-01-01" end="2099-12-31" @update:model-value="chooseDate" />
-          <button class="btn" :disabled="!result?.next" @tap="date = result!.next!">下一{{ periods.find(item => item.value === period)?.label }}</button>
+          <button class="btn" :disabled="!result?.next" @tap="chooseDate(result!.next!)">下一{{ periods.find(item => item.value === period)?.label }}</button>
         </view>
         <view class="actions">
           <button v-if="!profile && workflowReady" class="btn" @tap="addProfile">添加出生档案</button>
           <button v-if="result && result.subject.kind !== 'sample' && !savedId" class="btn" :disabled="saving || pending" @tap="save">{{ saving ? '正在保存…' : '保存本期' }}</button>
           <NavLink v-if="savedId" class="btn" :to="destination('today', 'personal', { snapshot: savedId })">查看本期快照</NavLink>
-          <button class="link" :aria-expanded="settingsOpen" @tap="settingsOpen = !settingsOpen">{{ settingsOpen ? '收起档案与时区' : '档案与时区' }}</button>
+          <ResultQuestion v-if="savedId" :reading-id="savedId" role-id="astrologer" scope="本期已保存的个人行运" />
+          <button class="link" :aria-expanded="settingsOpen" @tap="settingsOpen = !settingsOpen">{{ settingsOpen ? '收起出生档案' : '出生档案' }}</button>
         </view>
         <view v-if="settingsOpen" class="stack period-settings">
           <BirthProfilePicker v-if="savedProfiles.length" :items="savedProfiles" :model-value="profile?.id || ''"
             clearable empty-label="公开示例 · 伦敦" :show-manage="false" compact @update:model-value="choose" />
-          <view class="period-zone">
-            <view><text class="field-label">分析时区</text><input v-model="zoneDraft" class="field" aria-label="分析时区" maxlength="64" /></view>
-            <button class="btn" :disabled="!zoneDraft.trim() || zoneDraft.trim() === timezone" @tap="timezone = zoneDraft.trim()">应用</button>
-          </view>
         </view>
       </template>
       <template v-if="result">

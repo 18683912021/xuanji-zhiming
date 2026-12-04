@@ -3,18 +3,20 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import SelectField from '../../components/SelectField.vue'
 import NavLink from '../../components/NavLink.vue'
 import ResultCardFrame from '../../components/ResultCardFrame.vue'
-import { confirmAction, destination } from '../../shared/navigation'
+import { confirmAction, destination, type Query } from '../../shared/navigation'
 import { apiMessage, identity, live, requireVisitor, restoreIdentity } from '../../shared/api'
 import { dreamMoods, dreamThemes } from '../../features/divination/dream'
 import DreamReview from '../../features/divination/DreamReview.vue'
 import { dreamTopics } from '../../features/divination/content'
 import { createReading, type Reading } from '../../features/divination/records'
+import { lightToolHistory } from '../../features/divination/resultSummary'
 import { divinationDrafts as drafts } from '../../features/divination/draft'
 import { prepareAttempt, readingAttempts, setAttempt, submitAttempt } from '../../features/divination/readingAttempts'
 
-const props = defineProps<{ view: string; concernId?: string; restart?: boolean }>()
+const props = defineProps<{ query: Query }>()
 const kind = 'dream'
 type DreamIntent = 'record' | 'review'
+interface DreamSubmission { text: string; mood?: string; topic?: string; intent?: DreamIntent }
 const mood = ref('')
 const dream = ref('')
 const theme = ref('')
@@ -24,17 +26,24 @@ const remaining = computed(() => Math.max(0, 1000 - dream.value.length))
 const captured = ref<Reading>()
 const intent = ref<DreamIntent>('record')
 let alive = true
-onBeforeUnmount(() => { alive = false })
+let epoch = 0
+onBeforeUnmount(() => { alive = false; epoch++ })
 const pending = ref(false)
 const error = ref('')
 const ready = ref(!live)
 const attempt = computed(() => live ? readingAttempts.state.value[kind] : undefined)
+const submitted = computed(() => attempt.value?.payload as DreamSubmission | undefined)
+const resultTarget = computed(() => destination('account', 'result', {
+  id: captured.value?.id, from: 'light-tool', tool: kind, origin: props.query.from, topic: props.query.topic, mode: props.query.mode,
+}))
 
 function draftValues() {
   return { question: '', lines: [], method: '', theme: theme.value, dream: dream.value, mood: mood.value, updatedAt: new Date().toISOString() }
 }
 
 function hydrate() {
+  epoch++
+  pending.value = false
   ready.value = false
   const current = drafts.state.value[kind]
   dream.value = current?.dream || ''
@@ -54,39 +63,38 @@ if (live) {
   onMounted(async () => {
     await restoreIdentity()
     if (!alive) return
-    if (props.restart && setAttempt(kind, undefined)) drafts.write({ ...drafts.state.value, [kind]: undefined })
     hydrate()
     if (attempt.value?.readingId) void resume()
-
   })
 } else hydrate()
 watch([dream, mood, theme], () => {
   if (ready.value && !attempt.value) drafts.write({ ...drafts.state.value, [kind]: draftValues() })
 }, { flush: 'sync' })
 
-async function execute(payload?: object) {
+async function execute(payload?: DreamSubmission) {
   if (pending.value) return
+  const run = epoch
   pending.value = true
   error.value = ''
   try {
     const owner = identity.value?.id
     const inputs = draftValues()
     const account = await requireVisitor()
-    if (!alive || (owner && owner !== account.id) || (!owner && !account.is_guest)) return
+    if (!alive || run !== epoch || (owner && owner !== account.id) || (!owner && !account.is_guest)) return
     if (!owner && !attempt.value) drafts.write({ ...drafts.state.value, [kind]: inputs })
     const current = attempt.value || (payload && prepareAttempt(kind, payload))
     if (!current) return
     const item = await submitAttempt(kind, current, account.id)
-    if (alive && identity.value?.id === account.id) return item
+    if (alive && run === epoch && identity.value?.id === account.id) return item
   } catch (cause) {
-    error.value = apiMessage(cause)
+    if (alive && run === epoch) error.value = apiMessage(cause)
   } finally {
-    pending.value = false
+    if (run === epoch) pending.value = false
   }
 }
 async function resume() {
-  const previous = attempt.value?.payload as { intent?: DreamIntent } | undefined
-  showRecord(await execute(), previous?.intent || 'record')
+  const action = submitted.value?.intent || 'record'
+  showRecord(await execute(), action)
 }
 
 function startAgain() {
@@ -103,7 +111,17 @@ function startAgain() {
     error.value = ''
   }
   if (completed) reset()
-  else confirmAction('开始新的体验？', '当前请求可能已经完成，仍可在体验记录中回看。', reset)
+  else confirmAction('返回编辑原文？', '本次提交可能已完成。已生成的梦境可在体验记录中回看。', () => {
+    const source = submitted.value
+    reset()
+    if (!attempt.value && source?.text) {
+      dream.value = source.text
+      mood.value = source.mood || ''
+      theme.value = source.topic || ''
+      more.value = Boolean(source.mood || source.topic)
+      drafts.write({ ...drafts.state.value, [kind]: draftValues() })
+    }
+  })
 }
 
 function editCopy() {
@@ -169,7 +187,7 @@ function selectDream(item: (typeof dreamTopics)[number]) {
           <button class="btn primary" @tap="intent = 'review'">查看简短整理</button>
         </template>
         <view class="actions">
-          <NavLink class="btn" :to="destination('account', 'result', { id: captured.id })">回看这份记录</NavLink>
+          <NavLink class="btn" :to="resultTarget">回看这份记录</NavLink>
           <button class="link" @tap="editCopy">修改后另存</button>
           <button class="link" @tap="startAgain">记录另一个梦</button>
         </view>
@@ -177,10 +195,17 @@ function selectDream(item: (typeof dreamTopics)[number]) {
     </view>
     <view v-else-if="attempt" class="panel stack" aria-live="polite">
       <text class="panel-head">{{ pending ? '正在保存私人梦境…' : attempt.readingId ? '可回看本次梦境' : '本次保存待确认' }}</text>
-      <text v-if="!attempt.readingId && !pending" class="muted">重试会沿用同一份原文和所选操作。</text>
+      <text v-if="!attempt.readingId && !pending" class="muted">原文保留在本机。可稍后回来，重试会沿用这一份记录。</text>
+      <view v-if="submitted?.text" class="notice stack">
+        <text class="field-label">这次提交的梦境</text>
+        <text class="dream-excerpt dream-pending-excerpt">{{ submitted.text }}</text>
+        <text v-if="submitted.mood" class="muted small">醒来时的感受 · {{ submitted.mood }}</text>
+        <text v-if="submitted.topic" class="muted small">主题 · {{ submitted.topic }}</text>
+      </view>
       <view class="actions">
         <button class="btn primary" :disabled="pending" @tap="resume">{{ attempt.readingId ? '读取同一份记录' : '重试本次保存' }}</button>
-        <button class="btn" :disabled="pending" @tap="startAgain">开始新记录</button>
+        <button class="btn" :disabled="pending" @tap="startAgain">{{ attempt.readingId ? '记录另一个梦' : '返回编辑原文' }}</button>
+        <NavLink class="link" :to="lightToolHistory(kind, query, 'drafts')">稍后从未完成体验继续</NavLink>
       </view>
     </view>
     <view v-else class="dream-layout">
@@ -188,7 +213,8 @@ function selectDream(item: (typeof dreamTopics)[number]) {
         <view>
           <text class="field-label">梦境原文</text>
           <textarea v-model="dream" class="field area dream-original" aria-label="梦境原文" maxlength="1000"
-            placeholder="记下梦里最清楚的一个画面" :disabled="pending" />
+            placeholder="记下梦里最清楚的一个画面" :disabled="pending" aria-describedby="dream-count" />
+          <text id="dream-count" v-if="dream" class="muted small block dream-count">还可输入 {{ remaining }} 字</text>
         </view>
         <view class="dream-examples stack">
           <text class="muted small">点一个场景填入示例，文字可以修改。</text>
@@ -205,7 +231,6 @@ function selectDream(item: (typeof dreamTopics)[number]) {
         <text class="muted small">保存为私人记录。继续用 AI 时，可以核对拟送出的片段。</text>
         <view class="actions dream-extras">
           <button class="link" :aria-expanded="more" @tap="more = !more">{{ more ? '收起感受与主题' : '补充感受与主题' }}</button>
-          <text v-if="dream" class="muted small">还可输入 {{ remaining }} 字</text>
         </view>
         <view v-if="more" class="cols-2">
           <SelectField v-model="mood" label="醒来时的感受（可选）"
@@ -213,7 +238,7 @@ function selectDream(item: (typeof dreamTopics)[number]) {
           <SelectField v-model="theme" label="主题（可选）"
             :options="[{ value: '', label: '暂不选择' }, ...dreamThemes.map(value => ({ value, label: value }))]" />
         </view>
-        <NavLink class="link" :to="destination('account', 'records', { kind: 'dream' })">我的梦境记录</NavLink>
+        <NavLink class="link" :to="lightToolHistory(kind, query)">我的梦境记录</NavLink>
       </view>
     </view>
   </view>
@@ -225,5 +250,8 @@ function selectDream(item: (typeof dreamTopics)[number]) {
 .dream-examples { gap: 5px; }
 .dream-extras { justify-content: space-between; }
 .dream-excerpt { white-space: pre-wrap; overflow-wrap: anywhere; }
+.dream-pending-excerpt { overflow-wrap: anywhere; }
+.dream-count { margin-top:4px; text-align:right; }
+.dream-review-action,.dream-save { min-height:44px; }
 @media (max-width: 767px) { .dream-original { min-height: 105px; } }
 </style>

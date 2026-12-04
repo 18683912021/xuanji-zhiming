@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { apiMessage } from '../../shared/api'
-import { birthTimezoneLabel, clockOccurrences } from '../account/birth'
+import { BEIJING_TIME_ZONE, birthTimezoneLabel, clockOccurrences } from '../account/birth'
 import { saveChartBirth, type BirthProfile } from '../account/state'
 import ChartPlaceField from './ChartPlaceField.vue'
 import { chartBirth, chartSite, type ChartBirth, type ChartSite } from './chartBirth'
@@ -33,7 +33,7 @@ async function save() {
   if (!props.profile || saving.value || props.disabled) return
   const site = props.modelValue.site
   if (placeChanged.value && (!site.timezone.trim() || ((site.latitude || site.longitude) && !chartSite(site)))) {
-    error.value = '请确认出生地时区，并填写成对的有效经纬度。'
+    error.value = '请填写成对的有效经纬度。'
     return
   }
   saving.value = true
@@ -66,11 +66,11 @@ async function save() {
     </view>
     <view v-if="clockOpen" class="stack">
       <view>
-        <text class="field-label">出生地当地钟表时间</text>
+        <text class="field-label">出生时间</text>
         <input class="field chart-birth-clock" :value="modelValue.clock" maxlength="8" placeholder="HH:mm 或 HH:mm:ss"
-          aria-label="出生地当地钟表时间" :disabled="disabled || saving" @input="changeClock" />
+          aria-label="出生时间" :disabled="disabled || saving" @input="changeClock" />
       </view>
-      <view v-if="modelValue.clock" class="stack clock-occurrences">
+      <view v-if="modelValue.clock && modelValue.site.timezone !== BEIJING_TIME_ZONE" class="stack clock-occurrences">
         <text class="field-label">当地时刻重复时</text>
         <view class="chips">
           <button v-for="item in clockOccurrences" :key="item.value" class="chip" :class="{ selected: item.value === modelValue.fold }"
@@ -78,7 +78,7 @@ async function save() {
             @tap="edit({ ...modelValue, fold: item.value })" @keydown.enter.prevent="edit({ ...modelValue, fold: item.value })">{{ item.label }}</button>
         </view>
       </view>
-      <text v-if="modelValue.clock" class="muted small">当地回拨可能使同一时刻出现两次。遇到跳过的时刻时，请核对原记录。</text>
+      <text v-if="modelValue.clock && modelValue.site.timezone !== BEIJING_TIME_ZONE" class="muted small">当地回拨可能使同一时刻出现两次。遇到跳过的时刻时，请核对原记录。</text>
     </view>
     <ChartPlaceField :model-value="modelValue.site" :disabled="disabled || saving" :initially-open="field === 'place'" @update:model-value="changeSite" />
     <view v-if="changed && profile && !readOnlySave" class="stack birth-save">

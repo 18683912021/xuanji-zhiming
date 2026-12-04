@@ -6,6 +6,9 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, model_validator
 
+from app.readings.fortune_index import reference_index
+from app.core.beijing_time import BEIJING_TIME_ZONE
+
 from app.core.errors import ApiError
 from app.readings.astro import body_definitions
 from app.readings.astro_transit import VERSION as TRANSIT_VERSION
@@ -30,7 +33,7 @@ THEMES = {
 class PeriodInput(BaseModel):
     date: date
     period: Period = "week"
-    timezone: Annotated[str, Field(max_length=64)] = "Asia/Shanghai"
+    timezone: Annotated[str, Field(max_length=64)] = BEIJING_TIME_ZONE
     profile_id: UUID | None = None
     natal_id: UUID | None = None
     source_revision: Annotated[str, Field(max_length=64)] | None = None
@@ -141,6 +144,8 @@ def build_period(payload: PeriodInput, natal: dict, subject: dict) -> dict:
     date_only = natal["mode"] == "date"
     slow_only = payload.period == "year"
     events = [] if date_only else exact_events(utc_start, utc_end, zone, natal, slow_only)
+    index = reference_index(events, natal, start=utc_start.isoformat(), end=utc_end.isoformat(),
+                            source="年度木星至冥王星的精确相位" if slow_only else "本期五种主要精确相位", exact=True)
     focus = next(iter(events), None)
     if focus:
         theme, action = THEMES.get(focus["second"], ("习惯与变化", "记下一处想继续观察的变化。"))
@@ -173,7 +178,7 @@ def build_period(payload: PeriodInput, natal: dict, subject: dict) -> dict:
         "previous": (start - timedelta(days=1)).isoformat() if start > date(1901, 1, 1) else None,
         "next": end.isoformat() if end <= date(2099, 12, 31) else None,
         "subject": subject, "natal": natal, "theme": theme, "summary": summary, "action": action,
-        "count": len(events), "events": [illustrate(event) for event in events[:3]], "sections": groups,
+        "count": len(events), "events": [illustrate(event) for event in events[:3]], "sections": groups, "index": index,
         "scope": ("按木星至冥王星筛选年度重点，完整短期事件请逐月或按日查看。"
                   if slow_only else "按五种主要相位搜索精确时刻。每段显示最多三条重点。"),
     }

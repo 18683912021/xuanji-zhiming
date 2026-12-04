@@ -1,5 +1,7 @@
 import { api } from '../../shared/api'
-import { dateKey, localStore } from '../../shared/storage'
+import { BEIJING_TIME_ZONE } from '../../shared/beijingTime'
+import { zonedDay } from './todayClock'
+import { localStore } from '../../shared/storage'
 
 export interface CalendarSource { name: string; url: string; version?: string; reference?: string }
 type HolidaySource = CalendarSource & { year: number }
@@ -30,7 +32,7 @@ export interface CalendarMonth {
 }
 
 export const zoneOptions = [
-  { value: 'Asia/Shanghai', label: '北京时间' },
+  { value: BEIJING_TIME_ZONE, label: '北京时间' },
   { value: 'UTC', label: '协调世界时' },
   { value: 'Europe/London', label: '伦敦' },
   { value: 'America/New_York', label: '纽约' },
@@ -40,16 +42,14 @@ export const zoneOptions = [
 ]
 
 export function validZone(zone?: string): zone is string {
+  if (zone === BEIJING_TIME_ZONE) return true
   if (!zone || zone.length > 64) return false
   try { return Boolean(new Intl.DateTimeFormat('en', { timeZone: zone }).resolvedOptions().timeZone) }
   catch { return false }
 }
 
 export function dateInZone(zone: string, instant = new Date()) {
-  try {
-    const parts = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(instant)
-    return ['year', 'month', 'day'].map(type => parts.find(part => part.type === type)?.value).join('-')
-  } catch { return dateKey(instant) }
+  return zonedDay(instant, zone)
 }
 
 export function astronomicalEventDate(id: string | undefined, zone: string) {
@@ -59,7 +59,7 @@ export function astronomicalEventDate(id: string | undefined, zone: string) {
   if (Number.isFinite(instant.getTime())) return dateInZone(zone, instant)
 }
 
-export const calendarSelection = localStore<{ date?: string; timezone: string }>('calendar-selection', { timezone: 'Asia/Shanghai' })
+export const calendarSelection = localStore<{ date?: string; timezone: string }>('calendar-selection', { timezone: BEIJING_TIME_ZONE })
 
 export function fetchCalendarDetail(date: string, zone: string) {
   return api<CalendarDetail>('/calendar/day?timeline=true&day=' + date + '&timezone=' + encodeURIComponent(zone))

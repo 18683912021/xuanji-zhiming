@@ -4,16 +4,22 @@ import { chartGuide } from '../../features/charts/chartInterpretation'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import ZiweiPalaceDetails from './ZiweiPalaceDetails.vue'
 import DetailDialog from '../../components/DetailDialog.vue'
+import ScrollRegion from '../../components/ScrollRegion.vue'
+import ResultQuestion from '../../features/ai/ResultQuestion.vue'
+import { reportReturn } from '../../features/ai/reportThemes'
 import NavLink from '../../components/NavLink.vue'
 import SelectField from '../../components/SelectField.vue'
 import BirthProfilePicker from '../../features/account/BirthProfilePicker.vue'
 import ProfileRequired from '../../features/account/ProfileRequired.vue'
-import { openChartProfileEditor } from '../../features/account/profileFlow'
+import { openChartProfileEditor, syncProfileLocation } from '../../features/account/profileFlow'
 import { defaultProfile, refreshBirthProfiles, savedProfiles } from '../../features/account/state'
 import { palaceObservations, ziweiPalaceName, type ZiweiPalace, type ZiweiPeriod, type ZiweiResult } from '../../features/charts/ziwei'
 import { fetchReading, performReading, updateReading, type Reading } from '../../features/divination/records'
 import { ApiError, api, apiMessage, identity, live, requestId, restoreIdentity } from '../../shared/api'
 import { destination, type Query } from '../../shared/navigation'
+// #ifdef H5
+import { releaseModalHistory } from '../../shared/modalHistory'
+// #endif
 
 const props = defineProps<{ query: Query }>()
 const initial = props.query.snapshot
@@ -21,8 +27,47 @@ const selected = ref(props.query.id || '')
 const profile = computed(() => selected.value ? savedProfiles.value.find(item => item.id === selected.value) : defaultProfile.value)
 const sample = ref(props.query.sample === 'rat' || props.query.sample === 'ox' ? props.query.sample : '')
 const gender = ref('')
-const boundary = ref('midnight')
-const leap = ref('split_after_15')
+const boundary = ref(props.query.ziweiBoundary === 'late_zi' ? 'late_zi' : 'midnight')
+const leap = ref(props.query.ziweiLeap === 'same_month' ? 'same_month' : 'split_after_15')
+const settingsOpen = ref(false)
+const settingsDialog = ref<InstanceType<typeof DetailDialog>>()
+let settingsApplied = false
+const draft = ref({ boundary: boundary.value, leap: leap.value })
+const ruleChange = ref('')
+function openSettings() {
+  draft.value = { boundary: boundary.value, leap: leap.value }
+  settingsApplied = false
+  settingsOpen.value = true
+}
+async function closeSettings() {
+  settingsOpen.value = false
+  if (!settingsApplied) return
+  settingsApplied = false
+  await nextTick()
+  // #ifdef H5
+  await releaseModalHistory()
+  // #endif
+  updateProfileLocation()
+}
+async function applySettings() {
+  const before = diagram.value
+  const oldBoundary = boundary.value, oldLeap = leap.value
+  boundary.value = draft.value.boundary
+  leap.value = draft.value.leap
+  if ((oldBoundary !== boundary.value || oldLeap !== leap.value) && before) {
+    ruleChange.value = ''
+    const updated = await calculate()
+    if (!updated) {
+      boundary.value = oldBoundary
+      leap.value = oldLeap
+      return
+    }
+    ruleChange.value = '重排后命宫 ' + before.palaces[before.soul_palace]?.branch + ' → ' + updated.palaces[updated.soul_palace]?.branch
+      + '，安宫月份 ' + before.palace_month + ' → ' + updated.palace_month + '。'
+  }
+  settingsApplied = true
+  void settingsDialog.value?.dismiss()
+}
 const busy = ref(false)
 const loadingInput = ref(live)
 const loadingYear = ref(false)
@@ -31,16 +76,17 @@ const error = ref('')
 const loginNeeded = ref(false)
 const yearError = ref('')
 const editOpen = ref(false)
-const advanced = ref(false)
 const details = ref(false)
 const showRules = ref(false)
 const layout = ref('matrix')
 const enlarged = ref(false)
-const activeTab = ref<'natal' | 'decadal' | 'yearly'>('natal')
+const activeTab = ref<'natal' | 'decadal' | 'yearly'>(props.query.tab === 'decadal' || props.query.tab === 'yearly' ? props.query.tab : 'natal')
 const reading = shallowRef<Reading>()
 const diagram = shallowRef<ZiweiResult>()
 const period = shallowRef<ZiweiPeriod>()
-const selection = ref<number>()
+const routePalace = props.query.palace
+const selection = ref<number | undefined>(routePalace && /^(?:[0-9]|1[01])$/.test(routePalace) ? Number(routePalace) : undefined)
+const reportTarget = computed(() => reading.value ? reportReturn(props.query, reading.value.id) : undefined)
 const scrollPalace = ref('')
 const openPalace = ref(false)
 const chosenYear = ref('')
@@ -87,9 +133,9 @@ const timeLabel = computed(() => {
   const item = diagram.value?.input
   return item ? (item.hour_index === 0 ? '早子时' : item.hour_index === 12 ? '晚子时' : item.hour_branch + '时') : ''
 })
-const incomplete = computed(() => !sample.value && !initial && profile.value && !profile.value.time)
+const incomplete = computed(() => !sample.value && !initial && profile.value && (!profile.value.time || !!profile.value.approximateTime))
 const selectedKey = computed(() => JSON.stringify([profile.value?.id, profile.value?.date, profile.value?.time,
-  profile.value?.timezone, profile.value?.occurrence, profile.value?.lunarBirth, gender.value, boundary.value, leap.value]))
+  profile.value?.timezone, profile.value?.approximateTime, profile.value?.occurrence, profile.value?.lunarBirth, gender.value, boundary.value, leap.value]))
 const needsCalculate = computed(() => Boolean(!sample.value && !initial && diagram.value && selectedKey.value !== validTarget.value))
 
 watch([() => profile.value?.id, () => profile.value?.gender], () => {
@@ -102,8 +148,7 @@ function setDiagram(result: ZiweiResult, record?: Reading) {
   reading.value = record
   period.value = result.period
   chosenYear.value = String(result.period.year)
-  selection.value = result.soul_palace
-  activeTab.value = 'natal'
+  selection.value ??= result.soul_palace
   openPalace.value = false
   editOpen.value = false
   yearError.value = ''
@@ -119,6 +164,8 @@ async function sampleChart(value = 'rat') {
   reading.value = undefined
   busy.value = true
   loadingYear.value = false
+  selection.value = undefined
+  ruleChange.value = ''
   error.value = ''
   try {
     const data = await api<ZiweiResult>('/ziwei/example?example=' + value)
@@ -127,7 +174,8 @@ async function sampleChart(value = 'rat') {
   finally { if (revision === current) busy.value = false }
 }
 
-async function useMyProfile() {
+async function useMyProfile(id?: string) {
+  if (id !== undefined) selected.value = id
   revision++
   loadingRevision++
   sample.value = ''
@@ -136,6 +184,7 @@ async function useMyProfile() {
   reading.value = undefined
   busy.value = false
   loadingYear.value = false
+  ruleChange.value = ''
   await loadInput()
 }
 
@@ -165,6 +214,8 @@ onMounted(async () => {
   if (!live) return
   if (sample.value) { loadingInput.value = false; await sampleChart(sample.value); return }
   await loadInput()
+  if (!initial && !selected.value && !savedProfiles.value.length && !error.value) await sampleChart()
+  else if (!initial && profile.value?.time && !incomplete.value && gender.value) await calculate()
 })
 onBeforeUnmount(() => { revision++; loadingRevision++ })
 
@@ -185,14 +236,36 @@ watch(() => identity.value?.id, (_, previous) => {
 })
 
 function editProfile(id?: string) {
-  void openChartProfileEditor(destination('charts', 'ziwei', { id }), 'first', value => { selected.value = value }, id)
+  const fromSample = sample.value
+  void openChartProfileEditor(destination('charts', 'ziwei', {
+    ...props.query, id: fromSample ? undefined : profile.value?.id, sample: fromSample || undefined,
+    tab: activeTab.value, palace: selection.value?.toString(), ziweiBoundary: boundary.value, ziweiLeap: leap.value,
+  }), 'first', value => {
+    void chooseProfile(value)
+  }, id, undefined, { field: id ? 'clock' : undefined, useExisting: Boolean(fromSample) })
+}
+
+function updateProfileLocation() {
+  if (!profile.value || sample.value || initial) return
+  syncProfileLocation(destination('charts', 'ziwei', {
+    ...props.query, view: undefined, sample: undefined, id: profile.value.id,
+    tab: activeTab.value, palace: selection.value?.toString(), ziweiBoundary: boundary.value, ziweiLeap: leap.value,
+  }))
+}
+
+async function chooseProfile(id: string) {
+  await useMyProfile(id)
+  if (!incomplete.value && gender.value) await calculate()
+  updateProfileLocation()
 }
 
 async function calculate() {
   const entry = profile.value
-  if (!entry?.time || !gender.value || busy.value || loadingInput.value) return
+  if (!entry?.time || incomplete.value || !gender.value || busy.value || loadingInput.value) return
   const payload = { profile_id: entry.id, gender: gender.value, day_boundary: boundary.value, leap_policy: leap.value }
   const target = selectedKey.value
+  const year = period.value?.year
+  const selectedName = currentPalaceName.value
   const current = ++revision
   loadingRevision++
   loadingYear.value = false
@@ -204,6 +277,13 @@ async function calculate() {
     if (record.ziwei && revision === current) {
       setDiagram(record.ziwei, record)
       validTarget.value = target
+      if (year && year !== record.ziwei.period.year && year >= firstYear.value) await changeYear(year)
+      if (current !== revision) return
+      if (selectedName) {
+        const samePalace = record.ziwei.palaces.find(item => displayedPalace(item) === selectedName)
+        if (samePalace) selection.value = samePalace.index
+      }
+      return record.ziwei
     }
   } catch (cause) { if (revision === current) error.value = apiMessage(cause) }
   finally { if (revision === current) busy.value = false }
@@ -227,7 +307,14 @@ async function changeYear(year: number) {
   finally { if (current === loadingRevision) loadingYear.value = false }
 }
 
-function atInitialYear() { if (diagram.value) void changeYear(diagram.value.period.year) }
+function atInitialYear() {
+  if (!diagram.value) return
+  loadingRevision++
+  loadingYear.value = false
+  period.value = diagram.value.period
+  chosenYear.value = String(period.value.year)
+  yearError.value = ''
+}
 function tapPalace(palace: ZiweiPalace) {
   selection.value = palace.index
 }
@@ -253,11 +340,14 @@ const guide = computed(() => {
   if (!data || !p || !y) return
   const tab=activeTab.value, prefix='/period/'+tab
   const transformations = tab==='natal'?data.transformations:y[tab]?.transformations || []
-  const t=transformations.findIndex(e=>e.palace===p.index)
-  const extra=tab==='natal'?[]:[['本层宫名',prefix+'/palace_names/'+p.index],['本层化曜',prefix+'/transformations/'+t+'/star'],['本层四化',prefix+'/transformations/'+t+'/kind'],['运段年龄',prefix+'/age_range']]
+  const extras = tab === 'natal' ? [] : [['本层宫名',prefix+'/palace_names/'+p.index], ['运段年龄',prefix+'/age_range']]
+  const markRoot = tab === 'natal' ? '/transformations/' : prefix+'/transformations/'
+  for (const [index, mark] of transformations.entries()) {
+    if (mark.palace === p.index) extras.push(['化' + mark.kind, markRoot + index + '/star'])
+  }
   return chartGuide('ziwei',{...data,period:y},{id:reading.value?.id,sample:!!sample.value,scope:y.year+' 年 · '+currentPalaceName.value,
     summary:(tab==='natal'?'本命':tab==='decadal'?'大限':'流年')+'的'+currentPalaceName.value+'落在'+p.branch+'。'+(majorStars.value?'本宫主星为'+majorStars.value+'。':'可结合对宫及三方核对。'),
-    action:observation.value,indices:{palace:p.index,transform:tab==='natal'?t:-1},extra})
+    action:observation.value,indices:{palace:p.index},extra:extras})
 })
 </script>
 
@@ -279,9 +369,14 @@ const guide = computed(() => {
       </view>
 
       <template v-if="diagram && period && palace">
-        <InterpretationPanel :document="guide" label="深入看所选年段与宫位" />
         <view class="panel reading-panel stack ziwei-panel ziwei-heading">
-          <text class="muted small ziwei-origin">{{ sample ? '公开例盘' : diagram.profile_name || '紫微命盘' }} · {{ diagram.input.date }} · {{ timeLabel }}</text>
+          <view class="actions ziwei-origin">
+            <text class="muted small">{{ sample ? '公开例盘' : diagram.profile_name || '紫微命盘' }} · {{ diagram.input.date }} · {{ timeLabel }}</text>
+            <button v-if="!sample && !initial" class="link" :aria-expanded="editOpen" @tap="editOpen = !editOpen">更换出生档案</button>
+            <button v-if="!sample && !initial" class="link" @tap="openSettings">排盘设置</button>
+          </view>
+          <BirthProfilePicker v-if="editOpen" label="当前档案" :model-value="profile?.id || ''" :items="savedProfiles"
+            :show-manage="false" @update:model-value="chooseProfile" />
           <view class="chips ziwei-tabs" aria-label="命盘层级">
             <button v-for="tab in tabs" :key="tab.id" class="chip" :class="{ selected: activeTab === tab.id }"
               :aria-pressed="activeTab === tab.id" role="button" tabindex="0"
@@ -304,8 +399,9 @@ const guide = computed(() => {
           </scroll-view>
           <view class="actions ziwei-controls">
             <button class="btn" aria-haspopup="dialog" @tap="openPalace = true">查看本宫依据</button>
-            <button class="link" :aria-expanded="details" @tap="details = !details">{{ details ? '收起十二宫详版' : '查看十二宫详版' }}</button>
+            <button class="link" :aria-expanded="details" @tap="details = !details">{{ details ? '收起本宫全文' : '展开本宫全文' }}</button>
           </view>
+          <text v-if="ruleChange" class="notice ziwei-rule-change" role="status">{{ ruleChange }}</text>
           <text v-if="needsCalculate" class="notice">资料已调整。当前显示上次计算的命盘。</text>
           <view v-if="activeTab !== 'natal'" class="stack ziwei-period">
             <text v-if="activeTab === 'yearly'" class="gold">{{ period.year }} {{ period.yearly.stem }}{{ period.yearly.branch }}流年 · 虚岁 {{ period.nominal_age }}</text>
@@ -323,21 +419,22 @@ const guide = computed(() => {
             <text class="muted small">{{ period.year_start }} 至 {{ period.year_end }} · 年界取农历正月初一</text>
           </view>
           <view class="actions">
-            <button v-if="!sample && !initial" class="link" :aria-expanded="editOpen" @tap="editOpen = !editOpen">{{ editOpen ? '收起排盘资料' : '调整排盘资料' }}</button>
             <button v-if="reading" class="link" :disabled="saving || reading.saved" @tap="save">{{ reading.saved ? '已保存' : '保存紫微盘' }}</button>
           </view>
         </view>
 
-        <view v-if="details" class="ziwei-result-layout">
+        <view class="ziwei-result-layout">
           <view class="panel stack ziwei-panel ziwei-period-rail">
             <text class="gold">大限 · 虚岁</text>
-            <scroll-view scroll-x class="ziwei-track">
+            <ScrollRegion axis="x" class="ziwei-track" label="大限时间条">
               <view class="ziwei-track-items">
                 <button v-for="item in decades" :key="item.index" class="chip" :class="{ selected: decadePalace?.index === item.index }"
+                  :data-year="decadeYear(item)"
                   :aria-pressed="decadePalace?.index === item.index" :disabled="loadingYear || decadeYear(item) < firstYear || decadeYear(item) > 2099"
                   @tap="chooseDecade(item)">{{ item.decade[0] }}–{{ item.decade[1] }} · {{ ziweiPalaceName(item.name) }}</button>
               </view>
-            </scroll-view>
+            </ScrollRegion>
+            <text class="muted small">可按年份查看至 2099 年。</text>
             <view class="actions">
               <button class="link" @tap="layout = layout === 'matrix' ? 'list' : 'matrix'">{{ layout === 'matrix' ? '按列表查看' : '按宫格查看' }}</button>
               <button v-if="layout === 'matrix'" class="link ziwei-zoom" :aria-pressed="enlarged" @tap="enlarged = !enlarged">{{ enlarged ? '恢复宫格' : '放大宫格' }}</button>
@@ -353,7 +450,7 @@ const guide = computed(() => {
               </view>
               <button v-for="item in diagram.palaces" :key="item.index" class="ziwei-palace"
                 :class="{ 'palace-current': palace.index === item.index, 'palace-key': item.soul || item.body, 'palace-layer': layer?.index === item.index }"
-                :style="position(item.index)" :aria-pressed="palace.index === item.index" role="button" tabindex="0"
+                :style="position(item.index)" :data-palace="item.index" :aria-pressed="palace.index === item.index" role="button" tabindex="0"
                 @tap="tapPalace(item)" @keydown.enter.prevent="tapPalace(item)" @keydown.space.prevent="tapPalace(item)">
                 <view class="palace-heading"><text>{{ ziweiPalaceName(displayedPalace(item)) }}</text><text class="palace-branch">{{ item.stem }}{{ item.branch }}</text></view>
                 <text class="palace-stars">{{ item.major.map(star => star.name).join('、') || '无主星' }}</text>
@@ -366,6 +463,11 @@ const guide = computed(() => {
             </view>
           </scroll-view>
           <view class="panel reading-panel stack ziwei-panel ziwei-evidence">
+            <text class="panel-head">{{ tabName }} · {{ ziweiPalaceName(currentPalaceName) }}解读</text>
+            <ZiweiPalaceDetails :palace="palace" :chart="diagram" :period="period" :layer="layer"
+              :marks="selectedTransformations" :scope="tabName" :expanded="details" @select="selection = $event" />
+            <text v-if="observation" class="ziwei-observation">{{ observation }}</text>
+            <button class="link" :aria-expanded="details" @tap="details = !details">{{ details ? '收起本宫全文' : '展开本宫全文' }}</button>
             <view class="stack ziwei-facts">
               <text class="panel-head">盘面依据</text>
               <text>命宫 {{ diagram.palaces[diagram.soul_palace]?.branch }} · 身宫 {{ diagram.palaces[diagram.body_palace]?.branch }}</text>
@@ -383,30 +485,33 @@ const guide = computed(() => {
               </button>
             </view>
             <button class="link" @tap="showRules = true">查看农历、子时与四化口径</button>
+            <InterpretationPanel :document="guide" button-only label="核对所选年段与宫位" />
+            <view v-if="reading" class="actions ziwei-source-actions">
+              <NavLink v-if="reportTarget" class="btn" :to="reportTarget">返回报告预览</NavLink>
+              <NavLink v-else class="btn" :to="destination('account', 'result', { id: reading.id })">查看完整紫微记录</NavLink>
+              <NavLink v-if="!reportTarget" class="btn" :to="destination('ai', 'preview', { id: 'ziwei', source: reading.id, from: 'reading' })">紫微命盘报告</NavLink>
+              <ResultQuestion :reading-id="reading.id" role-id="report" scope="这份紫微记录" />
+            </view>
           </view>
         </view>
       </template>
 
-      <view v-if="!sample && !initial && !loadingInput && (!diagram || editOpen)" class="panel stack ziwei-panel ziwei-setup">
+      <view v-if="!sample && !initial && !loadingInput && !diagram" class="panel stack ziwei-panel ziwei-setup">
         <text class="panel-head">出生档案与排盘资料</text>
         <ProfileRequired v-if="!savedProfiles.length" :add="editProfile" />
         <view v-else class="ziwei-fields">
-          <BirthProfilePicker :model-value="profile?.id || ''" :items="savedProfiles" @update:model-value="selected = $event" />
+          <BirthProfilePicker :model-value="profile?.id || ''" :items="savedProfiles" @update:model-value="chooseProfile" />
           <SelectField v-if="profile" v-model="gender" label="排盘用男命／女命" :options="genderOptions" placeholder="请选择" />
         </view>
         <text v-if="!profile && savedProfiles.length" class="notice">原档案不可用，请选择当前账号的出生档案。</text>
         <view v-if="incomplete" class="notice stack">
-          <text>补充出生时辰后可确定命宫、身宫和星曜，也可先读公开例盘。</text>
+          <text>{{ profile?.approximateTime ? '档案仅记约 ' + profile.approximateTime + '。' : '档案缺出生时刻。' }}补充到分钟或秒后可排十二宫，也可先读公开例盘。</text>
           <button class="btn" @tap="editProfile(profile?.id)">补充出生时刻</button>
         </view>
         <text v-if="profile" class="muted small">本次采用 {{ profile.name }} · 档案性别 {{ profile.gender || '未填写' }}。男命或女命用于确定本盘大限走向，档案保留原值。</text>
-        <view v-if="profile && advanced" class="ziwei-fields ziwei-settings">
-          <SelectField v-model="boundary" label="早晚子时换日" :options="boundaries" />
-          <SelectField v-model="leap" label="农历闰月" :options="leapOptions" />
-        </view>
         <view class="actions">
-          <button v-if="profile?.time && gender" class="btn primary" :disabled="busy" @tap="calculate">{{ busy ? '正在排盘…' : diagram ? '按所选资料排盘' : '计算紫微命盘' }}</button>
-          <button v-if="profile" class="link" :aria-expanded="advanced" @tap="advanced = !advanced">{{ advanced ? '收起排盘设置' : '排盘设置' }}</button>
+          <button v-if="profile && !incomplete && gender" class="btn primary" :disabled="busy" @tap="calculate">{{ busy ? '正在排盘…' : diagram ? '按所选资料排盘' : '计算紫微命盘' }}</button>
+          <button v-if="profile" class="link" @tap="openSettings">排盘设置</button>
         </view>
         <view class="actions ziwei-examples">
           <button v-for="example in sampleOptions" :key="example.value" class="btn" @tap="sampleChart(example.value)">例盘 · {{ example.label }}</button>
@@ -415,11 +520,26 @@ const guide = computed(() => {
       <view v-else-if="sample" class="panel stack ziwei-panel ziwei-setup">
         <view class="ziwei-fields">
           <SelectField :model-value="sample" label="公开例盘" :options="sampleOptions" @update:model-value="sampleChart($event)" />
-          <view class="actions"><button class="btn" @tap="useMyProfile">使用我的档案</button></view>
+          <view class="actions"><button class="btn" @tap="savedProfiles.length ? chooseProfile(profile?.id || '') : editProfile()">使用我的档案</button></view>
         </view>
       </view>
     </template>
   </view>
+
+  <DetailDialog v-if="settingsOpen" ref="settingsDialog" title="紫微排盘设置" return-label="返回所选宫位" start-expanded @close="closeSettings">
+    <view class="stack ziwei-settings">
+      <text>{{ profile?.name }} · 出生地当地钟表时间</text>
+      <SelectField v-model="draft.boundary" label="早晚子时换日" :options="boundaries" />
+      <SelectField v-model="draft.leap" label="农历闰月" :options="leapOptions" />
+      <text class="muted small">换日决定安星所取日期，闰月决定安命身使用的月份。默认午夜换日，闰月从十六日起按次月安宫。</text>
+      <text v-if="error" class="error" role="alert">{{ error }}</text>
+      <view class="actions">
+        <button class="btn" :disabled="busy" @tap="draft = { boundary: 'midnight', leap: 'split_after_15' }">恢复默认</button>
+        <button class="btn" :disabled="busy" @tap="settingsDialog?.dismiss()">取消</button>
+        <button class="btn primary" :disabled="busy" @tap="applySettings">应用</button>
+      </view>
+    </view>
+  </DetailDialog>
 
   <DetailDialog v-if="openPalace && palace && diagram && period" :title="tabName + ' · ' + ziweiPalaceName(currentPalaceName)"
     category="紫微十二宫" return-label="返回所选宫位" @close="openPalace = false">
@@ -432,6 +552,7 @@ const guide = computed(() => {
       <text>档案记录 · {{ diagram.input.calendar === 'lunar' ? '农历' + (diagram.input.input_leap ? '闰月 ' : ' ') : '公历 ' }}{{ diagram.input.input_date }}</text>
       <text>出生公历 {{ diagram.input.date }}，排盘取 {{ diagram.input.effective_date }}，对应农历{{ diagram.lunar }}<text v-if="diagram.lunar_parts?.isLeap">（闰月）</text>。</text>
       <text class="muted small">当地记录时刻 {{ diagram.input.local_clock.replace('T', ' ') }} · {{ diagram.input.timezone }} · UTC {{ diagram.input.utc.replace('T', ' ') }}</text>
+      <text>{{ diagram.input.time_precision === 'second' ? '档案时刻到秒' : diagram.input.time_precision === 'minute' ? '档案时刻到分钟' : '按已记录的当地时刻' }} · 紫微按时辰安星，年界为农历正月初一。</text>
       <text>{{ diagram.rules.day_boundary === 'late_zi' ? '23:00 起按次日早子时安星' : '午夜换日，晚子时仍属原日' }} · 记录为{{ timeLabel }}。</text>
       <text>{{ diagram.rules.leap_policy === 'split_after_15' ? '闰月十六日起按次月安命身宫' : '闰月沿用本月安宫' }}。本盘安命身使用农历 {{ diagram.palace_month }} 月。</text>
       <text>命宫纳音定五行局。按{{ diagram.input.gender === 'male' ? '男命' : '女命' }}{{ diagram.direction }}，以虚岁计大限，首限始于 {{ diagram.decade_start_age }} 岁。流年以{{ diagram.rules.year_start }}为界。</text>
@@ -457,9 +578,10 @@ const guide = computed(() => {
 .ziwei-board.ziwei-expanded { min-width:560px; }
 .ziwei-zoom { display:none; }
 .ziwei-result-layout { display:grid; grid-template-columns:minmax(0,1.75fr) minmax(238px,.7fr); grid-template-areas:"board rail" "board evidence"; grid-template-rows:auto 1fr; gap:14px; align-items:start; }
-.ziwei-board-scroll { grid-area:board; }
+.ziwei-board-scroll { grid-area:board; min-width:0; }
 .ziwei-period-rail { grid-area:rail; min-width:0; padding:13px; }
 .ziwei-evidence { grid-area:evidence; }
+@media (min-width: 1000px) { .ziwei-evidence { position:sticky; top:var(--shell-header-height, 0px); } }
 .ziwei-board { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); grid-template-rows:repeat(4,minmax(88px,auto)); gap:6px; padding:8px; border-radius:13px; border:1px solid #c9a1647d; background:#1b1026a5; box-shadow:0 16px 38px #0e0818a3,inset 0 0 0 2px #e4ba7830; }
 .ziwei-center { display:grid; justify-items:center; align-content:center; grid-row:2 / 4; grid-column:2 / 4; gap:3px; padding:8px; text-align:center; color:#e5c891; border:1px solid #98765561; border-radius:7px; background:radial-gradient(circle,#4c335d8c,#21152fbd); }
 .center-emblem { display:grid; place-items:center; width:40px; height:40px; margin-bottom:4px; border:1px solid #caab727e; border-radius:50%; font:700 22px/1 var(--serif); }
@@ -476,6 +598,9 @@ const guide = computed(() => {
 .ziwei-year { display:flex; align-items:center; gap:5px; color:#cdbed6; font-size:12px; }.ziwei-year .field { width:70px; padding:7px; }
 @media (max-width: 999px) {
   .ziwei-zoom { display:inline-flex; }
+}
+@media (min-width: 768px) and (max-width: 899px) {
+  .ziwei-result-layout { grid-template-columns:minmax(0,1fr); grid-template-areas:"rail" "board" "evidence"; grid-template-rows:auto; }
 }
 @media (max-width: 767px) {
   .ziwei-heading { padding:12px; }

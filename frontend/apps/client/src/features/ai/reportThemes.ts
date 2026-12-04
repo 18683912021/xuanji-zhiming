@@ -14,6 +14,7 @@ export const reportNames: Record<string, string> = {
   bazi: '四柱与五行报告',
   'match-bazi': '八字合盘报告',
   astro: '本命星盘报告',
+  ziwei: '紫微命盘与运限报告',
   tarot: '塔罗牌阵报告',
   liuyao: '六爻卦象报告',
   review: '近期自我观察报告',
@@ -34,6 +35,7 @@ export function reportReturn(query: Query, source?: string) {
   const context = reportPreviewContext(query)
   if (context) return destination('ai', 'preview', {
     id: context.reportTemplate, topic: context.reportTopic, category: context.reportCategory, source,
+    anchor: query.from === 'report-preview' ? 'report-source' : undefined,
   })
 }
 

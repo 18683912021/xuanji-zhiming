@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import CopyButton from '../../components/CopyButton.vue'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AppIcon from '../../components/AppIcon.vue'
 import AppSwitch from '../../components/AppSwitch.vue'
 import NavLink from '../../components/NavLink.vue'
@@ -11,7 +11,7 @@ import CommunityAvatar from '../../features/social/CommunityAvatar.vue'
 import { refreshBirthProfiles, savedProfiles } from '../../features/account/state'
 import { api, ApiError, apiMessage, identity, live, requestId, restoreIdentity } from '../../shared/api'
 import { confirmAction, destination, go, urlFor, type Query } from '../../shared/navigation'
-import { restorePageViewport } from '../../shared/listViewport'
+import { restorePageViewport, usePageAnchor } from '../../shared/listViewport'
 import {
   pairDirection, pairEndpoint, pairId, pairInbox, pairShare, pairStateLabel, scopes,
   type PairInvitation, type PairResult, type PairScope, type PairSummary,
@@ -24,10 +24,15 @@ const shared = computed(() => props.view === 'pair-share')
 const isResult = computed(() => props.view === 'pair-result')
 const list = computed(() => props.view === 'pair-invites')
 const compose = computed(() => props.view === 'invite' && props.query.invite === undefined)
+const origin = computed(() => {
+  const { from, room, messageRef, category, inboxKind, matchTab, matchPeer } = props.query
+  return { from, room, messageRef, category, inboxKind, matchTab, matchPeer }
+})
+const scrollTo = usePageAnchor()
 const member = computed(() => Boolean(identity.value && !identity.value.is_guest))
 const login = computed(() => destination('login', undefined, {
   next: 'pair', nextView: props.query.invite !== undefined && !inviteKey.value ? 'pair-invites' : props.view,
-  invite: inviteKey.value, recipient: recipientKey.value,
+  invite: inviteKey.value, recipient: recipientKey.value, ...origin.value, direction: props.query.direction,
 }))
 const loading = ref(true)
 const busy = ref(false)
@@ -52,10 +57,20 @@ const scope = ref<PairScope>('summary')
 const publicLink = ref(false)
 const editable = computed(() => compose.value || Boolean(invitation.value?.status === 'pending'))
 const canShare = computed(() => Boolean(result.value?.share_token))
-const resultDestination = computed(() => destination('social', 'pair-result', { invite: inviteKey.value, direction: direction.value }))
-const returnInbox = computed(() => destination('social', 'pair-invites', { direction: direction.value }))
+const resultDestination = computed(() => destination('social', 'pair-result', { invite: inviteKey.value, direction: direction.value, ...origin.value }))
+const returnInbox = computed(() => destination('social', 'pair-invites', { direction: direction.value, anchor: inviteKey.value }))
 const scopeOptions = computed<PairScope[]>(() => (compose.value || invitation.value?.scope === 'details') ? ['summary', 'details'] : ['summary'])
 const infoTitle = computed(() => current.value ? pairStateLabel(current.value) : '确认共享范围')
+const terminalNotice = {
+  declined: '本次邀请已拒绝，双方可各自发起新的邀请。',
+  withdrawn: '发出方已撤回邀请。',
+  expired: '邀请已过期，发出方可重新发起。',
+  revoked: '共享已撤销，双方的结果和匿名链接已关闭。',
+} as const
+const statusNotice = computed(() => {
+  const status = current.value?.status
+  return status && status in terminalNotice ? terminalNotice[status as keyof typeof terminalNotice] : ''
+})
 const profilesLink = destination('account', 'profile-edit')
 const pageSize = 20
 let epoch = 0
@@ -80,7 +95,8 @@ function setInvitation(item: PairInvitation) {
 }
 
 async function readList(offset: number) {
-  return api<PairInvitation[]>(pairEndpoint + '?direction=' + direction.value + '&limit=' + pageSize + '&offset=' + offset)
+  return api<PairInvitation[]>(pairEndpoint + '?direction=' + direction.value + '&limit=' + pageSize + '&offset=' + offset
+    + (props.query.anchor && pairDirection(props.query.direction) === direction.value ? '&anchor=' + encodeURIComponent(props.query.anchor) : ''))
 }
 
 async function refresh(retain = false) {
@@ -180,7 +196,7 @@ async function submit(action: 'send' | 'accept' | 'decline' | 'withdraw' | 'prof
       const content = JSON.stringify(body)
       if (lastCreation?.content !== content) lastCreation = { key: requestId(), content }
       const item = await api<PairInvitation>(pairEndpoint, { method: 'POST', body, key: lastCreation.key })
-      if (owner === identity.value?.id) await go(destination('social', 'invite', { invite: item.id, direction: direction.value }), 'replace')
+      if (owner === identity.value?.id) await go(destination('social', 'invite', { invite: item.id, direction: direction.value, ...origin.value }), 'replace')
       return
     }
     const item = current.value
@@ -196,7 +212,7 @@ async function submit(action: 'send' | 'accept' | 'decline' | 'withdraw' | 'prof
     if (action === 'profile') actionError.value = '邀请档案已确认。'
     if (action === 'revoke') {
       result.value = undefined
-      if (isResult.value) await go(destination('social', 'invite', { invite: item.id, direction: direction.value }), 'replace')
+      if (isResult.value) await go(destination('social', 'invite', { invite: item.id, direction: direction.value, ...origin.value }), 'replace')
     }
   } catch (cause) {
     if (owner !== identity.value?.id) return
@@ -258,7 +274,19 @@ async function resume() {
 }
 function rememberScroll(top: number) { if (list.value) pageTop = top }
 defineExpose({ resume, rememberScroll, shareTarget })
-onMounted(() => { void refresh() })
+watch(() => invitation.value, (item, _, cleanup) => {
+  if (item?.status !== 'pending') return
+  const ms = Math.max(500, new Date(item.expires_at).getTime() - Date.now() + 250)
+  const timer = setTimeout(() => { void refresh() }, ms)
+  cleanup(() => clearTimeout(timer))
+})
+onMounted(async () => {
+  await refresh()
+  if (list.value && props.query.anchor && entries.value.some(item => item.id === props.query.anchor)) {
+    await nextTick()
+    scrollTo('#pair-row-' + props.query.anchor, 95)
+  }
+})
 watch(() => identity.value?.id, (_current, before) => {
   if (!before || shared.value) return
   invitation.value = undefined
@@ -305,7 +333,7 @@ onBeforeUnmount(() => { epoch++ })
         </button>
       </view>
       <text v-if="!entries.length" class="muted">这里会显示你的合盘邀请和状态。</text>
-      <NavLink v-for="item in entries" :key="item.id" class="row-link pair-list-row" :to="destination('social', 'invite', { invite: item.id, direction })">
+      <NavLink v-for="item in entries" :id="'pair-row-' + item.id" :key="item.id" class="row-link pair-list-row" :to="destination('social', 'invite', { invite: item.id, direction })">
         <view class="pair-list-name">
           <text class="block">{{ item.direction === 'sent' ? '发给 ' + item.recipient : '来自 ' + item.sender }}</text>
           <text class="muted small">{{ dateTime(item.created_at) }}</text>
@@ -398,9 +426,7 @@ onBeforeUnmount(() => { epoch++ })
           <NavLink v-if="!isResult" class="btn primary" :to="resultDestination">查看合盘结果</NavLink>
           <button class="btn" :disabled="busy" @tap="confirmRevoke">撤销共享</button>
         </view>
-        <text v-else-if="current.status === 'revoked'" class="notice">共享已撤销，此结果已关闭。</text>
-        <text v-else-if="current.status === 'expired'" class="notice">邀请已过期，可返回列表重新发起。</text>
-        <text v-else-if="current.status === 'declined' || current.status === 'withdrawn'" class="notice">本次邀请已结束。</text>
+        <text v-else-if="statusNotice" class="notice" role="status">{{ statusNotice }}</text>
         <text v-if="actionError" class="notice" role="status">{{ actionError }}</text>
       </view>
 
@@ -423,8 +449,8 @@ onBeforeUnmount(() => { epoch++ })
           <text v-if="result?.observation?.rule" class="muted small">这条相处观察取自{{ result.observation.rule }}。</text>
           <text class="muted small">按双方可确定的柱位计算，数量表示规则匹配次数。</text>
           <view v-if="result?.coverage" class="stack pair-coverage">
-            <text>{{ current?.sender }}可确认 {{ result.coverage.sender.length }}/4 柱 · {{ result.coverage.sender.join('、') || '待确认' }}</text>
-            <text>{{ current?.recipient }}可确认 {{ result.coverage.recipient.length }}/4 柱 · {{ result.coverage.recipient.join('、') || '待确认' }}</text>
+            <text>发出方 {{ current?.sender }} · 可确认 {{ result.coverage.sender.length }}/4 柱 · {{ result.coverage.sender.join('、') || '待确认' }}</text>
+            <text>接收方 {{ current?.recipient }} · 可确认 {{ result.coverage.recipient.length }}/4 柱 · {{ result.coverage.recipient.join('、') || '待确认' }}</text>
           </view>
           <BaziPairRelations v-if="result?.details" :relations="result.details" title="关系明细"
             :first-label="current?.sender || '邀请方'" :second-label="current?.recipient || '被邀请方'" />
@@ -465,6 +491,7 @@ onBeforeUnmount(() => { epoch++ })
 .pair-list-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .pair-list-row > .gold { flex: 0 0 auto; }
 .pair-toggle { display: flex; align-items: center; justify-content: space-between; gap: .6rem; text-align: left; }
+.pair-toggle { min-height:44px; white-space:normal; }
 .pair-observation { padding:12px; border-left:2px solid #bd9a62; background:#251932; }
 .pair-details-toggle { justify-self:start; }
 .pair-coverage { font-size:14px; color:#d6c5dd; }

@@ -13,7 +13,12 @@ const changedLines = computed(() => props.result?.changedHexagram ? changed(prop
 const inspected = computed(() => active.value === undefined ? undefined : props.lines[active.value])
 const rows = [...yaoNames].reverse().map((name, row) => ({ name, index: 5 - row }))
 
+function inspectable(index: number) {
+  return Boolean((props.result || props.editable) && props.lines[index] !== undefined)
+}
+
 function inspect(index: number) {
+  if (!inspectable(index)) return
   if (props.result) active.value = index
   else emit('edit', index)
 }
@@ -32,23 +37,23 @@ function label(index: number) {
       <view class="hexagram-label"><text class="muted small">{{ result.changedHexagram ? '变卦' : '无动爻' }}</text><text class="hexagram-name">{{ result.changedHexagram || '静卦' }}</text></view>
     </view>
     <view class="hexagram-grid" :class="{ 'with-change': changedLines.length }">
-      <button v-for="row in rows" :key="row.name" class="hexagram-row"
+      <view v-for="row in rows" :key="row.name" class="hexagram-row"
         :class="{ focused: row.index === editing, recorded: lines[row.index] !== undefined }"
-        role="button" :tabindex="(result || editable) && lines[row.index] !== undefined ? 0 : -1"
-        :disabled="(!result && !editable) || lines[row.index] === undefined"
-        :aria-label="row.name + '，' + label(row.index)" :aria-haspopup="result ? 'dialog' : undefined"
+        :role="inspectable(row.index) ? 'button' : undefined" :tabindex="inspectable(row.index) ? 0 : undefined"
+        :aria-label="row.name + '，' + label(row.index)" :aria-haspopup="result && inspectable(row.index) ? 'dialog' : undefined"
         @tap="inspect(row.index)" @keydown.enter.prevent="inspect(row.index)" @keydown.space.prevent="inspect(row.index)">
         <text class="yao-position">{{ row.name }}</text>
         <view class="yao-shape" :class="{ yin: lines[row.index] !== undefined && isYin(lines[row.index]!), empty: lines[row.index] === undefined }" aria-hidden="true" />
         <view v-if="changedLines.length" class="yao-shape change" :class="{ yin: isYin(changedLines[row.index]!) }" aria-hidden="true" />
         <text class="yao-state">{{ label(row.index) }}</text>
         <text v-if="coins?.[row.index]" class="yao-coins small">{{ coins[row.index]!.join(' + ') }}</text>
-      </button>
+      </view>
     </view>
     <text class="muted small">上爻在上，起卦从初爻向上记录。{{ result ? '点击一爻查看释义。' : editable ? '点击已录入的爻可修改。' : '' }}</text>
     <DetailDialog v-if="active !== undefined && inspected !== undefined" category="本卦爻象"
       :title="yaoNames[active] + ' · ' + yaoLabels[inspected]" return-label="返回卦象" @close="settle(); active = undefined">
       <view class="stack">
+        <text class="gold">原始爻值 · {{ inspected }}</text>
         <text>{{ isYin(inspected) ? '阴爻以中间断开的两段表示。' : '阳爻以连续的一横表示。' }}</text>
         <text>{{ isMoving(inspected) ? '本爻为动爻，变卦中翻转为' + (isYin(inspected) ? '阳爻。' : '阴爻。') : '本爻为静爻，保持原来的阴阳。' }}</text>
         <template v-if="coins?.[active]">
@@ -73,7 +78,7 @@ function label(index: number) {
   color: #f0eaf6; font-size: 13px; white-space: nowrap;
 }
 .with-change .hexagram-row { grid-template-columns: 2.15em minmax(23px, 1fr) minmax(23px, 1fr) max-content; }
-.hexagram-row:disabled { opacity: 1; color: #c5b6cf; }
+.hexagram-row:not(.recorded) { color: #c5b6cf; }
 .hexagram-row.focused, .hexagram-row:focus-visible { border-color: var(--gold); }
 .yao-shape { display: block; height: 6px; background: #d6b66c; border-radius: 2px; }
 .yao-shape.yin { background: linear-gradient(90deg, #d6b66c 42%, transparent 42%, transparent 58%, #d6b66c 58%); }

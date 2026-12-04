@@ -78,7 +78,7 @@ def fortune_for(sign: str, base: dict, base_version: str, period: FortunePeriod,
             "basis": f"以太阳星座在占星文化中常见的「{SIGN_LENSES[sign]}」为切入点，围绕{CYCLE_LENSES[cycle]}组织建议。",
             "sections": [{"id": key, "title": title, "content": fields[key]}
                          for key, title in SECTION_TITLES.items() if fields.get(key)],
-            "cultural": latest.get("cultural", {}),
+            "cultural": culture_for(sign, start, latest.get("cultural")) if cycle == "day" else latest.get("cultural", {}),
         }
     previous = max((day for (entry_sign, entry_cycle, day), editions in EDITIONS.items()
                     if entry_sign == sign and entry_cycle == cycle and day < start
@@ -93,3 +93,35 @@ def fortune_for(sign: str, base: dict, base_version: str, period: FortunePeriod,
         ],
         "cultural": {}, "previous_published_start": previous,
     }
+
+# Site editorial correspondences. These are cultural references for a confirmed
+# solar sign and are independent of the ephemeris and the person's score.
+CULTURE_VERSION = "zodiac-culture-v1"
+CULTURAL_OBJECTS = {
+    "aries": ("金盏花", "红玉髓"), "taurus": ("山茶花", "东陵石"),
+    "gemini": ("铃兰", "黄水晶"), "cancer": ("栀子", "月光石"),
+    "leo": ("向日葵", "虎眼石"), "virgo": ("白雏菊", "苔纹玛瑙"),
+    "libra": ("洋桔梗", "粉晶"), "scorpio": ("蜀葵", "石榴石"),
+    "sagittarius": ("鸢尾", "青金石"), "capricorn": ("蜡梅", "烟晶"),
+    "aquarius": ("风信子", "萤石"), "pisces": ("睡莲", "紫水晶"),
+}
+COLOR_SWATCHES = {"暖杏": "#e2b48e", "松烟青": "#698d89", "烟紫": "#a28bab", "琥珀金": "#d5a354", "苔绿": "#879362"}
+
+
+def culture_for(sign: str | None, day: date, fields: dict | None = None) -> dict:
+    if sign not in CULTURAL_OBJECTS:
+        return {}
+    flower, stone = CULTURAL_OBJECTS[sign]
+    fields = fields or {}
+    color = fields.get("color")
+    values = {"flower": flower, "stone": stone, "source": "玄机知命星座文化条目",
+              "version": CULTURE_VERSION, "sign": sign, "date": day.isoformat(), **fields}
+    if color in COLOR_SWATCHES:
+        values["color_hex"] = COLOR_SWATCHES[color]
+    return values
+
+
+def daily_culture(sign: str | None, day: date, now: datetime) -> dict:
+    editions = EDITIONS.get((sign, "day", day), ())
+    latest = max((entry for at, entry in editions if at <= now), key=lambda entry: entry["revision"], default=None)
+    return culture_for(sign, day, latest.get("cultural") if latest else None)

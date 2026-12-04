@@ -10,7 +10,25 @@ import { cards, choicePosition, positionNotes, tarotVersion } from './tarot'
 import { basicLiuyao, yaoNames } from './liuyao'
 
 export type ResultKind = 'tarot' | 'astro'
-export type ResultOrigin = 'home' | 'explore' | 'records' | 'favorites' | 'mine'
+export function lightToolView(value?: string) {
+  if (value === 'dice' || value === 'book' || value === 'dream') return value
+}
+export type ResultOrigin = 'home' | 'explore' | 'records' | 'favorites' | 'journal' | 'mine' | 'mbti' | 'light-tool'
+
+export function lightToolHistory(tool: NonNullable<ReturnType<typeof lightToolView>>, query: Query, mode?: 'drafts') {
+  return destination('account', 'records', { kind: tool, from: 'light-tool', tool, origin: query.from, topic: query.topic, mode })
+}
+
+export function lightResultContext(query: Query): Query {
+  const mode = query.mode === 'drafts' ? 'drafts' : undefined
+  if (query.from === 'light-tool' && lightToolView(query.tool)) {
+    return { tool: query.tool, origin: query.origin, topic: query.topic, mode }
+  }
+  if (query.from === 'records' && query.historyFrom === 'light-tool' && lightToolView(query.kind)) {
+    return { kind: query.kind, historyFrom: 'light-tool', origin: query.origin, topic: query.topic, mode }
+  }
+  return {}
+}
 export interface ResultSummary {
   title: string
   context: string
@@ -23,16 +41,52 @@ export interface ResultSummary {
 }
 
 export function resultOrigin(value?: string): ResultOrigin | undefined {
-  if (value === 'home' || value === 'explore' || value === 'records' || value === 'favorites' || value === 'mine') return value
+  if (value === 'home' || value === 'explore' || value === 'records' || value === 'favorites' || value === 'journal' || value === 'mine' || value === 'mbti' || value === 'light-tool') return value
 }
 
 export function resultReturn(query: Query) {
-  const report = reportReturn(query)
+  const report = reportReturn(query, query.from === 'report-preview' ? query.id : undefined)
   if (report) return report
-  if (query.report && /^[0-9a-f-]{36}$/i.test(query.report)) return destination('ai', 'report', { id: query.report, chapter: query.reportChapter })
+  if (query.report && /^[0-9a-f-]{36}$/i.test(query.report)) return destination('ai', 'report', {
+    id: query.report, chapter: query.reportChapter,
+    anchor: query.reportAnchor === 'original-reading' ? query.reportAnchor : undefined,
+  })
+  if (query.from === 'ai-chat' && /^[a-f0-9-]{36}$/i.test(query.chat || '')) {
+    return destination('ai', 'chat', { id: query.chat, message: query.message })
+  }
+  if (query.from === 'journal' && /^\d{4}-\d{2}-\d{2}$/.test(query.journalDay || '')) {
+    return destination('account', query.journalView === 'journal-edit' ? 'journal-edit' : 'journal-entry', { id: query.journalDay, anchor: 'reading' })
+  }
+  if (query.from === 'favorites') return destination('account', 'favorites', { entry: query.favorite })
+  if (query.from === 'mbti') return destination('divination', 'mbti', {
+    resume: '1', topic: query.topic,
+    from: ['home', 'explore', 'concern'].includes(query.origin || '') ? query.origin : undefined,
+  })
+  if (query.from === 'tarot-table' || query.from === 'tarot-daily') return destination('divination', query.from === 'tarot-table' ? 'tarot' : 'daily', {
+    spread: query.spread, from: query.tableFrom, topic: query.topic,
+  })
+  if (query.from === 'cast-tool' && (query.tool === 'liuyao' || query.tool === 'oracle'))
+    return destination('divination', query.tool, { from: query.origin, topic: query.topic, oracleTopic: query.oracleTopic })
+  if (query.from === 'records' && query.historyFrom === 'cast-tool' && (query.kind === 'liuyao' || query.kind === 'oracle'))
+    return destination('account', 'records', { from: 'cast-tool', kind: query.kind, tool: query.kind,
+      origin: query.origin, topic: query.topic, oracleTopic: query.oracleTopic })
+  const tool = lightToolView(query.tool)
+  if (query.from === 'light-tool' && tool) return destination('divination', tool, {
+    from: ['home', 'explore', 'concern', 'records'].includes(query.origin || '') ? query.origin : undefined,
+    topic: query.topic, mode: query.mode === 'drafts' ? 'drafts' : undefined,
+  })
+  const historyTool = lightToolView(query.kind)
+  if (query.from === 'records' && historyTool) {
+    return query.historyFrom === 'light-tool'
+      ? lightToolHistory(historyTool, { from: query.origin, topic: query.topic }, query.mode === 'drafts' ? 'drafts' : undefined)
+      : destination('account', 'records', { kind: historyTool })
+  }
   const concern = concernReturn(query)
   if (concern) return concern
   const from = resultOrigin(query.from)
+  if (from === 'records' && (query.kind === 'tarot' || query.kind === 'daily')) return destination('account', 'records', {
+    kind: query.kind, from: query.historyFrom, tableFrom: query.tableFrom, spread: query.spread, topic: query.topic,
+  })
   if (from === 'mine') return destination('account')
   if (from === 'records' && query.chapter === 'relations') return destination('account', 'records', { kind: 'bazi-study', chapter: 'relations' })
   return from === 'home' || from === 'explore' ? destination(from) : destination('account', from || 'records')

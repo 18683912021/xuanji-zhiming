@@ -2,11 +2,12 @@
 import { computed } from 'vue'
 import NavLink from '../../components/NavLink.vue'
 import type { Destination } from '../../shared/navigation'
-import { beijingTime, benefits, benefitsIssue, refreshBenefits } from './benefits'
+import { beijingTime, benefits, benefitsIssue, quotaStatus, refreshBenefits } from './benefits'
 
 const props = defineProps<{ kind: 'ai' | 'report'; to: Destination; description: string }>()
 const label = computed(() => props.kind === 'ai' ? 'AI' : '报告')
 const quota = computed(() => benefits.value?.quotas[props.kind])
+const state = computed(() => quotaStatus(benefits.value, props.kind))
 </script>
 
 <template>
@@ -14,7 +15,7 @@ const quota = computed(() => benefits.value?.quotas[props.kind])
     <text v-if="benefitsIssue" class="muted small" role="status">暂时无法同步{{ label }}额度</text>
     <template v-else-if="quota">
       <text class="gold small" role="status">{{ quota.remaining ? `今日${label}可用 ${quota.remaining} / ${quota.limit} 次`
-        : quota.used >= quota.limit ? `今日${label}额度已用完` : `剩余${label}次数在生成中暂占` }}</text>
+        : state === 'exhausted' ? `今日${label}额度已用完` : `剩余${label}次数正在暂占` }}</text>
       <text v-if="quota.pending" class="muted small">生成中暂占 {{ quota.pending }} 次</text>
       <text class="muted small">北京时间 {{ beijingTime(benefits?.reset_at) }} 恢复</text>
     </template>

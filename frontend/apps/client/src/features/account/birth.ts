@@ -1,8 +1,26 @@
+import type { BirthProfile } from './state'
 import type { Calendar } from '../charts/bazi'
 
-export const BEIJING_TIME_ZONE = 'Asia/Shanghai'
+import { BEIJING_TIME_ZONE } from '../../shared/beijingTime'
+export { BEIJING_TIME_ZONE }
+export function profileTimePrecision(profile: Pick<BirthProfile, 'time' | 'approximateTime'>) {
+  if (profile.approximateTime) return 'approximate'
+  if (!profile.time) return 'unknown'
+  return profile.time.length > 5 ? 'second' : 'minute'
+}
+
+export function profileTimeLabel(profile: Pick<BirthProfile, 'time' | 'approximateTime'>) {
+  switch (profileTimePrecision(profile)) {
+    case 'approximate': return '约 ' + profile.approximateTime
+    case 'unknown': return '时辰不详'
+    case 'second': return '时刻到秒'
+    case 'minute': return '时刻到分钟'
+  }
+}
+
 export function birthPurpose(view?: string, chapter?: string) {
   switch (view) {
+    case 'mbti': return '档案用来标记作答人。四维得分根据本次 28 道题的答案计算。'
     case 'bazi': case 'cycles': case 'match-bazi':
       return chapter === 'decade' ? '大运顺逆采用所选人的排盘口径，起运时间还需出生时刻。'
         : '八字可先看日期能确定的柱。时柱需当地时刻，真太阳时另需出生地经度；交节或跨日时显示候选。'
@@ -25,7 +43,7 @@ function normalizeBirthTimezone(timezone: string) {
 
 export function birthTimezoneLabel(timezone: string) {
   const zone = normalizeBirthTimezone(timezone)
-  return zone === BEIJING_TIME_ZONE ? '北京时间' : zone
+  return [BEIJING_TIME_ZONE, 'Asia/Shanghai'].includes(zone) ? '北京时间' : zone
 }
 
 export const clockOccurrences = [
@@ -38,12 +56,4 @@ export function birthInput(date: string, time: string, timezone: string, calenda
   const [year, month, day] = date.split('-').map(Number)
   const fold = time && (occurrence === '0' || occurrence === '1') ? Number(occurrence) : undefined
   return { year, month, day, birth_time: time || null, timezone: normalizeBirthTimezone(timezone), calendar, leap_month: leap, fold }
-}
-
-export function deviceTimezone() {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai'
-  } catch {
-    return 'Asia/Shanghai'
-  }
 }

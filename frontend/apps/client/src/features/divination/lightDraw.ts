@@ -7,7 +7,7 @@ export const bookCatalog = catalog.book
 export const topicCatalog: readonly { id: string; title: string; description: string; example: string[]; ends_at: string | null }[] = catalog.topics
 
 export const topicActions: Record<string, { label: string; takeaway?: string; to: ReturnType<typeof destination> }> = {
-  tarot: { label: '试三张牌', takeaway: '可以先留一点时间整理信息，再试一个能持续的小行动。', to: destination('divination', 'tarot', { spread: 'timeline' }) },
+  tarot: { label: '试三张牌', takeaway: '可以先留一点时间整理信息，再试一个能持续的小行动。', to: destination('divination', 'tarot', { spread: 'timeline', from: 'tarot-topic' }) },
   dice: { label: '掷星骰', takeaway: '可以把没说清的事拆成一个具体问题，问对方下一步怎么做。', to: destination('divination', 'dice') },
   book: { label: '翻开一页', to: destination('divination', 'book') },
 }

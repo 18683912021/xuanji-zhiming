@@ -4,7 +4,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import (
     JSON,
     Computed,
-    ForeignKey,
+    ForeignKey, ForeignKeyConstraint,
     Index,
     LargeBinary,
     String,
@@ -142,6 +142,32 @@ class PrivateWish(Base):
     wall_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), index=False)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
+
+
+class WishWallEntry(Base):
+    __tablename__ = "wish_wall_entries"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["account_id", "wish_id"], ["private_wishes.account_id", "private_wishes.id"], ondelete="CASCADE",
+        ),
+        Index("ix_wish_wall_feed", "status", "created_at", "id"),
+        Index("ix_wish_wall_history", "account_id", "wish_id", "created_at", "id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    account_id: Mapped[UUID]
+    wish_id: Mapped[UUID]
+    excerpt: Mapped[str] = mapped_column(String(120))
+    status: Mapped[str] = mapped_column(String(16))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
+
+
+class WishWallBlessing(Base):
+    __tablename__ = "wish_wall_blessings"
+
+    entry_id: Mapped[UUID] = mapped_column(ForeignKey("wish_wall_entries.id", ondelete="CASCADE"), primary_key=True)
+    account_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True)
 
 
 class WishPrayer(Base):

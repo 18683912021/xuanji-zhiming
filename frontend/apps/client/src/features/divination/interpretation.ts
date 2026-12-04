@@ -111,12 +111,23 @@ function liuyaoParts(doc: Interpretation, r: Reading) {
   const copy = (focusCopy as Record<string,string[]>)[focus?.topic || r.castContext?.topic || 'general'] || focusCopy.general
   doc.summary = copy[0]!; doc.action = copy[1]!
   doc.scope = [focus?.label, chart?.hexagram || '按保存六值回读'].filter(Boolean).join(' · ')
-  const candidates = positions.flatMap(n => {
-    const line = analysis?.base.lines[n-1]
-    return line ? [refs[n-1]!, addFact(doc, prefix + '/base/lines/' + (n-1) + '/kin', line.name + '六亲', line.kin, focus!.reason, '传统取用', source)] : []
+  doc.content_version = 'deep-2'
+  const field = focus?.kin ? 'kin' : 'role'
+  const names: string[] = []
+  const candidates = [...new Set(positions)].flatMap(n => {
+    const line = analysis?.base?.lines?.[n-1]
+    if (!line || !refs[n-1]) return []
+    const value = line[field]
+    if (!value || (field === 'kin' ? value !== focus?.kin : !['世','应'].includes(value))) return []
+    names.push(field === 'kin' ? line.name : line.name + '（' + value + '）')
+    return [refs[n-1]!, addFact(doc, prefix + '/base/lines/' + (n-1) + '/' + field,
+      line.name + (field === 'kin' ? '六亲' : '所处位置'), value, focus?.reason, field === 'kin' ? '传统取用' : '世应', source)]
   })
   const category = focus ? [addFact(doc, prefix + '/focus/topic', '所问事项', focus.label, focus.reason, '传统取用', source)] : []
-  const notice = positions.length ? positions.map(n=>yaoNames[n-1]).join('、') + '同属' + focus?.kin + '，均列作观察候选。' : focus?.kin ? '本卦没有这类明现候选。' : '只引用这次保存的六个爻值。'
+  const notice = names.length && focus?.kin
+    ? names.join('、') + '同属' + focus.kin + '，均列作观察候选。'
+    : names.length ? '先看本卦的' + names.join('和') + '。把手里能确认的事实与需要进一步核实的条件分开记录。'
+    : focus?.kin ? '本卦没有这类明现候选。' : '这份记录能还原六个爻值及其动静，缺少可核对的世应位置。'
   addPart(doc, 'focus', '这件事主要看哪里', doc.summary, notice, '', candidates.length ? [...category, ...candidates] : [...category, ...refs])
   const roles = (analysis?.base.lines || []).flatMap((l,i) => l.role ? [addFact(doc, prefix + '/base/lines/' + i + '/role', l.name + '所处位置', l.role, '世应区分两个观察位置。', '世应', source)] : [])
   const change = moving.length ? moving.map(i => yaoNames[i]).join('、') + '动' + (chart?.changedHexagram ? '，之' + chart.changedHexagram : '') + '。' : '这次是静卦，六个位置保持原阴阳。'
@@ -124,7 +135,7 @@ function liuyaoParts(doc: Interpretation, r: Reading) {
   if (!analysis?.time?.day_pillar) doc.notice = '没有完整日月数据，只读已保存的爻值与变化。'
   const time = r.castContext
   const contextRefs = time ? Object.entries(time).filter(([,v])=>v).map(([k,v])=>addFact(doc,'/castContext/'+k,({topic:'所问事项',at:'起卦时刻',zone:'所选时区'} as Record<string,string>)[k]!, v!)) : []
-  addPart(doc, 'verify', '现在能核实什么', doc.action, '把自己能确认的一项和需要请别人确认的一项各写一行。', '', [...(candidates.length ? candidates : refs), ...roles, ...contextRefs])
+  addPart(doc, 'verify', '现在能核实什么', doc.action, '把已经确认的一项与仍需核实的一项各写在一行。', '', [...(candidates.length ? candidates : refs), ...roles, ...contextRefs])
 }
 
 function lightParts(doc: Interpretation, r: Reading) {

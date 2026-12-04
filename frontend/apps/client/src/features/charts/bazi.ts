@@ -1,3 +1,4 @@
+import { BEIJING_TIME_ZONE, BEIJING_OFFSET_MS } from '../../shared/beijingTime'
 import { Lunar, LunarUtil, LunarYear, Solar } from 'lunar-typescript'
 
 export type Calendar = 'solar' | 'lunar'
@@ -50,6 +51,7 @@ type BaziBirthSnapshot = {
 }
 
 export type BaziWireResult = {
+  pillar_rule_version?: string
   birth_gender?: string | null
   solar_date: string
   timezone: string
@@ -188,12 +190,15 @@ export function lunarMonthsIn(year: number) {
 
 const dayMS = 86_400_000
 const minuteMS = 60_000
-const shanghaiZone = 'Asia/Shanghai'
 const growthStart = '亥午寅酉寅酉巳子申卯'
 const rad = Math.PI / 180
 const wrap = (value: number, size: number) => ((value % size) + size) % size
 
 function clocksForZone(zone: string, date: number) {
+  if (zone === BEIJING_TIME_ZONE) return {
+    wall: (instant: number) => instant + BEIJING_OFFSET_MS,
+    candidatesFor: (clock: number) => [clock - BEIJING_OFFSET_MS],
+  }
   const formatter = new Intl.DateTimeFormat('en-GB', {
     timeZone: zone, hourCycle: 'h23', calendar: 'gregory', numberingSystem: 'latn',
     year: 'numeric', month: '2-digit', day: '2-digit',
@@ -307,7 +312,7 @@ export function calculateBazi(input: BaziInput): ChartResult {
       return { ok: false, error: '这个公历月份没有该日期，请重新选择。' }
     }
     const solarDate = new Date(date).toISOString().slice(0, 10)
-    const timezone = input.timezone === 'UTC+08:00' ? shanghaiZone : input.timezone || shanghaiZone
+    const timezone = input.timezone === 'UTC+08:00' ? BEIJING_TIME_ZONE : input.timezone || BEIJING_TIME_ZONE
     const { candidatesFor, wall } = clocksForZone(timezone, date)
     const candidates: BaziWireResult['candidates'] = {}
     const ganzhi: Record<PillarKey, string | null> = { year: null, month: null, day: null, hour: null }

@@ -84,6 +84,14 @@ def test_liuyao_finance_candidates_and_missing_chart():
     assert paths["/analysis/base/lines/1/role"] == "世" and paths["/analysis/base/lines/4/role"] == "应"
     assert paths["/lines/4"] == "9 · 老阳" and paths["/analysis/base/lines/3/kin"] == "妻财"
     assert paths["/analysis/time/month_pillar"] and paths["/analysis/time/day_pillar"]
+    general = read(build_liuyao([7, 8, 7, 8, 9, 7], at, ZoneInfo("Asia/Shanghai"), topic="general"))
+    section = general["sections"][0]
+    assert "二爻（世）" in section["scene"] and "五爻（应）" in section["scene"]
+    assert "None" not in section["scene"]
+    assert "result:/analysis/base/lines/1/role" in section["evidence_ids"]
+    assert "result:/analysis/base/lines/4/role" in section["evidence_ids"]
+    assert all(not ref.endswith("/kin") for ref in section["evidence_ids"])
+    assert general["content_version"] == "deep-2"
     simple = read({"lines": [8, 7, 7, 8, 7, 8]})
     assert "静卦" in simple["sections"][1]["meaning"] and "没有完整日月" in simple["notice"]
     assert all("/time" not in f["path"] for f in simple["facts"])

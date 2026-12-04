@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import CopyButton from '../../components/CopyButton.vue'
-import { computed, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, onMounted, ref, shallowRef, watch, type ComponentPublicInstance } from 'vue'
 import DateField from '../../components/DateField.vue'
 import DetailDialog from '../../components/DetailDialog.vue'
 import SceneImage from '../../components/SceneImage.vue'
@@ -10,22 +10,24 @@ import { mansions } from '../../features/charts/mansions'
 import SelectField from '../../components/SelectField.vue'
 import AlmanacPanel from '../../features/calendar/AlmanacPanel.vue'
 import MoonDisk from '../../features/calendar/MoonDisk.vue'
-import { astronomicalEventDate, calendarSelection, dateInZone, fetchCalendarDetail, fetchCalendarMonth, validZone, zoneOptions,
+import { birthTimezoneLabel } from '../../features/account/birth'
+import { astronomicalEventDate, calendarSelection, dateInZone, fetchCalendarDetail, fetchCalendarMonth, validZone,
   type AstronomicalEvent, type CalendarDetail, type CalendarMonth } from '../../features/calendar/astronomy'
 import { calendarDay, monthDays, monthOffset, supportedCalendarDate } from '../../features/calendar/calendar'
 import { countdown, events, happensOn, refreshCalendarEvents, type CalendarEvent } from '../../features/calendar/events'
 import { account, preferences } from '../../features/account/state'
 import { readReminderPermission, reminderDelivery } from '../../features/calendar/eventReminders'
-import { todayActivation, todayClock } from '../../features/calendar/todayClock'
+import { todayActivation, todayClock, todayMoment, zonedDay } from '../../features/calendar/todayClock'
 import { isFavorited, toggleFavorite } from '../../features/account/favorites'
 import { apiMessage, identity, live, restoreIdentity } from '../../shared/api'
 import { destination, type Query } from '../../shared/navigation'
-import { displayDate } from '../../shared/storage'
+import { displayDate, offsetDate } from '../../shared/storage'
 
 const props = defineProps<{ mode: 'calendar' | 'star' | 'perpetual' | 'almanac'; query: Query }>()
 const previous = calendarSelection.state.value
-const requestedZone = props.query.timezone || props.query.tz || (previous.date && previous.timezone) || todayClock.value.timezone
-const timezone = ref(validZone(requestedZone) ? requestedZone : 'Asia/Shanghai')
+const requestedZone = props.query.timezone || props.query.tz || (previous.date ? previous.timezone : todayClock.value.timezone)
+const timezone = ref(validZone(requestedZone) ? requestedZone : todayClock.value.timezone)
+const today = computed(() => zonedDay(new Date(todayMoment.value), timezone.value))
 const linkedEvent = props.query.event || props.query.eventId
 const referenced = ref(linkedEvent)
 const eventDate = astronomicalEventDate(referenced.value, timezone.value)
@@ -34,8 +36,6 @@ const date = ref(supportedCalendarDate(requestedDate) ? requestedDate :
   supportedCalendarDate(previous.date) ? previous.date : dateInZone(timezone.value))
 const month = computed(() => date.value.slice(0, 7) + '-01')
 const gridMode = computed(() => props.mode === 'calendar' || props.mode === 'perpetual')
-const options = computed(() => zoneOptions.some(item => item.value === timezone.value) ? zoneOptions :
-  [...zoneOptions, { value: timezone.value, label: timezone.value }])
 const loadedMonth = shallowRef<CalendarMonth>()
 const detail = shallowRef<CalendarDetail>()
 const monthError = ref('')
@@ -171,7 +171,8 @@ const festivals = computed(() => detail.value
   ? [...new Set([...detail.value.festivals, ...(detail.value.gregorian_festivals || [])])].join('、') : local.value.holiday)
 const allowedPrevious = computed(() => month.value > '1901-01-01')
 const allowedNext = computed(() => month.value < '2099-12-01')
-const favorite = computed(() => dateLink(props.mode))
+const adjacentDays = computed(() => ({ previous: offsetDate(date.value, -1), next: offsetDate(date.value, 1) }))
+const favorite = computed(() => destination('today', props.mode, { date: date.value, timezone: timezone.value }))
 
 watch(observed, items => {
   if (!referenced.value) return
@@ -182,8 +183,17 @@ watch(observed, items => {
   }
 })
 
+const followingToday = ref(!requestedDate && !eventDate && !previous.date)
+watch(today, day => { if (followingToday.value) date.value = day })
+
+function goToday() {
+  selectDay(today.value)
+  followingToday.value = true
+}
+
 function selectDay(value: string) {
   if (!supportedCalendarDate(value)) return
+  followingToday.value = false
   referenced.value = undefined
   tracking.value = undefined
   opened.value = undefined
@@ -194,15 +204,50 @@ function switchMonth(step: number) {
   selectDay(monthOffset(date.value, step))
 }
 
-function chooseZone(zone: string) {
-  timezone.value = zone
-  const eventDay = astronomicalEventDate(tracking.value, zone)
-  if (supportedCalendarDate(eventDay)) {
-    opened.value = undefined
-    referenced.value = tracking.value
-    date.value = eventDay
-  }
+function switchDay(step: number) {
+  selectDay(offsetDate(date.value, step))
 }
+
+type CalendarTouch = { touches: ArrayLike<{ clientX: number; clientY: number }>; changedTouches: ArrayLike<{ clientX: number; clientY: number }> }
+let startPoint: { x: number; y: number } | undefined
+function startSwipe(event: CalendarTouch) {
+  const point = event.touches[0]
+  startPoint = point && event.touches.length === 1 ? { x: point.clientX, y: point.clientY } : undefined
+}
+function finishSwipe(event: CalendarTouch, switchDate: (step: number) => void) {
+  const start = startPoint, end = event.changedTouches[0]
+  startPoint = undefined
+  if (!start || !end || event.touches.length) return
+  const dx = end.clientX - start.x, dy = end.clientY - start.y
+  if (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.5) switchDate(dx < 0 ? 1 : -1)
+}
+
+// #ifdef H5
+const monthGrid = ref<HTMLElement | ComponentPublicInstance>()
+watch(monthGrid, (node, _, onCleanup) => {
+  const element = node instanceof HTMLElement ? node : node?.$el as HTMLElement | undefined
+  if (!element) return
+  function keydown(event: KeyboardEvent) {
+    if (event.target !== element || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return
+    event.preventDefault()
+    switchMonth(event.key === 'ArrowRight' ? 1 : -1)
+  }
+  element.addEventListener('keydown', keydown)
+  element.addEventListener('wheel', wheelMonth, { passive: false })
+  onCleanup(() => {
+    element.removeEventListener('keydown', keydown)
+    element.removeEventListener('wheel', wheelMonth)
+  })
+}, { flush: 'post' })
+let lastMonthWheel = 0
+function wheelMonth(event: WheelEvent) {
+  if (Math.abs(event.deltaX) < 2 || Math.abs(event.deltaX) <= Math.abs(event.deltaY) * 1.5) return
+  event.preventDefault()
+  const now = Date.now()
+  if (now - lastMonthWheel > 230) switchMonth(event.deltaX > 0 ? 1 : -1)
+  lastMonthWheel = now
+}
+// #endif
 
 function openEvent(event: AstronomicalEvent) {
   tracking.value = event.id
@@ -230,7 +275,7 @@ function eventDistance(item: CalendarEvent) {
 
 function dateLink(view: string, event?: AstronomicalEvent) {
   return destination('today', view, { date: date.value, timezone: timezone.value, event: event?.id,
-    term: event?.kind === 'term' ? event.name : undefined, from: view === 'star' ? props.mode : undefined })
+    term: event?.kind === 'term' ? event.name : undefined, from: props.mode })
 }
 
 function saveDate() {
@@ -246,13 +291,15 @@ function saveDate() {
         <button class="btn month-step" :disabled="!allowedPrevious" aria-label="上月" @tap="switchMonth(-1)">‹</button>
         <text class="panel-head" aria-live="polite">{{ month.slice(0, 4) }} 年 {{ Number(month.slice(5, 7)) }} 月</text>
         <button class="btn month-step" :disabled="!allowedNext" aria-label="下月" @tap="switchMonth(1)">›</button>
-        <button class="link month-today" @tap="selectDay(dateInZone(timezone))">回今天</button>
+        <button class="link month-today" @tap="goToday">回今天</button>
       </view>
-      <view class="astro-month-grid" aria-label="月历">
+      <text v-if="!allowedPrevious || !allowedNext" class="muted small">可查月份从 1901 年 1 月到 2099 年 12 月。</text>
+      <view ref="monthGrid" class="astro-month-grid calendar-swipe" aria-label="月历" role="group" tabindex="0" @touchstart="startSwipe" @touchend="finishSwipe($event, switchMonth)" @touchcancel="startPoint = undefined">
         <text v-for="name in ['一', '二', '三', '四', '五', '六', '日']" :key="name" class="weekday">{{ name }}</text>
         <button v-for="cell in grid" :key="cell.day" class="astro-day" :data-day="cell.day"
-          :class="{ 'selected-day': cell.day === date, 'adjacent-day': !cell.current }"
-          :disabled="!cell.available" :aria-label="cell.summary" :aria-pressed="cell.day === date" role="button" tabindex="0"
+          :class="{ 'selected-day': cell.day === date, 'adjacent-day': !cell.current, 'current-day': cell.day === today }"
+          :disabled="!cell.available" :aria-label="cell.summary + (cell.day === today ? '，今天' : '')"
+          :aria-current="cell.day === today ? 'date' : undefined" :aria-pressed="cell.day === date" role="button" tabindex="0"
           @tap="selectDay(cell.day)" @keydown.enter.prevent="selectDay(cell.day)" @keydown.space.prevent="selectDay(cell.day)">
           <text class="day-number">{{ cell.number }}</text>
           <text class="day-lunar">{{ cell.description }}</text>
@@ -270,9 +317,17 @@ function saveDate() {
       <view v-if="monthError" class="actions"><text class="error">{{ monthError }}</text><button class="btn" @tap="retryMonth++">重试本月</button></view>
     </view>
 
-    <view class="panel reading-panel stack calendar-details">
-      <AlmanacPanel v-if="mode === 'almanac'" :date="date" :timezone="timezone"
-        :rule="date === query.date && /^[\w.-]{1,90}$/.test(query.rule || '') ? query.rule : undefined" />
+    <view class="panel reading-panel stack calendar-details" tabindex="0" role="region" aria-label="当天详情">
+      <template v-if="mode === 'almanac'">
+        <view class="calendar-month-heading calendar-swipe" role="group" aria-label="黄历换日"
+          @touchstart="startSwipe" @touchend="finishSwipe($event, switchDay)" @touchcancel="startPoint = undefined">
+          <button class="btn month-step" :disabled="!supportedCalendarDate(adjacentDays.previous)" aria-label="前一天" @tap="switchDay(-1)">‹</button>
+          <text class="panel-head" aria-live="polite">{{ displayDate(date) }}</text>
+          <button class="btn month-step" :disabled="!supportedCalendarDate(adjacentDays.next)" aria-label="后一天" @tap="switchDay(1)">›</button>
+        </view>
+        <AlmanacPanel :date="date" :timezone="timezone"
+          :rule="date === query.date && /^[\w.-]{1,90}$/.test(query.rule || '') ? query.rule : undefined" />
+      </template>
       <view v-else class="stack calendar-date-head">
         <text class="panel-head">{{ displayDate(date) }} · {{ local.weekday }}</text>
         <text class="gold">农历 {{ detail?.lunar.label || local.lunar }}</text>
@@ -338,7 +393,7 @@ function saveDate() {
       <view v-if="detail?.moon_phase && Number.isFinite(detail.moon_phase.illumination)" class="moon-row">
         <MoonDisk :illumination="detail.moon_phase.illumination" :elongation="detail.moon_phase.elongation" />
         <view><text class="gold block">{{ detail.moon_phase.name }} · 照亮约 {{ Math.round(detail.moon_phase.illumination * 100) }}%</text>
-          <text class="muted small">月面状态取当地 12:00 · {{ timezone }}</text></view>
+          <text class="muted small">月面状态取当地 12:00 · {{ birthTimezoneLabel(timezone) }}</text></view>
       </view>
       <text v-else-if="loadingDay" class="muted small" role="status">正在读取当天月相…</text>
       <text v-else class="muted small">当前可查公农历。月相照明与发生时刻需连接历法服务。</text>
@@ -360,17 +415,16 @@ function saveDate() {
       <AlmanacPanel v-if="mode === 'perpetual'" :date="date" :timezone="timezone" summary />
       <view class="calendar-jump">
         <DateField :model-value="date" label="跳转日期" start="1901-01-01" end="2099-12-31" @update:model-value="selectDay" />
-        <SelectField :model-value="timezone" label="天象时区" :options="options" @update:model-value="chooseZone" />
       </view>
       <view v-if="mode !== 'almanac' && dailyMansion" class="actions">
         <button class="link" aria-haspopup="dialog" role="button" tabindex="0"
           @tap="mansionOpen = true" @keydown.enter.prevent="mansionOpen = true" @keydown.space.prevent="mansionOpen = true">
           查看值日星宿 · {{ dailyMansion.id }}宿
         </button>
-        <NavLink class="link" :to="destination('charts', 'mansion', { mode: 'day', date, timezone })">打开星宿图鉴</NavLink>
+        <NavLink class="link" :to="destination('charts', 'mansion', { mode: 'day', date, timezone, from: 'calendar-mansion', calendarView: mode })">打开星宿图鉴</NavLink>
       </view>
       <view class="actions">
-        <button v-if="!gridMode" class="link" @tap="selectDay(dateInZone(timezone))">回今天</button>
+        <button v-if="!gridMode" class="link" @tap="goToday">回今天</button>
         <NavLink v-if="mode !== 'star'" class="btn" :to="dateLink('star')">当日星象</NavLink>
         <NavLink v-if="mode !== 'perpetual'" class="btn" :to="dateLink('perpetual')">万年历</NavLink>
         <NavLink v-if="mode === 'calendar' || mode === 'star'" class="btn" :to="dateLink('almanac')">老黄历</NavLink>
@@ -381,7 +435,7 @@ function saveDate() {
     <DetailDialog v-if="calendarSourceOpen && lunarSource" title="公农历来源" category="日期口径" return-label="返回当天" @close="calendarSourceOpen = false">
       <view class="stack">
         <text>公历为 {{ date }}。农历和历法节日按中国农历表的同名公历日读取。</text>
-        <text>天象发生时刻按 {{ timezone }} 换算，可能落在相邻公历日。</text>
+        <text>天象发生时刻按 {{ birthTimezoneLabel(timezone) }} 换算，可能落在相邻公历日。</text>
         <text>{{ lunarSource.name }} · {{ lunarSource.version }}</text>
         <!-- #ifdef H5 -->
         <a class="link" :href="lunarSource.url" target="_blank" rel="noopener noreferrer">查看农历数据来源</a>
@@ -410,7 +464,7 @@ function saveDate() {
     <DetailDialog v-if="opened" :title="opened.name" :category="groups[opened.kind].label"
       return-label="返回当天" @close="opened = undefined">
       <view class="stack">
-        <text>当地时刻 {{ opened.local.slice(0, 19).replace('T', ' ') }} · {{ timezone }}（UTC{{ opened.local.slice(-6) }}）</text>
+        <text>当地时刻 {{ opened.local.slice(0, 19).replace('T', ' ') }} · {{ birthTimezoneLabel(timezone) }}（UTC{{ opened.local.slice(-6) }}）</text>
         <text>编辑说明 · {{ groups[opened.kind].meaning }}</text>
         <text>UTC {{ opened.utc.slice(0, 19).replace('T', ' ') }}</text>
         <text class="muted small">{{ opened.source.name }} · {{ opened.source.version }} · 显示计算时刻</text>
@@ -421,7 +475,7 @@ function saveDate() {
         <CopyButton :value="opened.source.reference || opened.source.url" label="复制天文参考链接" />
         <!-- #endif -->
         <NavLink v-if="opened.kind === 'term'" class="btn" :to="dateLink('terms', opened)" @click="opened = undefined" @tap="opened = undefined">打开节气图鉴</NavLink>
-        <NavLink class="link" :to="destination('charts', 'transit', { date, timezone, event: opened.id, instant: opened.utc, from: 'today-sky' })"
+        <NavLink class="link" :to="destination('charts', 'transit', { date, timezone, event: opened.id, instant: opened.utc, from: 'today-sky', calendarView: mode })"
           @click="opened = undefined" @tap="opened = undefined">查看这一刻的天象盘</NavLink>
       </view>
     </DetailDialog>
@@ -432,10 +486,14 @@ function saveDate() {
 .calendar-workspace { display: grid; gap: 14px; align-items: start; }
 .calendar-two-columns { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
 .calendar-jump { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
-.calendar-month-heading { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 5px; text-align: center; }
+.calendar-month-heading { display:grid; grid-template-columns:minmax(0,1fr) minmax(max-content,auto) minmax(0,1fr); align-items:center; gap:4px 6px; text-align:center; }
+.calendar-month-heading .panel-head { grid-column:2; }
+.calendar-month-heading .month-step:first-child { justify-self:start; }
+.calendar-month-heading .month-step:nth-child(3) { justify-self:end; }
 .month-step { min-width: 44px; min-height: 44px; margin: 0; padding: 0; font-size: 24px; }
-.month-today { display: flex; align-items: center; min-height: 44px; padding: 0 5px; white-space: nowrap; }
+.month-today { grid-column:1/-1; justify-self:end; display:flex; align-items:center; min-height:44px; padding:0 6px; white-space:nowrap; }
 .astro-month-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.calendar-swipe { touch-action: pan-y pinch-zoom; }
 .weekday { color: var(--muted); text-align: center; }
 .astro-day {
   display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 2px;
@@ -443,6 +501,7 @@ function saveDate() {
   border-radius: 6px; line-height: 1.2; color: #f2eaf5; background: #1b1228;
 }
 .astro-day:focus-visible, .selected-day { border-color: var(--gold); background: #473047; }
+.current-day .day-number { text-decoration:underline; text-decoration-color:var(--gold); text-underline-offset:3px; }
 .adjacent-day { color: #b5abbe; }
 .day-number { font-weight: 650; }
 .day-lunar { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
@@ -487,9 +546,10 @@ function saveDate() {
 @media (max-height: 520px) and (orientation: landscape) {
   .calendar-two-columns { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 }
-</style>
 
-<style scoped>
 .star-highlight { position:relative; }
 .star-scale { position:absolute; bottom:3px; inset-inline:12px; height:4px; opacity:.52; background:repeating-linear-gradient(90deg,#cbaa79 0 1px,transparent 1px 10px); }
+
+.astro-month-grid { touch-action:pan-y; }
+@media (min-width:1024px) { .calendar-two-columns .calendar-details { max-height:calc(100vh - var(--shell-header-height) - 32px); overflow-y:auto; overscroll-behavior:contain; } }
 </style>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
+import { usePageAnchor } from '../../shared/listViewport'
 import SelectField from '../../components/SelectField.vue'
 import DetailDialog from '../../components/DetailDialog.vue'
 import NavLink from '../../components/NavLink.vue'
@@ -8,11 +9,11 @@ import ZodiacBadge from './ZodiacBadge.vue'
 import FortuneSignPicker from './FortuneSignPicker.vue'
 import { pairEditorialVersion, signById, signs, zodiacPair } from './zodiac'
 
-const props = defineProps<{ initial?: string; partner?: string; readScroll?: () => number }>()
+const props = defineProps<{ initial?: string; partner?: string; initialMode?: string; initialGroup?: string; candidateSign?: string; readScroll?: () => number }>()
 const initial = signs.find(sign => sign.id === props.initial)?.id || ''
 const partner = signs.find(sign => sign.id === props.partner)?.id || ''
-const mode = ref<'browse' | 'known'>('known')
-const browseFirst = ref(initial)
+const mode = ref<'browse' | 'known'>(props.initialMode === 'browse' ? 'browse' : 'known')
+const browseFirst = ref(signs.some(sign => sign.id === props.candidateSign) ? props.candidateSign! : initial)
 const first = ref(initial)
 const second = ref(partner)
 const comparison = ref(initial && partner ? { first: initial, second: partner } : undefined)
@@ -29,6 +30,7 @@ watch([first, second], ([a, b]) => {
   }
 })
 let candidateTop: number | undefined
+const scrollToComparison = usePageAnchor()
 
 const groups = [
   { id: 'all', label: '全部', description: '按黄道顺序浏览，包含和你同座的人。' },
@@ -37,7 +39,7 @@ const groups = [
   { id: 'conversation', label: '讨论分歧', description: '用 90° 和 180° 的象征角距，找一个可以谈清分歧的话题。' },
   { id: 'activity', label: '一起做事', description: '用 60° 和 120° 的象征角距，找一个适合共同尝试的场景。' },
 ] as const
-const group = ref<(typeof groups)[number]['id']>('all')
+const group = ref(groups.find(item => item.id === props.initialGroup)?.id || 'all')
 const groupNote = computed(() => groups.find(item => item.id === group.value)?.description)
 const options = computed(() => [{ value: '', label: '请选择星座' }, ...signs.map(({ id, name }) => ({ value: id, label: name }))])
 const candidates = computed(() => {
@@ -74,13 +76,13 @@ function changeBrowseSign(id: string) {
   candidateTop = undefined
 }
 async function compare(a: string, b: string) {
-  if (!a || !b) return
+  if (!a || !b) { choosingSide.value = a ? 'second' : 'first'; return }
   const wide = uni.getWindowInfo().windowWidth >= 900
   if (mode.value === 'browse' && !wide) candidateTop = props.readScroll?.()
   comparison.value = { first: a, second: b }
   if (wide && mode.value === 'browse') return
   await nextTick()
-  uni.pageScrollTo({ selector: '#zodiac-comparison', duration: 0 })
+  scrollToComparison('#zodiac-comparison')
 }
 async function returnToCandidates() {
   comparison.value = undefined
@@ -105,7 +107,8 @@ function choose(id: string) {
   choosingSide.value = undefined
 }
 function chartTarget(view: 'match-astro' | 'match-bazi') {
-  return destination('charts', view, { from: 'zodiac-pair', firstSign: comparison.value?.first, secondSign: comparison.value?.second })
+  return destination('charts', view, { from: 'zodiac-pair', firstSign: comparison.value?.first, secondSign: comparison.value?.second,
+      pairMode: mode.value, pairGroup: group.value, candidateSign: browseFirst.value || undefined })
 }
 </script>
 
@@ -124,12 +127,12 @@ function chartTarget(view: 'match-astro' | 'match-bazi') {
       </view>
       <SelectField v-else :model-value="browseFirst" label="我的星座" :options="options" @update:model-value="changeBrowseSign" />
       <view class="actions">
-        <button v-if="mode === 'known'" class="btn primary pair-action" role="button" :tabindex="first && second ? 0 : -1"
-          :disabled="!first || !second" @tap="compare(first, second)" @keydown.enter.prevent="compare(first, second)">看相处提示</button>
+        <button v-if="mode === 'known'" class="btn primary pair-action" role="button" tabindex="0"
+          @tap="compare(first, second)" @keydown.enter.prevent="compare(first, second)">看两人相处</button>
         <button class="link" role="button" tabindex="0" @tap="setMode(mode === 'known' ? 'browse' : 'known')"
           @keydown.enter.prevent="setMode(mode === 'known' ? 'browse' : 'known')">{{ mode === 'known' ? '只知道自己的星座' : '选择两位星座' }}</button>
       </view>
-      <text v-if="mode === 'known' && (!first || !second)" class="muted small">选出两位的太阳星座就能查看提示。</text>
+      <text v-if="mode === 'known' && (!first || !second)" class="muted small">选双方的太阳星座即可查看相处提示，无需登录或建档。</text>
     </view>
 
     <view class="pair-layout" :class="{ 'pair-browse': mode === 'browse' && details }">

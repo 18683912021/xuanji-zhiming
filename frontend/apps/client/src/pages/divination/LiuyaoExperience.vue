@@ -7,7 +7,7 @@ import CastReading from '../../features/divination/CastReading.vue'
 import CoinToss from '../../features/divination/CoinToss.vue'
 import LiuyaoBoard from '../../features/divination/LiuyaoBoard.vue'
 import SelectField from '../../components/SelectField.vue'
-import { deviceTimezone } from '../../features/account/birth'
+import { BEIJING_TIME_ZONE } from '../../features/account/birth'
 import { freshLiuyaoDraft, liuyaoCast, readLiuyaoDraft, type LiuyaoDraft } from '../../features/divination/draft'
 import { basicLiuyao, castCoins, castMethodLabel, liuyaoTopics, yaoLabels, yaoNames, type CastMethod, type RecordedMethod, type Yao } from '../../features/divination/liuyao'
 import { prepareAttempt, readingAttempts, setAttempt, submitAttempt } from '../../features/divination/readingAttempts'
@@ -17,7 +17,7 @@ import { confirmAction, destination } from '../../shared/navigation'
 import { useTimedMotion } from '../../shared/motionInterruption'
 import { usePageAnchor } from '../../shared/listViewport'
 
-const props = defineProps<{ placeholder?: string; restart?: boolean; reportContext?: Record<string, string | undefined> }>()
+const props = defineProps<{ placeholder?: string; restart?: boolean; origin?: string; topic?: string; reportContext?: Record<string, string | undefined> }>()
 const draft = ref(readLiuyaoDraft())
 const ready = ref(!live)
 const pending = ref(false)
@@ -28,8 +28,9 @@ const { playing: tossing, play, settle: stopAnimation } = useTimedMotion(755)
 const replaying = ref(false)
 const scrollToAnchor = usePageAnchor()
 const showSettings = ref(false)
-const defaultTimezone = deviceTimezone()
-const zones = [...new Set([defaultTimezone, 'Asia/Shanghai', 'UTC'])].map(value => ({ value, label: value }))
+const defaultTimezone = BEIJING_TIME_ZONE
+const castContext = computed(() => ({ from: 'cast-tool', tool: 'liuyao', origin: props.origin, topic: props.topic }))
+const historyTarget = computed(() => destination('account', 'records', { ...castContext.value, kind: 'liuyao' }))
 const dayBoundaries = [{ value: 'midnight', label: '当地 00:00' }, { value: 'late_zi', label: '当地 23:00' }]
 const attempt = computed(() => live ? readingAttempts.state.value.liuyao : undefined)
 const resultId = computed(() => attempt.value?.readingId || draft.value.resultId)
@@ -87,8 +88,23 @@ function chooseMethod(method: CastMethod) {
   }
 }
 
+function canRecord() {
+  return ready.value && !tossing.value && !draft.value.reviewing && !pending.value && !attempt.value &&
+    Date.now() >= nextTap && currentIndex.value < yaoNames.length
+}
+
+function quickCast() {
+  if (!canRecord() || draft.value.method !== 'coins') return
+  const rounds = [...draft.value.rounds]
+  while (rounds.length < yaoNames.length) rounds.push(castCoins())
+  if (persist({ ...draft.value, rounds, started: draft.value.started || new Date().toISOString(), reviewing: true })) {
+    editing.value = undefined
+    replaying.value = false
+  }
+}
+
 function recordRound(value?: Yao) {
-  if (tossing.value || draft.value.reviewing || pending.value || attempt.value || Date.now() < nextTap || currentIndex.value >= 6) return
+  if (!canRecord()) return
   const round = value === undefined ? castCoins() : { value }
   const rounds = [...draft.value.rounds]
   const previousRound = rounds[currentIndex.value]
@@ -190,7 +206,8 @@ function restart() {
         <button class="btn" @tap="restart">重起一卦</button>
       </view>
       <view class="cast-result"><view id="cast-result-anchor" class="page-scroll-anchor" aria-hidden="true" /><CastReading :key="result.id" :reading="result" question-at-side>
-        <NavLink class="btn primary" :to="destination('account', 'result', { ...reportContext, id: result.id })">查看体验记录</NavLink>
+        <NavLink class="btn primary" :to="destination('account', 'result', { ...reportContext, ...castContext, id: result.id })">查看本次记录</NavLink>
+        <NavLink class="link" :to="historyTarget">起卦历史</NavLink>
       </CastReading></view>
     </view>
     <view v-else-if="attempt || resultId" class="panel stack" aria-live="polite">
@@ -205,11 +222,24 @@ function restart() {
       <view class="panel stack cast-controls">
         <view class="cast-progress" aria-live="polite">
           <text class="panel-head">{{ currentIndex < 6 ? (editing === undefined ? yaoNames[currentIndex] : '修改' + yaoNames[currentIndex]) : '六爻已录齐' }}</text>
-          <text class="gold">{{ visibleLines.length }} / 6 爻</text>
+          <text class="gold">{{ currentIndex < 6 ? '第 ' + (currentIndex + 1) + ' 爻 / 共六爻' : '已录 6 / 6 爻' }}</text>
         </view>
+        <template v-if="!draft.reviewing">
+          <view class="chips" aria-label="起卦方式">
+            <button v-for="method in ['coins', 'manual'] as const" :key="method" class="chip"
+              :class="{ selected: draft.method === method }" :aria-pressed="draft.method === method"
+              :disabled="tossing" @tap="chooseMethod(method)">{{ method === 'coins' ? '三钱模拟' : '手动录入' }}</button>
+          </view>
+          <view>
+            <text class="field-label">想问的事（可选）</text>
+            <textarea v-model="question" class="field area cast-question" aria-label="想问的事" maxlength="160"
+              :disabled="tossing" :placeholder="placeholder || '可以写下当下想问的事'" />
+          </view>
+          <text class="muted small">已录 {{ visibleLines.length }} / 6 爻 · 由初爻向上录入</text>
+        </template>
         <template v-if="draft.reviewing">
           <text class="panel-head">核对本次六爻</text>
-          <text class="muted">确认右侧或下方的爻值后，即可生成本卦和变卦。</text>
+          <text class="muted">已录齐初爻至上爻。确认爻值后生成本卦和变卦。</text>
           <view class="actions">
             <button class="btn primary" :disabled="pending" @tap="finish">{{ pending ? '正在生成卦象…' : '确认并查看卦象' }}</button>
             <button class="btn" :disabled="pending" @tap="persist({ ...draft, reviewing: false })">返回修改</button>
@@ -225,7 +255,10 @@ function restart() {
             <button v-if="tossing" class="btn" @tap="stopAnimation">跳过动画</button>
             <button v-else-if="lines.length < 6" class="btn primary" role="button" tabindex="0"
               @tap="recordRound()" @keydown.enter.prevent="recordRound()" @keydown.space.prevent="recordRound()">投三枚铜钱</button>
-            <button v-if="previous?.coins && !tossing" class="link" @tap="replayRound">回放本轮投钱</button>
+            <view class="actions">
+              <button v-if="lines.length < 6 && !tossing" class="btn" @tap="quickCast">{{ lines.length ? '快摇剩余 ' + (6 - lines.length) + ' 爻' : '快摇六爻' }}</button>
+              <button v-if="previous?.coins && !tossing" class="link" @tap="replayRound">回放本轮投钱</button>
+            </view>
           </template>
           <view v-else-if="currentIndex < 6" class="yao-choices">
             <button v-for="value in values" :key="value" class="btn" role="button" tabindex="0" :aria-label="yaoLabels[value] + ' ' + value"
@@ -242,27 +275,17 @@ function restart() {
         </template>
         <view v-if="!draft.reviewing" class="actions cast-options">
           <button class="link" :aria-expanded="showSettings" @tap="showSettings = !showSettings">{{ showSettings ? '收起高级选项' : '高级选项' }}</button>
-          <NavLink class="link" :to="destination('divination', 'liuyao', { example: '1' })">看公开示例 · 家人之贲</NavLink>
+          <NavLink class="link" :to="historyTarget">起卦历史</NavLink>
+          <NavLink class="link" :to="destination('divination', 'liuyao', { example: '1', from: origin, topic })">看公开示例 · 家人之贲</NavLink>
         </view>
         <text v-if="draft.legacy" class="notice">早期草稿仅存爻值，已恢复为手录。</text>
         <view v-if="showSettings && !draft.reviewing" class="stack advanced-cast">
-          <view class="chips" aria-label="起卦方式">
-            <button v-for="method in ['coins', 'manual'] as const" :key="method" class="chip"
-              :class="{ selected: draft.method === method }" :aria-pressed="draft.method === method"
-              :disabled="tossing" @tap="chooseMethod(method)">{{ method === 'coins' ? '三钱模拟' : '手动录入' }}</button>
-          </view>
-          <view>
-            <text class="field-label">想问的事（可选）</text>
-            <textarea v-model="question" class="field area cast-question" aria-label="想问的事" maxlength="160"
-              :placeholder="placeholder || '可以写下当下想问的事'" />
-          </view>
           <QuestionSituation :model-value="draft.situation" @update:model-value="persist({ ...draft, situation: $event })" />
           <template v-if="live">
             <SelectField label="用神观察类别" :model-value="draft.focus || 'general'" :options="[...liuyaoTopics]"
               @update:model-value="persist({ ...draft, focus: $event })" />
             <view class="cast-clock">
-              <SelectField label="排盘时区" :model-value="draft.timezone || defaultTimezone" :options="zones"
-                @update:model-value="persist({ ...draft, timezone: $event })" />
+
               <SelectField label="日界" :model-value="draft.dayBoundary || 'midnight'" :options="dayBoundaries"
                 @update:model-value="persist({ ...draft, dayBoundary: $event === 'late_zi' ? 'late_zi' : 'midnight' })" />
             </view>

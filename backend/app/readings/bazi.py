@@ -9,6 +9,8 @@ from lunar_python.util import LunarUtil
 from pydantic import BaseModel, Field, model_validator
 from pydantic_core import PydanticCustomError
 
+from app.core.beijing_time import BEIJING_TIME_ZONE
+
 BAZI_VERSION = "bazi-pillars-5"
 TERM_ZONE = timezone(timedelta(hours=8))
 J2000 = datetime(2000, 1, 1, 12, tzinfo=UTC)
@@ -56,9 +58,14 @@ class BirthInput(BaseModel):
     month: Annotated[int, Field(ge=1, le=12)]
     day: Annotated[int, Field(ge=1, le=31)]
     birth_time: time | None = None
-    timezone: Annotated[str, Field(max_length=64)] = "Asia/Shanghai"
+    timezone: Annotated[str, Field(max_length=64)] = BEIJING_TIME_ZONE
     leap_month: bool = False
     fold: Literal[0, 1] | None = None
+
+    @classmethod
+    def from_saved(cls, saved: dict) -> "BirthInput":
+        # Older stored inputs without a zone used the historical Shanghai clock.
+        return cls.model_validate({"timezone": "Asia/Shanghai", **saved})
 
     @model_validator(mode="after")
     def validate_birth(self) -> "BirthInput":

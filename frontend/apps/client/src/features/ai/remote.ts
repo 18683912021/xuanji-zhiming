@@ -20,6 +20,7 @@ interface ApiConversation {
 interface ApiTurn {
   id: string
   client_message_id: string
+  conversation_id?: string
   attempt_id: string
   question: string
   status: 'running' | 'stopped' | 'failed' | 'complete'
@@ -30,10 +31,11 @@ interface ApiTurn {
   last_seq?: number
   updated_at?: string
   task: 'general' | 'reading'
+  reference_reading_id?: string | null
 }
 
 const fallbackKinds: Record<string, string[]> = {
-  astrologer: ['astro', 'match-astro', 'astro-transit', 'astro-daily'], tarot: ['tarot', 'daily'], diviner: ['liuyao', 'oracle', 'dice', 'book'],
+  astrologer: ['astro', 'match-astro', 'astro-transit', 'astro-daily', 'astro-period'], tarot: ['tarot', 'daily'], diviner: ['liuyao', 'oracle', 'dice', 'book'],
   dream: ['dream'], report: ['astro', 'bazi', 'match-bazi', 'bazi-study', 'match-astro', 'astro-transit', 'advanced-astro'],
 }
 interface RemoteRole {
@@ -83,7 +85,7 @@ function mapTurn(value: ApiTurn): Message {
   const context = citations?.map((citation) => readingContext(citation.reading_id || citation.id)).find(Boolean)
   return {
     id: value.client_message_id, question: value.question,
-    status: value.status, attempt: value.attempt_id, serverId: value.id, errorCode: value.error_code,
+    status: value.status, attempt: value.attempt_id, serverId: value.id, errorCode: value.error_code, referenceId: value.reference_reading_id,
     answer: value.reply?.text, partial: value.partial_text, lastSeq: value.last_seq, citations, context, remote: true, task: value.task, updated: value.updated_at,
     points: value.reply?.points, followUp: value.reply?.follow_up, needsInput: value.reply?.needs_input,
   }
@@ -93,10 +95,11 @@ export async function refreshConversations() {
   await searchConversations(false, '', 0, 100)
 }
 
-export async function searchConversations(archived: boolean, search: string, offset: number, limit: number) {
+export async function searchConversations(archived: boolean, search: string, offset: number, limit: number, before?: Session) {
   const user = identity.value
   if (!live || !user || user.is_guest) return
-  const items = await api<ApiConversation[]>('/ai/conversations?archived=' + archived + '&search=' + encodeURIComponent(search) + '&offset=' + offset + '&limit=' + limit)
+  const items = await api<ApiConversation[]>('/ai/conversations?archived=' + archived + '&search=' + encodeURIComponent(search) + '&offset=' + offset + '&limit=' + limit
+    + (before ? '&before_id=' + before.id + '&before_at=' + encodeURIComponent(before.updated) : ''))
   if (identity.value?.id !== user.id) return
   const old = sessions.state.value
   sessions.write([
@@ -115,13 +118,13 @@ export async function hydrateConversation(id: string) {
   const path = '/ai/conversations/' + id
   const [meta, turns] = await Promise.all([
     api<ApiConversation>(path),
-    api<ApiTurn[]>(path + '/turns?limit=100'),
+    api<ApiTurn[]>(path + '/turns?limit=30'),
   ]).catch(cause => {
     if (identity.value?.id === user.id && cause instanceof ApiError && cause.code === 'conversation_not_found')
       sessions.write(sessions.state.value.filter(item => item.id !== id))
     throw cause
   })
-  if (meta.reading_id && !readings.state.value.some((item) => item.id === meta.reading_id))
+  if (meta.reading_id && !readings.state.value.some((item) => item.id === meta.reading_id && !item.summaryOnly))
     await fetchReading(meta.reading_id).catch(() => undefined)
   if (identity.value?.id === user.id) {
     const previous = sessions.state.value.find(item => item.id === id)?.messages || []
@@ -129,7 +132,7 @@ export async function hydrateConversation(id: string) {
     for (const message of previous) {
       if (!byId.has(message.id) && !message.remote) byId.set(message.id, message)
     }
-    const session = { ...fromApi(meta, [...byId.values()]), hasOlder: turns.length === 100 }
+    const session = { ...fromApi(meta, [...byId.values()]), hasOlder: turns.length === 30 }
     setSession(session)
     return session
   }
@@ -152,6 +155,17 @@ export async function stopRemoteTurn(conversation: string, message: Message) {
   return mapTurn(await api<ApiTurn>('/ai/conversations/' + conversation + '/turns/' + message.id + '/stop', {
     method: 'PUT', body: { attempt_id: message.attempt },
   }))
+}
+
+export async function locateOfficialRoom(roleId: string) {
+  return api<{ conversation_id: string | null; archived_id: string | null }>('/ai/roles/' + encodeURIComponent(roleId) + '/room')
+}
+
+export function acceptOfficialRoom(id: string, role: Role, reply: Message) {
+  const existing = sessions.state.value.find(item => item.id === id)
+  if (existing) return existing
+  return setSession({ id, roleId: role.id, roleName: role.name, title: role.name, online: true, messages: [reply],
+    updated: reply.updated || new Date().toISOString() })
 }
 
 export async function newRemoteSession(role: Role, readingId?: string, dreamContext?: DreamContext, key?: string) {
@@ -183,15 +197,18 @@ export async function removeRemoteSession(id: string) {
 
 interface WireDelta { id: string; client_message_id: string; attempt_id: string; seq: number; text: string }
 export function sendRemoteTurn(
-  session: Session, message: Message, onState: (event: string, reply: Message) => void,
+  session: Session | { officialRole: string }, message: Message, onState: (event: string, reply: Message, roomId?: string) => void,
   onDelta?: (text: string) => void, resume?: { attempt: string; seq: number },
 ) {
   const owner = identity.value?.id
   let attempt = resume?.attempt || '', seq = resume?.seq || 0, ended = false
   const waiting = new Map<number, string>()
-  return streamPost<ApiTurn | WireDelta>('/ai/conversations/' + session.id + '/turns', {
+  const path = 'officialRole' in session
+    ? '/ai/roles/' + encodeURIComponent(session.officialRole) + '/room/turns'
+    : '/ai/conversations/' + session.id + '/turns'
+  return streamPost<ApiTurn | WireDelta>(path, {
     client_message_id: message.id, text: message.question, task: message.task || 'general',
-    reference_reading_id: message.task === 'reading' ? session.readingId || null : undefined,
+    reference_reading_id: message.task === 'reading' && 'readingId' in session ? message.referenceId ?? session.readingId ?? null : undefined,
     retry: !resume && Boolean(message.remote), stream_version: 1, after_seq: resume?.seq, resume_attempt: resume?.attempt,
   }, (event, wire) => {
     if (ended || identity.value?.id !== owner || wire.client_message_id !== message.id
@@ -207,7 +224,7 @@ export function sendRemoteTurn(
     } else if ((event === 'status' || event === 'result') && 'status' in wire) {
       attempt = wire.attempt_id
       ended = event === 'result'
-      onState(event, mapTurn(wire))
+      onState(event, mapTurn(wire), wire.conversation_id)
     }
   })
 }

@@ -1,4 +1,6 @@
+import { beijingStamp } from '../../shared/beijingTime'
 import { api, ApiError, identity, live } from '../../shared/api'
+import { natalDestination } from '../charts/natal'
 import { destination, type Page } from '../../shared/navigation'
 import type { Reading } from '../divination/records'
 import type { Context } from './state'
@@ -13,6 +15,8 @@ export interface ReportSource {
   reading_id?: string
   reading_created_at?: string
   reading_day?: string | null
+  object?: string | null
+  input_source?: string | null
   next_action?: string | null
   topic?: string | null
 }
@@ -29,6 +33,8 @@ export interface ReportTemplate {
   topic?: string | null
   sample_summary?: string | null
   quota: string
+  delivery?: string
+  chapters?: string[]
   base_available: boolean
   ai_available: boolean
 }
@@ -53,7 +59,7 @@ export function templateForReading(item: Reading) {
   const kind = item.kind === 'bazi-study'
     ? (item.studyChapter === 'relations' ? 'match-bazi' : 'bazi')
     : item.kind === 'daily' ? 'tarot' : item.kind
-  return ['astro', 'bazi', 'match-bazi', 'tarot', 'liuyao'].includes(kind) ? kind : 'review'
+  return ['astro', 'bazi', 'match-bazi', 'tarot', 'liuyao', 'ziwei'].includes(kind) ? kind : 'review'
 }
 
 export function allowsReport(template: ReportTemplate, item: Reading) {
@@ -63,11 +69,15 @@ export function allowsReport(template: ReportTemplate, item: Reading) {
   return source === 'review' ? item.saved : templateForReading(item) === source
 }
 
-export function reportEvidenceTarget(source: Context, reportId?: string, evidence?: ReportEvidence, insight?: string, chapter?: string) {
+export function reportEvidenceTarget(source: Context, reportId?: string, evidence?: ReportEvidence, insight?: string, chapter?: string, anchor?: 'original-reading') {
   const section = chapter || (evidence && 'chapter-' + evidence.id.split('.')[0])
-  const back = { report: reportId, reportChapter: section }
+  const back = { report: reportId, reportChapter: section, reportAnchor: anchor }
   const insightId = evidence?.insight_id || insight
   if (insightId) return destination('charts', 'bazi', { snapshot: source.id, insight: insightId, ...back })
+  const planet = /^\/planets\/(\d+)(?:\/range)?$/.exec(evidence?.path || '')
+  if (planet) return natalDestination({ kind: 'snapshot', id: source.id }, { ...back, planetIndex: planet[1], pane: 'data', table: 'planets' })
+  const palace = /^\/palaces\/(\d+)(?:\/|$)/.exec(evidence?.path || '')
+  if (palace) return destination('charts', 'ziwei', { snapshot: source.id, tab: 'natal', palace: palace[1], ...back })
   return destination('account', 'result', { id: source.id, ...back, fact: evidence?.path || undefined, citation: evidence?.id })
 }
 
@@ -94,7 +104,7 @@ function project(value: ApiReport): Report {
     sourceMeta: value.source,
     polish: value.polish?.notes,
     sections: value.sections,
-    createdAt: new Date(Date.parse(value.created_at) + 8 * 3600_000).toISOString().slice(0, 10),
+    createdAt: beijingStamp(value.created_at, true).slice(0, 10),
     createdTime: value.created_at, online: true,
   }
 }
@@ -108,8 +118,8 @@ function remember(item: Report, owner?: string) {
 }
 
 export const reportPageSize = 24
-export async function loadReportHistory(search: string, category: string, offset: number) {
-  const query = `?limit=${reportPageSize}&offset=${offset}`
+export async function loadReportHistory(search: string, category: string, offset: number, limit = reportPageSize) {
+  const query = `?limit=${limit}&offset=${offset}`
     + (search ? '&search=' + encodeURIComponent(search) : '') + (category ? '&category=' + encodeURIComponent(category) : '')
   return (await api<ApiReport[]>('/reports' + query)).map(project)
 }
@@ -134,10 +144,15 @@ export async function hydrateReport(id: string) {
   }
 }
 
+export async function loadMatchingReports(template: string, readingId: string) {
+  const query = '?template=' + encodeURIComponent(template) + '&reading_id=' + encodeURIComponent(readingId)
+  return (await api<ApiReport[]>('/reports/matching' + query)).map(project)
+}
+
 export async function generateRemoteReport(template: string, version: string, readingId: string, key: string) {
   const owner = identity.value?.id
   return remember(project(await api<ApiReport>('/reports', {
-    method: 'POST', body: { template, template_version: version, reading_id: readingId }, key,
+    method: 'POST', body: { template, template_version: version, reading_id: readingId, reuse_existing: true }, key,
   })), owner)
 }
 

@@ -1,17 +1,24 @@
 <script setup lang="ts">
+import FortuneCulture from '../../features/calendar/FortuneCulture.vue'
+import FortuneDateRail from '../../features/calendar/FortuneDateRail.vue'
+import { fortuneDateOffset } from '../../features/calendar/fortuneDates'
 import InterpretationPanel from '../../features/divination/InterpretationPanel.vue'
 import { fortuneReading } from '../../features/calendar/todayInterpretation'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { beijingStamp } from '../../shared/beijingTime'
+import ActionDock from '../../components/ActionDock.vue'
 import DateField from '../../components/DateField.vue'
 import DetailDialog from '../../components/DetailDialog.vue'
 import NavLink from '../../components/NavLink.vue'
 import SelectField from '../../components/SelectField.vue'
 import { isFavorited, refreshFavorites, toggleFavorite } from '../../features/account/favorites'
 import { preferences } from '../../features/account/state'
-import { validZone, zoneOptions } from '../../features/calendar/astronomy'
+import { birthTimezoneLabel } from '../../features/account/birth'
+import { validZone } from '../../features/calendar/astronomy'
 import { todayMoment, zonedDay } from '../../features/calendar/todayClock'
-import { monthOffset, supportedCalendarDate } from '../../features/calendar/calendar'
+import { supportedCalendarDate } from '../../features/calendar/calendar'
 import { useFortunePeriod, type FortunePeriod } from '../../features/catalog/remote'
+import { recordHomeStage } from '../../features/catalog/contentOps'
 import { signById } from '../../features/catalog/zodiac'
 import FortuneSignPicker from '../../features/catalog/FortuneSignPicker.vue'
 import ZodiacBadge from '../../features/catalog/ZodiacBadge.vue'
@@ -28,17 +35,26 @@ const period = ref<FortunePeriod>(periods.find(item => item.value === props.quer
 const sign = ref(signById(props.query.sign || preferences.state.value.sign).id)
 const zodiac = computed(() => signById(sign.value))
 const revision = ref(supportedCalendarDate(props.query.date) && /^[1-9]\d{0,5}$/.test(props.query.revision || '') ? Number(props.query.revision) : undefined)
+const contentRevision = ref(/^[1-9]\d{0,8}$/.test(props.query.contentRevision || '') ? Number(props.query.contentRevision) : undefined)
 const requestedZone = ref(validZone(props.query.timezone) ? props.query.timezone : '')
-const date = ref(supportedCalendarDate(props.query.date) ? (revision.value && period.value === 'tomorrow' ? offsetDate(props.query.date, -1) : props.query.date) : '')
+const date = ref(supportedCalendarDate(props.query.date) ? ((revision.value || contentRevision.value) && period.value === 'tomorrow' ? offsetDate(props.query.date, -1) : props.query.date) : '')
 const browsing = ref(false)
 const showSource = ref(false)
 const showSigns = ref(false)
 const expanded = ref(false)
 const stagesOpen = ref(false)
-const { result, loading, failed, timezone, retry } = useFortunePeriod(zodiac, date, period, { timezone: requestedZone, revision })
+const { result, loading, failed, timezone, readAt, retry } = useFortunePeriod(zodiac, date, period, { timezone: requestedZone, revision, contentRevision, keepPublished: true })
+watch([result, failed], ([payload, error]) => {
+  if (props.query.from !== 'home') return
+  if (error) recordHomeStage('today', 'failure')
+  else if (payload) recordHomeStage('today', 'result')
+}, { flush: 'post', immediate: true })
+const timezoneName = computed(() => birthTimezoneLabel(timezone.value))
 const anchor = computed(() => date.value || zonedDay(new Date(todayMoment.value), timezone.value))
-const zones = computed(() => zoneOptions.some(zone => zone.value === timezone.value)
-  ? zoneOptions : [...zoneOptions, { value: timezone.value, label: timezone.value }])
+const dateUnit = computed(() => period.value === 'today' || period.value === 'tomorrow' ? 'day' : period.value)
+const openingEdition = revision.value || contentRevision.value ? { revision: revision.value, contentRevision: contentRevision.value,
+  period: period.value, anchor: anchor.value, sign: sign.value } : undefined
+const useCurrentEdition = ref(false)
 void refreshFavorites().catch(() => undefined)
 
 const guide = computed(() => result.value && fortuneReading(result.value))
@@ -46,13 +62,13 @@ const guide = computed(() => result.value && fortuneReading(result.value))
 function localRange() {
   const base = parseDate(anchor.value)
   if (period.value === 'week') {
-    const start = offsetDate(anchor.value, -(base.getDay() + 6) % 7)
+    const start = offsetDate(anchor.value, -(base.getUTCDay() + 6) % 7)
     return [start, offsetDate(start, 6)] as const
   }
   if (period.value === 'month') {
-    return [dateKey(new Date(base.getFullYear(), base.getMonth(), 1)), dateKey(new Date(base.getFullYear(), base.getMonth() + 1, 0))] as const
+    return [new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth(), 1)).toISOString().slice(0, 10), new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth() + 1, 0)).toISOString().slice(0, 10)] as const
   }
-  if (period.value === 'year') return [base.getFullYear() + '-01-01', base.getFullYear() + '-12-31'] as const
+  if (period.value === 'year') return [base.getUTCFullYear() + '-01-01', base.getUTCFullYear() + '-12-31'] as const
   const day = period.value === 'tomorrow' ? offsetDate(anchor.value, 1) : anchor.value
   return [day, day] as const
 }
@@ -78,16 +94,18 @@ const otherTopics = computed(() => topics.value.filter(item => item !== focus.va
 const culture = computed(() => result.value?.cultural || {})
 const favoriteTarget = computed(() => {
   const current = result.value
-  if (current?.availability !== 'published' || !current.revision) return
+  if (current?.availability !== 'published' || (!current.revision && !current.content_revision)) return
   return destination('today', 'fortune', {
     date: current.start_date, sign: current.sign, period: current.period,
-    revision: String(current.revision), timezone: current.timezone,
+    revision: current.revision ? String(current.revision) : undefined, timezone: current.timezone,
+    contentRevision: current.content_revision ? String(current.content_revision) : undefined,
   })
 })
 const favorited = computed(() => !!favoriteTarget.value && isFavorited(favoriteTarget.value))
 
 function browse() {
   revision.value = undefined
+  contentRevision.value = undefined
   expanded.value = false
   stagesOpen.value = false
   showSource.value = false
@@ -103,9 +121,12 @@ function chooseSign(value: string) {
 
 function choosePeriod(value: FortunePeriod) {
   if (period.value === value) return
-  if (revision.value && period.value === 'tomorrow') date.value = offsetDate(date.value, 1)
   browse()
   period.value = value
+  if (!useCurrentEdition.value && openingEdition?.period === value && openingEdition.anchor === anchor.value && openingEdition.sign === sign.value) {
+    revision.value = openingEdition.revision
+    contentRevision.value = openingEdition.contentRevision
+  }
 }
 
 function previousPublished() {
@@ -114,24 +135,13 @@ function previousPublished() {
 }
 
 function adjacent(amount: number) {
-  const start = range.value[0]
-  if (period.value === 'month') return monthOffset(start, amount)
-  if (period.value === 'year') return (Number(start.slice(0, 4)) + amount) + '-01-01'
-  if (period.value === 'week') return offsetDate(start, 7 * amount)
-  // A tomorrow edition is addressed by the previous local day.
-  return offsetDate(start, amount - (period.value === 'tomorrow' ? 1 : 0))
+  return fortuneDateOffset(anchor.value, dateUnit.value, amount)
 }
 
 function chooseDate(day: string) {
-  if (!supportedCalendarDate(day)) return
+  if (!supportedCalendarDate(day) || day === anchor.value) return
   browse()
   date.value = day
-}
-
-function chooseTimezone(zone: string) {
-  if (zone === timezone.value) return
-  browse()
-  requestedZone.value = zone
 }
 
 function resetDate() {
@@ -140,11 +150,16 @@ function resetDate() {
   browsing.value = false
 }
 
+function chooseCurrentEdition() {
+  useCurrentEdition.value = true
+  browse()
+}
+
 async function favorite() {
   const target = favoriteTarget.value
   if (!target) return
   const value = {
-    id: [sign.value, period.value, range.value[0], result.value?.revision, timezone.value].join(':'),
+    id: [sign.value, period.value, range.value[0], result.value?.content_revision ? 'editorial-' + result.value.content_revision : result.value?.revision, timezone.value].join(':'),
     title: [zodiac.value.name, periodLabel.value, dateLabel.value].filter(Boolean).join(' · '),
     to: target,
   }
@@ -170,7 +185,7 @@ async function favorite() {
           <view class="stack fortune-heading">
             <text class="panel-head">{{ zodiac.name }} · {{ periodLabel }}</text>
             <text class="gold">{{ dateLabel }}</text>
-            <text class="muted small">时区 {{ timezone }}<text v-if="period === 'week'"> · 周一至周日</text></text>
+            <text class="muted small">{{ timezoneName }}<text v-if="period === 'week'"> · 周一至周日</text></text>
           </view>
         </view>
         <view class="period-options" aria-label="运势周期">
@@ -178,39 +193,42 @@ async function favorite() {
             :aria-pressed="period === item.value" role="button" tabindex="0" @tap="choosePeriod(item.value)"
             @keydown.enter.prevent="choosePeriod(item.value)" @keydown.space.prevent="choosePeriod(item.value)">{{ item.label }}</button>
         </view>
+        <FortuneDateRail :date="anchor" :unit="dateUnit" :day-offset="period === 'tomorrow' ? 1 : 0" @select="chooseDate" />
         <text v-if="loading" class="muted" role="status">正在读取这一期…</text>
-        <template v-else>
+        <template v-if="!loading || result">
           <text class="fortune-summary">{{ action }}</text>
           <view v-if="failed" class="notice stack">
-            <text>暂时无法读取这一期。当前显示星座图鉴的常驻内容。</text>
+            <text role="status">{{ readAt ? '暂时无法更新。上次读取于北京时间 ' + beijingStamp(readAt) + '。' : '暂时无法读取这一期。当前显示星座图鉴的常驻内容。' }}</text>
             <button class="link" @tap="retry">重试读取</button>
           </view>
           <view v-else-if="!live || result?.availability === 'missing'" class="notice stack" role="status">
             <text>{{ revision ? '该发布版次当前不可读取。' : live ? '当期暂无稿 · 以下为星座图鉴的常驻观察。' : '本机展示星座图鉴的常驻观察。' }}</text>
-            <button v-if="revision" class="link" @tap="browse">查看该期当前版次</button>
+            <button v-if="revision" class="link" @tap="chooseCurrentEdition">查看该期当前版次</button>
             <button v-else-if="result?.previous_published_start" class="link" role="button" tabindex="0"
               @tap="previousPublished" @keydown.enter.prevent="previousPublished">查看上一期已发布稿</button>
           </view>
           <view class="row fortune-source-line">
-            <text class="gold small">{{ sourceType }} · {{ source }}</text>
-            <button class="link" aria-haspopup="dialog" role="button" tabindex="0" @tap="showSource = true"
-              @keydown.enter.prevent="showSource = true" @keydown.space.prevent="showSource = true">查看解读依据</button>
+            <text class="gold small">{{ sourceType }} · {{ source }}<text v-if="result?.revision"> · 第 {{ result.revision }} 版</text></text>
+            <ActionDock label="运势依据">
+              <button class="btn" aria-haspopup="dialog" role="button" tabindex="0" @tap="showSource = true"
+                @keydown.enter.prevent="showSource = true" @keydown.space.prevent="showSource = true">查看解读依据</button>
+            </ActionDock>
           </view>
           <InterpretationPanel v-if="guide" :document="guide" button-only label="深入读本期与编辑依据" />
           <view class="actions fortune-navigation">
             <button class="btn" role="button" :tabindex="supportedCalendarDate(adjacent(-1)) ? 0 : -1"
-              :disabled="!supportedCalendarDate(adjacent(-1))" @tap="chooseDate(adjacent(-1))"
+              :disabled="!supportedCalendarDate(adjacent(-1))" :aria-disabled="!supportedCalendarDate(adjacent(-1))" @tap="chooseDate(adjacent(-1))"
               @keydown.enter.prevent="chooseDate(adjacent(-1))">上一期</button>
             <button class="btn" role="button" :tabindex="supportedCalendarDate(adjacent(1)) ? 0 : -1"
-              :disabled="!supportedCalendarDate(adjacent(1))" @tap="chooseDate(adjacent(1))"
+              :disabled="!supportedCalendarDate(adjacent(1))" :aria-disabled="!supportedCalendarDate(adjacent(1))" @tap="chooseDate(adjacent(1))"
               @keydown.enter.prevent="chooseDate(adjacent(1))">下一期</button>
             <button class="link" role="button" tabindex="0" :aria-expanded="browsing" @tap="browsing = !browsing"
-              @keydown.enter.prevent="browsing = !browsing">{{ browsing ? '收起日期和时区' : '日期和时区' }}</button>
+              @keydown.enter.prevent="browsing = !browsing">{{ browsing ? '收起日期' : '日期' }}</button>
           </view>
+          <text v-if="!supportedCalendarDate(adjacent(-1)) || !supportedCalendarDate(adjacent(1))" class="muted small">可查日期从 1901-01-01 到 2099-12-31。</text>
           <view v-if="browsing" class="stack fortune-date-settings">
             <DateField :model-value="anchor" :label="period === 'tomorrow' ? '起算日期（取次日）' : '定位日期'"
               start="1901-01-01" end="2099-12-31" @update:model-value="chooseDate" />
-            <SelectField :model-value="timezone" label="运势时区" :options="zones" @update:model-value="chooseTimezone" />
             <button v-if="date || requestedZone" class="link" @tap="resetDate">回到当前</button>
           </view>
           <view v-if="summary !== action" class="fortune-section">
@@ -222,7 +240,7 @@ async function favorite() {
           </view>
         </template>
       </view>
-      <view v-if="!loading && reviewPoints.length" class="panel reading-panel stack fortune-content">
+      <view v-if="(!loading || result) && reviewPoints.length" class="panel reading-panel stack fortune-content">
         <button v-if="reviewPoints.length > 1" class="row fortune-more" :aria-expanded="stagesOpen" role="button" tabindex="0" @tap="stagesOpen = !stagesOpen"
           @keydown.enter.prevent="stagesOpen = !stagesOpen" @keydown.space.prevent="stagesOpen = !stagesOpen">
           <text>{{ stageTitle }}</text><text aria-hidden="true">{{ stagesOpen ? '⌃' : '⌄' }}</text>
@@ -232,7 +250,7 @@ async function favorite() {
           <text class="fortune-section-title">{{ point.label }}</text><text>{{ point.content }}</text>
         </view>
       </view>
-      <view v-if="!loading && otherTopics.length" class="panel stack fortune-content">
+      <view v-if="(!loading || result) && otherTopics.length" class="panel stack fortune-content">
         <button class="row fortune-more" :aria-expanded="expanded" role="button" tabindex="0" @tap="expanded = !expanded"
           @keydown.enter.prevent="expanded = !expanded" @keydown.space.prevent="expanded = !expanded">
           <text>{{ expanded ? '收起全部主题' : '展开全部主题' }}</text><text aria-hidden="true">{{ expanded ? '⌃' : '⌄' }}</text>
@@ -243,13 +261,9 @@ async function favorite() {
           </view>
         </template>
       </view>
-      <view v-if="!loading && (culture.color || culture.number != null || culture.direction)" class="panel stack fortune-content">
-        <text class="fortune-section-title">文化栏目</text>
-        <view class="chips">
-          <text v-if="culture.color" class="tag">幸运色 · {{ culture.color }}</text>
-          <text v-if="culture.number != null" class="tag">参考数字 · {{ culture.number }}</text>
-          <text v-if="culture.direction" class="tag">参考方位 · {{ culture.direction }}</text>
-        </view>
+      <view v-if="(!loading || result) && (culture.color || culture.number != null || culture.direction || culture.flower || culture.stone)" class="panel stack fortune-content">
+        <FortuneCulture :items="culture" />
+        <text v-if="culture.direction" class="muted small">参考方位 · {{ culture.direction }}</text>
       </view>
       <view class="panel stack fortune-content">
         <view class="actions">
@@ -270,7 +284,7 @@ async function favorite() {
       <text class="gold">{{ source }}</text>
       <text>{{ sourceType }}<text v-if="result?.content_version"> · {{ result.content_version }}</text></text>
       <text v-if="result?.published_at">第 {{ result.revision }} 版 · {{ result.published_at.slice(0, 10) }} {{ result.published_at.slice(11, 16) }} UTC 发布</text>
-      <text>{{ dateLabel }} · {{ timezone }}</text>
+      <text>{{ dateLabel }} · {{ timezoneName }}</text>
       <text v-if="sourceType === '基础资料'">星座图鉴内容全年可读，供了解相应星座的常驻条目。</text>
       <template v-else-if="sourceType === '周期编辑稿'">
         <text v-if="result?.basis">{{ result.basis }}</text>
@@ -306,4 +320,7 @@ async function favorite() {
   .fortune-sign-trigger { display: inline-flex; flex: none; align-items: center; gap: 5px; min-height: 44px; padding: 4px 7px; margin: 0; border: 1px solid #aa8956; border-radius: 10px; color: #f4d9a1; background: #21172d; }
   .fortune-source-line { flex-wrap: wrap; }
 }
+
+.fortune-workspace, .fortune-head, .fortune-content { font-size:var(--reader-unit); }
+.fortune-summary { font-size:clamp(1.125em, 2.1vw, 1.75em); }
 </style>

@@ -9,6 +9,7 @@ interface RecordReturn {
   search: string
   kind: string
   day: string
+  profile: string
   mode: 'recent' | 'saved' | 'drafts'
   filtersOpen: boolean
   itemIds: string[] | null

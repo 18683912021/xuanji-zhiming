@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { onLoad, onPageScroll } from '@dcloudio/uni-app'
+import { onLoad, onPageScroll, onShow } from '@dcloudio/uni-app'
 import AppShell from '../../components/AppShell.vue'
 import AppSwitch from '../../components/AppSwitch.vue'
 import NavLink from '../../components/NavLink.vue'
@@ -26,14 +26,18 @@ import ProfileRequired from '../../features/account/ProfileRequired.vue'
 import { openChartProfileEditor } from '../../features/account/profileFlow'
 import { collectionDestination } from '../../features/catalog/tools'
 import { concernReturn, findConcern } from '../../features/catalog/concerns'
+import { natalDestination } from '../../features/charts/natal'
+import { recordHomeStage } from '../../features/catalog/contentOps'
 import { reportReturn } from '../../features/ai/reportThemes'
 import { baziBoundaryChoices, baziClockConvention, baziGender, baziStemRelation, calculateBazi, pillarKeys } from '../../features/charts/bazi'
 import { advancedRouteQuery } from '../../features/charts/advancedAstro'
 import BaziBackdrop from './BaziBackdrop.vue'
+import StudyLayerPicker from './StudyLayerPicker.vue'
+import { flowLayers, type FlowLayer } from '../../features/charts/study'
 import BaziStudyWorkspace from './BaziStudyWorkspace.vue'
 import BaziWorkspace from './BaziWorkspace.vue'
 import BaziPairWorkspace from './BaziPairWorkspace.vue'
-import BaziPicker from './BaziPicker.vue'
+import ColumnPicker from '../../components/ColumnPicker.vue'
 import {
   astroTypes,
   baseSettings,
@@ -42,14 +46,14 @@ import {
   fixtureSeed,
 } from '../../features/charts/fixtures'
 import { createReading, fetchReading, loadReadingSummaries, performReading, readings, removeReading, type Reading, type ReadingSection } from '../../features/divination/records'
-import { back, confirmAction, decodeRouteValue, destination, go, toast, type Query } from '../../shared/navigation'
-import { dateKey, localStore, offsetDate, parseDate } from '../../shared/storage'
+import { back, chartTabTarget, chartTypes, confirmAction, decodeRouteValue, destination, fourTabs, go, toast, type Query } from '../../shared/navigation'
+import { dateKey, localStore, offsetDate, parseDate, readStorage } from '../../shared/storage'
 
 const titles: Record<string, string> = {
   bazi: '八字命盘',
   cycles: '八字流盘',
   ziwei: '紫微斗数',
-  mansion: '二十八星宿',
+  mansion: '星宿分析',
   'match-bazi': '八字合盘',
   astro: '西洋星盘',
   advanced: '进阶星盘',
@@ -61,6 +65,7 @@ const titles: Record<string, string> = {
   settings: '排盘设置',
 }
 const query = ref<Query>({})
+const primaryChart = computed(() => fourTabs && query.value.from === 'chart-tab')
 const view = computed(() => (query.value.view && Object.prototype.hasOwnProperty.call(titles, query.value.view) ? query.value.view : 'bazi'))
 const advancedQuery = computed(() => advancedRouteQuery(query.value))
 const routeLoaded = ref(false)
@@ -75,22 +80,53 @@ const legacyRecord = computed(() => view.value === 'match' ? readings.state.valu
 const legacySample = computed(() => view.value === 'match' && !legacyRecord.value && !query.value.snapshot && !query.value.record && !query.value.share
   && (query.value.sample === '1' || query.value.example === '1' || (!query.value.id && !query.value.second)))
 const pairQuery = computed(() => view.value === 'match' && query.value.record ? { ...query.value, snapshot: query.value.record } : query.value)
-const settings = localStore('chart-settings', { ...baseSettings })
+const settings = localStore<typeof baseSettings & { baziLayers?: FlowLayer[] }>('chart-settings', { ...baseSettings })
+const defaultLayers = computed<FlowLayer[]>(() => Array.isArray(settings.state.value.baziLayers)
+  ? flowLayers.map(l => l.key).filter(key => settings.state.value.baziLayers!.includes(key)) : ['month'])
+const draftLayers = ref<FlowLayer[]>([...defaultLayers.value])
 const edits = ref({ ...settings.state.value })
+const advancedSettings = ref(false)
+onShow(() => {
+  if (!['astro', 'transit'].includes(view.value)) return
+  const latest = readStorage('xuanji:client:chart-settings', { ...baseSettings })
+  if (JSON.stringify(latest) !== JSON.stringify(settings.state.value)) settings.state.value = latest
+})
 const baziSettings = computed(() => view.value === 'settings' && query.value.scope === 'bazi')
 const sourceConcern = computed(() => concernReturn(query.value))
 const previousReport = computed(() => reportReturn(query.value))
 const sourceZodiacPair = computed(() => query.value.from === 'zodiac-pair' ? destination('explore', 'compatibility', {
   first: query.value.firstSign, second: query.value.secondSign,
+  mode: query.value.pairMode, group: query.value.pairGroup, candidateSign: query.value.candidateSign,
 }) : undefined)
+const natalPairSource = computed(() => pairRoute.value && query.value.from === 'natal-pair' && query.value.originFirst
+  ? natalDestination(query.value.originNatal ? { kind: 'snapshot', id: query.value.originNatal } : { kind: 'profile', id: query.value.originFirst },
+    { planet: query.value.planet, pane: query.value.pane, table: query.value.table, labels: query.value.labels }) : undefined)
+const pairHistorySource = computed(() => pairRoute.value && ['pair-history', 'pair-records'].includes(query.value.from || '')
+  ? query.value.from === 'pair-records' ? destination('account', 'records', { kind: 'match-astro' }) : destination('charts', 'history')
+  : undefined)
 const westernSettingsSource = computed(() => view.value === 'settings' && query.value.from === 'western'
   ? destination('charts', 'astro', { ...query.value, from: undefined, view: undefined }) : undefined)
 const skySource = computed(() => query.value.from === 'today-sky'
-  ? destination('today', 'star', { date: query.value.date, timezone: query.value.timezone, event: query.value.event }) : undefined)
-const chartCollection = computed(() => sourceConcern.value || sourceZodiacPair.value || (view.value === 'advanced' && advancedQuery.value.snapshot ? destination('account', 'records')
+  ? destination('today', ['calendar', 'perpetual'].includes(query.value.calendarView || '') ? query.value.calendarView : 'star', {
+    date: query.value.date, timezone: query.value.timezone, event: query.value.event,
+  }) : undefined)
+const mansionCalendar = computed(() => view.value === 'mansion' && query.value.from === 'calendar-mansion'
+  ? destination('today', ['perpetual', 'almanac'].includes(query.value.calendarView || '') ? query.value.calendarView : 'calendar', { date: query.value.date, timezone: query.value.timezone })
+  : undefined)
+const advancedOrigin = computed(() => {
+  if (view.value !== 'advanced') return
+  const { basis, from, originFirst, planet, pane, table, labels, method } = query.value
+  if (from === 'advanced-pair' && basis) return { label: '返回双人比较', target: destination('charts', 'match-astro', { snapshot: basis, from: 'pair-history' }) }
+  if (from === 'advanced-record' && basis) return { label: '返回进阶盘快照', target: destination('charts', 'advanced', { snapshot: basis, method }) }
+  if (from === 'advanced-natal' && (basis || originFirst)) return {
+    label: '返回西洋本命盘',
+    target: natalDestination(basis ? { kind: 'snapshot', id: basis } : { kind: 'profile', id: originFirst! }, { planet, pane, table, labels }),
+  }
+})
+const chartCollection = computed(() => view.value === 'astro' && query.value.from === 'home' ? destination('home') : primaryChart.value ? destination('chartTab') : sourceConcern.value || sourceZodiacPair.value || natalPairSource.value || pairHistorySource.value || advancedOrigin.value?.target || (view.value === 'advanced' && advancedQuery.value.snapshot ? destination('account', 'records')
   : query.value.daily === '1' && ['astro', 'transit'].includes(view.value)
   ? destination('today', 'personal', { date: query.value.date, timezone: query.value.timezone, id: query.value.id,
-    period: query.value.period, event: query.value.event, sample: query.value.sample }) : westernSettingsSource.value || skySource.value || (studyRoute.value ? destination('explore') : collectionDestination(
+    period: query.value.period, event: query.value.event, sample: query.value.sample }) : westernSettingsSource.value || skySource.value || mansionCalendar.value || (studyRoute.value ? destination('explore') : collectionDestination(
   ['bazi', 'cycles', 'match-bazi'].includes(view.value) || baziSettings.value ? 'bazi'
     : ['ziwei', 'mansion'].includes(view.value) ? 'eastern' : 'astrology',
 ))))
@@ -169,7 +205,7 @@ onLoad(async (value) => {
   if (pairRoute.value || ['astro', 'transit', 'mansion', 'advanced', 'ziwei'].includes(view.value)) return
   if (view.value === 'history') { await loadMatchHistory(); return }
   if (view.value === 'cycles' && query.value.date && /^\d{4}-\d{2}-\d{2}$/.test(query.value.date)
-    && dateKey(parseDate(query.value.date)) === query.value.date) timePoint.value = query.value.date
+    && Number.isFinite(parseDate(query.value.date).getTime()) && parseDate(query.value.date).toISOString().slice(0, 10) === query.value.date) timePoint.value = query.value.date
   if (view.value === 'cycles' && query.value.period && cycleTypes.includes(query.value.period))
     schedule.value = query.value.period
   if (view.value === 'cycles' && query.value.time && /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(query.value.time))
@@ -195,6 +231,7 @@ onLoad(async (value) => {
 })
 
 function editChartProfile(id?: string) {
+  if (view.value === 'astro' && query.value.from === 'home') recordHomeStage('natal', 'profile_exit')
   const slot = needsSecond.value && first.value && !id ? 'second' : 'first'
   const target = destination('charts', view.value, { id: first.value || undefined, second: second.value || undefined })
   void openChartProfileEditor(target, slot, (savedId) => {
@@ -421,7 +458,7 @@ function saveChart() {
 }
 function saveSettings() {
   if (baziSettings.value) {
-    if (settings.write({ ...settings.state.value, lateZi: edits.value.lateZi, splitZi: edits.value.splitZi, solar: edits.value.solar })) {
+    if (settings.write({ ...settings.state.value, lateZi: edits.value.lateZi, splitZi: edits.value.splitZi, solar: edits.value.solar, baziLayers: [...draftLayers.value] })) {
       toast('生辰设置已保存。')
     }
     return
@@ -450,10 +487,17 @@ function jumpToToday() {
 </script>
 
 <template>
-  <AppShell section="charts" :title="studyRoute ? undefined : baziSettings ? '八字生辰设置' : titles[view]"
+  <AppShell section="charts" :primary-chart="primaryChart" :class="{ 'natal-route': view === 'astro' }" :title="studyRoute ? undefined : baziSettings ? '八字生辰设置' : titles[view]"
     :back-to="query.report && query.reportChapter ? destination('ai', 'report', { id: query.report, chapter: query.reportChapter }) : previousReport || chartCollection" :back-label="query.reportChapter ? '返回报告原章' : previousReport ? '返回报告预览' : sourceConcern ? '返回' + findConcern(query.topic)?.title
-      : sourceZodiacPair ? '返回星座配对' : view === 'advanced' && advancedQuery.snapshot ? '返回体验记录'
-        : westernSettingsSource ? '返回西洋星盘' : skySource ? '返回当日星象' : query.daily === '1' ? '返回个人每日' : undefined" detail>
+      : sourceZodiacPair ? '返回星座配对' : natalPairSource ? '返回西洋本命盘' : pairHistorySource ? (query.from === 'pair-records' ? '返回体验结果' : '返回合盘历史') : advancedOrigin ? advancedOrigin.label : view === 'advanced' && advancedQuery.snapshot ? '返回体验记录'
+        : view === 'astro' && query.from === 'home' ? '返回首页' : westernSettingsSource ? '返回西洋星盘' : skySource ? '返回当日星象' : mansionCalendar ? '返回原日历' : query.daily === '1' ? '返回个人每日' : primaryChart ? '返回命盘' : undefined" detail>
+    <view v-if="primaryChart" class="content-width chips chart-type-nav" aria-label="切换盘型">
+      <template v-for="chart in chartTypes" :key="chart.view">
+        <text v-if="view === chart.view" class="chip selected" aria-current="page">{{ chart.title }}</text>
+        <NavLink v-else class="chip" :to="chartTabTarget(chart, query.id)" mode="redirect">{{ chart.title }}</NavLink>
+      </template>
+      <NavLink class="chip" :to="destination('explore', 'collection', { id: 'astrology' })">更多盘型</NavLink>
+    </view>
     <template v-if="['bazi', 'match-bazi', 'cycles', 'astro', 'advanced', 'knowledge', 'transit', 'mansion', 'ziwei'].includes(view) || baziSettings || pairRoute" #backdrop>
       <view v-if="['astro', 'advanced', 'knowledge', 'transit'].includes(view) || pairRoute" class="natal-backdrop"><SceneImage scene="natal" /></view>
       <view v-else-if="view === 'ziwei'" class="natal-backdrop"><SceneImage scene="ziwei" /></view>
@@ -461,10 +505,10 @@ function jumpToToday() {
       <BaziBackdrop v-else />
     </template>
     <template v-if="studyRoute">
-      <BaziStudyWorkspace v-if="live && routeLoaded" :query="query" :current-scroll="currentScroll" :boundary-default="settings.state.value.lateZi ? 'late' : settings.state.value.splitZi ? 'split' : 'midnight'" :solar-default="settings.state.value.solar" />
+      <BaziStudyWorkspace v-if="live && routeLoaded" :query="query" :current-scroll="currentScroll" :default-layers="defaultLayers" :boundary-default="settings.state.value.lateZi ? 'late' : settings.state.value.splitZi ? 'split' : 'midnight'" :solar-default="settings.state.value.solar" />
       <BaziPairWorkspace v-else-if="!live && routeLoaded && view === 'match-bazi'" :profile-id="query.id" :second-id="query.second"
         :late-zi="settings.state.value.lateZi" :split-zi="settings.state.value.splitZi" :solar="settings.state.value.solar" />
-      <BaziWorkspace v-else-if="!live && routeLoaded" :profile-id="query.id" :late-zi-default="settings.state.value.lateZi"
+      <BaziWorkspace v-else-if="!live && routeLoaded" :profile-id="query.id" :initial-sample="query.sample === '1'" :late-zi-default="settings.state.value.lateZi"
         :split-zi-default="settings.state.value.splitZi" :solar-default="settings.state.value.solar" />
     </template>
     <template v-else-if="view === 'astro' || view === 'transit'">
@@ -474,7 +518,7 @@ function jumpToToday() {
       <AdvancedWorkspace v-if="routeLoaded" :key="JSON.stringify(advancedQuery)" :query="advancedQuery" />
     </template>
     <template v-else-if="view === 'mansion'">
-      <MansionWorkspace v-if="routeLoaded" :query="query" />
+      <MansionWorkspace v-if="routeLoaded" :query="query" :current-scroll="currentScroll" />
     </template>
     <template v-else-if="view === 'ziwei'">
       <ZiweiWorkspace v-if="routeLoaded" :key="query.snapshot || query.id || query.sample || 'natal'" :query="query" />
@@ -502,51 +546,38 @@ function jumpToToday() {
     </template>
     <view v-else class="content-width stack">
       <view v-if="baziSettings" class="panel stack">
+        <text class="panel-head">影响计算</text>
         <text class="field-label">默认子时口径</text>
-        <BaziPicker label="默认子时口径" :display="baziBoundaryChoices.find((item) => item.value === settingsBoundary)?.label || ''"
+        <ColumnPicker label="默认子时口径" :display="baziBoundaryChoices.find((item) => item.value === settingsBoundary)?.label || ''"
           :options="baziBoundaryChoices" :value="settingsBoundary" @update:model-value="selectBoundary" />
         <view class="switch-row">
           <text>默认采用真太阳时（近似）</text>
           <AppSwitch label="默认采用真太阳时" :checked="edits.solar" @change="edits.solar = $event" />
         </view>
+        <StudyLayerPicker v-model="draftLayers" />
+        <text class="muted small">恢复默认采用午夜换日、民用时间，流盘显示流月。</text>
         <text class="notice">子时口径和真太阳时会影响日柱与时柱，年月柱按交节时刻。经度取自档案中确认的出生城市或手动录入。保存后，用于新算的八字，历史盘沿用保存时的口径。</text>
         <view class="actions">
           <button class="btn primary" @tap="saveSettings">保存设置</button>
-          <button class="btn" @tap="selectBoundary('midnight'); edits.solar = false">恢复默认</button>
+          <button class="btn" @tap="selectBoundary('midnight'); edits.solar = false; draftLayers = ['month']">恢复默认</button>
         </view>
       </view>
       <template v-else-if="view === 'settings'">
         <view class="panel stack western-settings">
           <text class="panel-head">星盘显示与排盘口径</text>
           <text class="muted">黄道制影响星座位置，宫位制影响宫头和落宫，容许度决定哪些角距计入相位。用于新算的本命和比较盘，已保存的快照按原口径读取。</text>
-          <view class="cols-2"
-            ><SelectField
-              v-model="edits.zodiac"
-              label="黄道制"
-              :options="['回归黄道', '恒星黄道'].map((value) => ({ value, label: value }))"
-            />
-            <SelectField
-              v-model="edits.house"
-              label="宫位制"
-              :options="['普拉西德', '整宫制', '等宫制'].map((value) => ({ value, label: value }))"
-            />
-            <view
-              ><text class="field-label">相位容许度（°）</text
-              ><input v-model="edits.orb" class="field" type="digit"
-            /></view>
+          <SelectField v-model="edits.house" label="宫位制" :options="['普拉西德', '整宫制', '等宫制'].map(value => ({ value, label: value }))" />
+          <button class="link" :aria-expanded="advancedSettings" @tap="advancedSettings = !advancedSettings">{{ advancedSettings ? '收起专业设置' : '展开专业设置' }}</button>
+          <view v-if="advancedSettings" class="stack">
+            <SelectField v-model="edits.zodiac" label="黄道制" :options="['回归黄道', '恒星黄道'].map(value => ({ value, label: value }))" />
+            <view><text class="field-label">相位容许度（°）</text><input v-model="edits.orb" class="field" type="digit" /></view>
+            <view class="switch-row"><text>显示小行星与虚点</text><AppSwitch label="显示小行星与虚点" :checked="edits.extras" @change="edits.extras = $event" /></view>
+            <AstroTermNotes :terms="[edits.zodiac === '恒星黄道' ? 'sidereal' : 'tropical', settingsHouse, 'aspect:90']" />
           </view>
-          <view class="switch-row"
-            ><text>显示小行星与虚点</text
-            ><AppSwitch label="显示小行星与虚点" :checked="edits.extras" @change="edits.extras = $event"
-          /></view>
-          <AstroTermNotes :terms="[edits.zodiac === '恒星黄道' ? 'sidereal' : 'tropical', settingsHouse, 'aspect:90']" />
-          <view class="switch-row"
-            ><text>显示相位文字</text
-            ><AppSwitch label="显示相位文字" :checked="edits.text" @change="edits.text = $event"
-          /></view>
+          <view class="switch-row"><text>图面显示相位文字</text><AppSwitch label="显示相位文字" :checked="edits.text" @change="edits.text = $event" /></view>
           <view class="actions"
             ><button class="btn primary" @tap="saveSettings">保存设置</button
-            ><button class="btn" @tap="edits = { ...baseSettings }">恢复默认</button></view
+            ><button class="btn" @tap="edits = { ...baseSettings }">恢复默认</button><button v-if="westernSettingsSource" class="link" @tap="back(westernSettingsSource)">取消</button></view
           >
         </view>
       </template>
@@ -572,7 +603,7 @@ function jumpToToday() {
             <button v-for="method in historyMethods" :key="method.id" class="chip" :class="{ selected: historyKind === method.id }" @tap="selectHistory(method.id)">{{ method.label }}</button>
           </view>
           <view v-for="item in historyKind === 'local' ? matchHistory : pairHistory" :key="item.id" class="row pair-history">
-            <NavLink class="stack" :to="item.online && item.kind === 'match-astro' ? destination('charts', 'match-astro', { snapshot: item.id }) : destination('account', 'result', { id: item.id })">
+            <NavLink class="stack" :to="item.online && item.kind === 'match-astro' ? destination('charts', 'match-astro', { snapshot: item.id, from: 'pair-history' }) : destination('account', 'result', { id: item.id })">
               <text>{{ item.summary || item.topic || item.title }}</text>
               <text class="muted small">{{ item.title }} · {{ item.date }}<text v-if="item.online && item.topic"> · {{ item.topic }}</text></text>
             </NavLink>
@@ -793,5 +824,13 @@ function jumpToToday() {
 <style scoped>
 .natal-backdrop { position:absolute; inset:0; }
 .natal-backdrop::after { content:''; position:absolute; inset:0; background:linear-gradient(180deg,#120b1a32,#100b1c67 72%,#100b1ca8); }
-.atlas-entry { border-top:1px solid #a6806759; padding-top:12px; gap:5px; }
+.atlas-entry { border-top:1px solid #a6806759; padding:12px 0 4px; gap:5px; max-width:44em; overflow-wrap:anywhere; }
+ /* #ifdef H5 */
+@media (min-width:1000px) {
+  :global(.natal-route .shell-heading) { display:flex; align-items:center; min-height:66px; gap:14px; }
+  :global(.natal-route .page-heading) { min-height:0; margin:0; padding:0; }
+  :global(.natal-route .page-title) { font-size:30px; }
+  :global(.natal-route .western-navigation) { padding-block:8px; }
+}
+/* #endif */
 </style>

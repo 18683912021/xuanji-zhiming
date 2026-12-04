@@ -54,7 +54,7 @@ async function lookup() {
   if (!birth.value || pending.value || !live) return
   const request = ++generation
   const zone = timezone.value.trim()
-  if (!zone) { error.value = '请输入出生地的 IANA 时区。'; return }
+  if (!zone) { error.value = '日期暂无可用的星历。'; return }
   pending.value = true
   error.value = ''
   try {
@@ -85,7 +85,7 @@ async function lookup() {
       <text v-if="!birth" class="muted small">选一个生日，可按常用公历日期区间查找。</text>
       <view v-if="birth && !result" class="stack">
         <text class="muted small">{{ candidates.length > 1
-          ? '这个生日接近常用分界。太阳换座时刻随年份和时区变化，以下是相邻候选。'
+          ? '这个生日接近常用分界。太阳换座时刻随年份变化，以下是相邻候选。'
           : '按常用日期区间查到的星座。' }}</text>
         <view class="chips">
           <button v-for="id in candidates" :key="id" class="chip" role="button" tabindex="0" @tap="emit('inspect', id)"
@@ -93,14 +93,10 @@ async function lookup() {
         </view>
       </view>
       <button v-if="live && birth" class="link" role="button" tabindex="0" :aria-expanded="precise" @tap="precise = !precise"
-        @keydown.enter.prevent="precise = !precise">{{ precise ? '收起星历核对' : '按年份与时区核对' }}</button>
+        @keydown.enter.prevent="precise = !precise">{{ precise ? '收起星历核对' : '按年份核对' }}</button>
       <view v-if="precise && birth" class="stack">
         <text class="muted small">用所选日期的实际太阳黄经核对。时间未知可以先查当地全天；全天跨过分界时，可再补出生时间。</text>
         <view class="cols-2">
-          <view>
-            <text class="field-label">出生地时区</text>
-            <input v-model="timezone" class="field" aria-label="出生地时区" maxlength="64" placeholder="例如 Asia/Shanghai" />
-          </view>
           <DateField v-model="time" label="出生时间（可选）" mode="time" />
           <SelectField v-if="time" v-model="second" label="秒（可选）"
             :options="[{ value: '', label: '未填写' }, ...Array.from({ length: 60 }, (_, index) => ({ value: String(index).padStart(2, '0'), label: index + ' 秒' }))]" />

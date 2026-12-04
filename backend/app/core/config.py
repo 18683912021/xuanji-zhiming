@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     session_days: int = Field(default=14, ge=1, le=30)
     db_pool_size: int = Field(default=4, ge=1, le=12)
     development_admin_password: SecretStr | None = None
+    content_editor_account_ids: tuple[UUID, ...] = ()
     community_reviewer_ids: tuple[UUID, ...] = ()
     community_matching_enabled: bool | None = None
     benefit_trial_enabled: bool = True

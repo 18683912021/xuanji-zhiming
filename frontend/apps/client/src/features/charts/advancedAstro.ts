@@ -1,6 +1,7 @@
 import type { ChartBirth, ChartSite, PlaceSource } from './chartBirth'
 import { destination, type Query } from '../../shared/navigation'
 import { angularDistance, type NatalResult } from './astro'
+import type { Reading } from '../divination/records'
 import { signById } from '../catalog/zodiac'
 
 export const advancedMethods = [
@@ -26,15 +27,23 @@ export const advancedDestination = (method?: AdvancedMethod, id?: string, second
   destination('charts', 'advanced', { method, id, second })
 
 export function advancedRouteQuery(query: Query): Query {
-  const { snapshot, method, id, second, date, house, zodiac, orb, extras, node, resume } = query
+  const { snapshot, method, id, second, date, house, zodiac, orb, extras, node, resume, basis, from, originFirst, planet, pane, table, labels } = query
   if (snapshot) return { snapshot, method, resume }
-  return { method, id, second, date, house, zodiac, orb, extras, node, resume }
+  return { method, id, second, date, house, zodiac, orb, extras, node, resume, basis, from, originFirst, planet, pane, table, labels }
 }
 
 export function advancedUnavailable(method?: string) {
   const name = method?.trim().toLowerCase().replace(/[\s_/-]+/g, '')
   return name === 'methods' || name === 'davison' || name === 'davisonchart' || name === '时空盘'
     || !!name && /^(?:marks?|马克盘|马盘)(?:a|b|ab)?$/.test(name)
+}
+
+export function advancedSourceMembers(record?: Reading) {
+  if (record?.synastry) return record.synastry.members
+  if (record?.advanced) return record.advanced.members
+  const id = record?.snapshot?.configuration.profile_id
+  if (!id || !record?.natal) return []
+  return [{ id, name: record.natal.place || '本命档案', chart: record.natal }]
 }
 
 export type ReturnMethod = 'solar-return' | 'lunar-return'
@@ -71,7 +80,7 @@ export interface AdvancedResult {
   chart: NatalResult | null
   settings: {
     target_date: string | null; house_system: string; zodiac: string; orb: number; node_type: string
-    extras: boolean; window_days?: number | null
+    extras: boolean; window_days?: number | null; source_reading_id?: string | null
     location: { place: string; latitude: number; longitude: number; timezone: string; place_source?: PlaceSource } | null
   }
   details: {

@@ -30,11 +30,15 @@ class CommunityProfile(Base):
 
 class CommunityRelation(Base):
     __tablename__ = "community_relations"
-    __table_args__ = (Index("ix_community_relation_incoming", "target_id", "kind", "actor_id"),)
+    __table_args__ = (
+        Index("ix_community_relation_incoming", "target_id", "kind", "actor_id"),
+        Index("ix_community_block_alias", "actor_id", "block_alias", unique=True),
+    )
 
     actor_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True)
     target_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True)
     kind: Mapped[str] = mapped_column(String(8), primary_key=True)
+    block_alias: Mapped[UUID | None]
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
 
 

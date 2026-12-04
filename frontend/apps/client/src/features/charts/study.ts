@@ -18,6 +18,8 @@ export interface Insight {
   periods?: { label: string; value: string; range: string }[]
 }
 export interface StudyMember {
+  profile_time_precision?: 'minute' | 'second' | 'approximate' | 'unknown'
+  approximate_time?: string
   profile_gender?: string
   gender_source?: 'profile' | 'this_reading' | 'unspecified'
   id: string
@@ -104,11 +106,39 @@ export const sampleProfiles: BirthProfile[] = [
   timezone: 'Asia/Shanghai',
   isDefault: index === 0,
 }))
-export const chapters: { key: Chapter; label: string; title: string }[] = [
-  { key: 'natal', label: '看特点', title: '命盘解读' },
-  { key: 'decade', label: '看十年', title: '十年大运' },
-  { key: 'annual', label: '看年份', title: '流年解读' },
+export const personalTabs = [
+  { key: 'birth', label: '生辰' }, { key: 'chart', label: '排盘' }, { key: 'flow', label: '流盘' },
+] as const
+export type PersonalTab = typeof personalTabs[number]['key']
+export type RelationPanel = 'parameters' | 'compare' | 'reading'
+export type RelationPosition = { panel: RelationPanel; tops: Partial<Record<RelationPanel, number>> }
+export type FlowLayer = 'month' | 'day' | 'hour'
+export const flowLayers: { key: FlowLayer; label: string }[] = [
+  { key: 'month', label: '流月' }, { key: 'day', label: '流日' }, { key: 'hour', label: '流时' },
 ]
+export function studyPrecision(member: StudyMember) {
+  const precision = member.profile_time_precision || member.chart.time_precision
+  if (precision === 'approximate') return '约 ' + (member.approximate_time || '未记具体时刻') + ' · 按日期排盘'
+  if (!precision && member.chart.birth_snapshot?.birth_time) return '旧档时刻 · 精度未记'
+  return precision === 'minute' ? '时刻到分钟' : precision === 'second' ? '时刻到秒' : '时辰不详'
+}
+
+export function changesToStudy(before: Study, after: Study): string[] {
+  const changes: string[] = []
+  for (const next of after.members) {
+    const old = before.members.find(m => m.id === next.id)
+    if (!old) continue
+    const chart = next.chart
+    const label = (m: StudyMember, k: PillarKey) => m.chart.pillars[k]?.ganzhi || m.chart.candidates?.[k]?.join('／') || '待定'
+    for (const [key, name] of [['year', '年柱'], ['month', '月柱'], ['day', '日柱'], ['hour', '时柱']] as const) {
+      if (label(old, key) !== label(next, key)) changes.push(next.name + ' · ' + name + ' ' + label(old, key) + ' → ' + label(next, key))
+    }
+    if (old.chart.day_master !== chart.day_master) changes.push('十神参照日干 ' + (old.chart.day_master || '待定') + ' → ' + (chart.day_master || '待定'))
+    if (JSON.stringify(old.chart.candidate_periods || []) !== JSON.stringify(chart.candidate_periods || [])) changes.push(next.name + '的候选时段已更新，可在排盘页查看起止。')
+    if (JSON.stringify(old.chart.major_cycles) !== JSON.stringify(chart.major_cycles)) changes.push(next.name + '的起运条件或大运起止已更新。')
+  }
+  return changes.length ? changes : ['按新口径复算，四柱、十神参照和运段相同。']
+}
 export const maxRelationMembers = 6
 export const scenes = ['日常相处', '伴侣', '家人', '朋友', '合作']
 export const topics = [

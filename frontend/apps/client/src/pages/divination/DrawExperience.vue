@@ -7,14 +7,15 @@ import DiceBoard from '../../features/divination/DiceBoard.vue'
 import { divinationDrafts } from '../../features/divination/draft'
 import { bookCatalog, diceCatalog, diceSections } from '../../features/divination/lightDraw'
 import { createReading, readings, type Reading } from '../../features/divination/records'
+import { lightToolHistory } from '../../features/divination/resultSummary'
 import { prepareAttempt, readingAttempts, setAttempt, submitAttempt } from '../../features/divination/readingAttempts'
 import { isFavorited, toggleFavorite } from '../../features/account/favorites'
 import { accountStore, apiMessage, identity, live, requireVisitor, restoreIdentity } from '../../shared/api'
-import { confirmAction, destination, go } from '../../shared/navigation'
+import { confirmAction, destination, go, type Query } from '../../shared/navigation'
 import { useTimedMotion } from '../../shared/motionInterruption'
 import { usePageAnchor } from '../../shared/listViewport'
 
-const props = defineProps<{ kind: 'dice' | 'book'; placeholder?: string }>()
+const props = defineProps<{ kind: 'dice' | 'book'; placeholder?: string; query: Query }>()
 const isDice = props.kind === 'dice'
 const liveAttempt = computed(() => live ? readingAttempts.state.value[props.kind] : undefined)
 const localDraws = accountStore<Partial<Record<'dice' | 'book', string>>>('local-draws', {})
@@ -29,6 +30,11 @@ const previousPage = ref('')
 const scrollToAnchor = usePageAnchor()
 const error = ref('')
 const target = computed(() => destination('account', 'result', { id: record.value?.id }))
+const resultTarget = computed(() => destination('account', 'result', {
+  id: record.value?.id, from: 'light-tool', tool: props.kind, origin: props.query.from, topic: props.query.topic, mode: props.query.mode,
+}))
+const history = computed(() => lightToolHistory(props.kind, props.query))
+const dicePrompts = ['我可以先试哪一步？', '我想怎样表达这件事？', '什么值得多花一点时间？']
 const favorite = computed(() => isFavorited(target.value))
 const lastBook = computed(() => record.value || readings.state.value.find(item => item.kind === 'book'))
 let alive = true
@@ -55,6 +61,7 @@ function hydrate() {
   pending.value = false
   motion.settle()
   previousPage.value = ''
+  questionOpen.value = false
   question.value = divinationDrafts.state.value[props.kind]?.question || ''
   record.value = live ? undefined : readings.state.value.find(item => item.id === localDraws.state.value[props.kind])
   error.value = ''
@@ -94,7 +101,7 @@ function mockResult(query: string, previous?: Reading) {
 async function draw(mode: 'new' | 'retry' | 'restore' = 'new') {
   if (!ready.value || pending.value || moving.value) return
   if (mode === 'new') {
-    if (Date.now() < acceptingNewDrawAt) return
+    if ((liveAttempt.value && !record.value) || Date.now() < acceptingNewDrawAt) return
     acceptingNewDrawAt = Date.now() + 500
   }
   const run = epoch
@@ -163,13 +170,15 @@ async function favoritePage() {
       <view class="panel stack draw-input">
         <view v-if="pending" class="muted" role="status">{{ isDice ? '正在确定三个骰面…' : '正在抽取这一页…' }}</view>
         <button v-else-if="moving" class="btn primary" @tap="reveal">跳过动画</button>
+        <template v-else-if="liveAttempt?.readingId && !record">
+          <button class="btn primary" @tap="draw('restore')">重读本次结果</button>
+        </template>
         <template v-else-if="liveAttempt && !liveAttempt.readingId">
           <text class="muted">重试会读取这一轮的原结果。</text>
           <button class="btn primary" @tap="draw('retry')">{{ isDice ? '重试本次投掷' : '重试本次翻页' }}</button>
           <button class="btn" @tap="discardAttempt">{{ isDice ? '另起一轮' : '重新开始' }}</button>
         </template>
         <template v-else>
-          <button v-if="liveAttempt?.readingId && !record" class="btn" @tap="draw('restore')">重读本次结果</button>
           <button class="btn primary" role="button" tabindex="0" @tap="draw()" @keydown.enter.prevent="draw()" @keydown.space.prevent="draw()">
             {{ isDice ? record ? '再掷一次' : '掷星骰' : record ? '再翻一页' : '翻开一页' }}
           </button>
@@ -178,16 +187,20 @@ async function favoritePage() {
         <button hover-class="brand-text-press" class="link" :aria-expanded="questionOpen" @tap="questionOpen = !questionOpen">
           {{ questionOpen ? '收起问题' : '写下问题（可选）' }}
         </button>
-        <view v-if="questionOpen">
+        <view v-if="questionOpen || (liveAttempt && !liveAttempt.readingId && question)">
           <text class="field-label">想问的事</text>
           <textarea v-model="question" class="field area" aria-label="想问的事" maxlength="160"
             :placeholder="placeholder || '也可以先在心中默念'" :disabled="pending || moving || Boolean(liveAttempt && !liveAttempt.readingId)" />
+          <view v-if="isDice && !pending && !moving && !question && !liveAttempt" class="chips">
+            <button v-for="prompt in dicePrompts" :key="prompt" class="chip" @tap="question = prompt">{{ prompt }}</button>
+          </view>
         </view>
+        <NavLink class="link draw-history" :to="history">{{ isDice ? '星骰历史' : '答案之书历史' }}</NavLink>
       </view>
       <view class="draw-result" aria-live="polite">
         <view id="draw-result-anchor" class="page-scroll-anchor" aria-hidden="true" />
         <CastReading v-if="record && !moving" :key="record.id" :reading="record">
-          <button class="btn primary" @tap="go(target)">查看本次记录</button>
+          <button class="btn primary" @tap="go(resultTarget)">查看本次记录</button>
           <template v-if="!isDice">
             <button class="btn" @tap="favoritePage">{{ favorite ? '取消收藏' : '收藏这一页' }}</button>
             <NavLink class="link" :to="destination('account', 'share-preview', { id: record.id })">分享这一句</NavLink>
@@ -206,6 +219,7 @@ async function favoritePage() {
 .draw-layout { display: grid; grid-template-columns: minmax(0, .92fr) minmax(0, 1.08fr); gap: 16px; align-items: start; }
 .draw-result { position: relative; min-width: 0; }
 .draw-stage { border-color: #d5ae6d60; background: repeating-linear-gradient(104deg, #271b35 0 2px, #291c37 2px 4px); }
+.draw-input > .btn { justify-self:start; max-width:100%; }
 @media (max-width: 767px) {
   .draw-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .draw-input, .draw-stage { padding: 12px; }

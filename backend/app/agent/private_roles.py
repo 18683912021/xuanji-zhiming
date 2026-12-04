@@ -2,12 +2,11 @@ from uuid import UUID
 
 from fastapi import APIRouter
 from sqlalchemy import select
-from sqlalchemy.dialects.mysql import insert
 
 from app.accounts.auth import Member
 from app.agent.models import PrivateRole
 from app.agent.schemas import PrivateRoleProfile, PrivateRoleSnapshot
-from app.core.db import DbSession, utc_now
+from app.core.db import DbSession
 from app.core.errors import ApiError
 from app.readings.router import RequestKey
 
@@ -41,17 +40,12 @@ async def list_private_roles(db: DbSession, account: Member) -> list[PrivateRole
 async def create_private_role(
     payload: PrivateRoleProfile, key: RequestKey, db: DbSession, account: Member
 ) -> PrivateRoleSnapshot:
-    profile = payload.model_dump()
-    await db.execute(insert(PrivateRole).values(
-        account_id=account.id, profile=profile, version=1, creation_key=key,
-    ).on_duplicate_key_update(id=PrivateRole.id))
-    row = (await db.scalars(select(PrivateRole).where(
+    prior = await db.scalar(select(PrivateRole).where(
         PrivateRole.account_id == account.id, PrivateRole.creation_key == key,
-    ))).one()
-    if row.version == 1 and row.profile != profile:
-        raise ApiError(409, "idempotency_conflict", "该请求编号已用于其他角色资料。")
-    await db.commit()
-    return snapshot(row)
+    ))
+    if prior and prior.profile == payload.model_dump():
+        return snapshot(prior)
+    raise ApiError(410, "private_role_retired", "私有角色创建已停用，可以回看历史对话。")
 
 
 @router.put("/{role_id}")
@@ -59,15 +53,9 @@ async def update_private_role(
     role_id: UUID, payload: PrivateRoleProfile, db: DbSession, account: Member, version: int | None = None
 ) -> PrivateRoleSnapshot:
     row = await owned_role(role_id, db, account, lock=True)
-    profile = payload.model_dump()
-    if row.profile != profile:
-        if version is not None and row.version != version:
-            raise ApiError(409, "private_role_version_changed", "此角色已有更新。请重新读取角色后再保存。")
-        row.profile = profile
-        row.version += 1
-        row.updated_at = utc_now()
-    await db.commit()
-    return snapshot(row)
+    if row.profile == payload.model_dump():
+        return snapshot(row)
+    raise ApiError(410, "private_role_retired", "私有角色编辑已停用，可以回看历史对话。")
 
 
 @router.delete("/{role_id}", status_code=204)

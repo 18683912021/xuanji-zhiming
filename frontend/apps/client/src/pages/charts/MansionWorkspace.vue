@@ -1,53 +1,60 @@
 <script setup lang="ts">
 import InterpretationPanel from '../../features/divination/InterpretationPanel.vue'
 import { mansionGuide } from '../../features/charts/chartInterpretation'
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import DateField from '../../components/DateField.vue'
+import CopyButton from '../../components/CopyButton.vue'
 import DetailDialog from '../../components/DetailDialog.vue'
 import MansionDetail from '../../features/charts/MansionDetail.vue'
 import NavLink from '../../components/NavLink.vue'
-import SelectField from '../../components/SelectField.vue'
 import BirthProfilePicker from '../../features/account/BirthProfilePicker.vue'
 import ProfileRequired from '../../features/account/ProfileRequired.vue'
-import { birthTimezoneLabel } from '../../features/account/birth'
+import { BEIJING_TIME_ZONE, birthTimezoneLabel } from '../../features/account/birth'
 import { openChartProfileEditor } from '../../features/account/profileFlow'
 import { defaultProfile, refreshBirthProfiles, savedProfiles } from '../../features/account/state'
-import { dateInZone, validZone, zoneOptions } from '../../features/calendar/astronomy'
+import { dateInZone, validZone } from '../../features/calendar/astronomy'
 import { supportedCalendarDate } from '../../features/calendar/calendar'
-import { mansionBasis, mansionForDate, mansionGroupNotes, mansionGroups, mansionPair, mansionRule, mansions, type Mansion, type MansionDay } from '../../features/charts/mansions'
+import { mansionForDate, mansionGroupNotes, mansionGroups, mansionMethodBasis, mansionMethodLabel, mansionRelation, mansions, sukuyoRelationSource, type Mansion, type MansionDay, type MansionMethod } from '../../features/charts/mansions'
 import { apiMessage, identity, live, restoreIdentity } from '../../shared/api'
 import { destination, type Query } from '../../shared/navigation'
 import { dateKey, offsetDate, parseDate } from '../../shared/storage'
 
-const props = defineProps<{ query: Query }>()
+const props = defineProps<{ query: Query; currentScroll: () => number }>()
 let groupArt = '/static/h5/mansions/mansion-four.webp'
 // #ifdef MP-WEIXIN
 groupArt = '/pages/charts/static/mansion-four.webp'
 // #endif
 const modes = [
-  { id: 'day', label: '值日星宿' }, { id: 'atlas', label: '星宿图鉴' },
-  { id: 'natal', label: '本命星宿' }, { id: 'pair', label: '双人主题' },
+  { id: 'natal', label: '本命星宿' }, { id: 'day', label: '值日星宿' }, { id: 'pair', label: '星宿关系' },
 ] as const
-const mode = ref<(typeof modes)[number]['id']>(modes.find(item => item.id === props.query.mode)?.id || 'day')
+type Mode = (typeof modes)[number]['id'] | 'atlas'
+const mode = ref<Mode>(props.query.mode === 'atlas' ? 'atlas' : modes.find(item => item.id === props.query.mode)?.id || 'day')
+const positions: Partial<Record<Mode, number>> = {}
+const method = ref<MansionMethod>(props.query.mansionMethod === 'daily28' ? 'daily28' : 'sukuyo27')
+const reverse = ref(props.query.direction === 'reverse')
 const initialZone = props.query.timezone || props.query.tz
-const zone = ref(validZone(initialZone) ? initialZone : 'Asia/Shanghai')
+const zone = ref(validZone(initialZone) ? initialZone : BEIJING_TIME_ZONE)
 const routeDate = supportedCalendarDate(props.query.date) ? props.query.date : ''
-const explicitDate = ref(mode.value === 'day' ? routeDate : '')
-const birthday = ref(mode.value === 'natal' ? routeDate : '')
+const explicitDate = ref(mode.value === 'natal' && !props.query.from ? '' : routeDate)
+const birthday = ref(props.query.birthDate || (mode.value === 'natal' && !props.query.from ? routeDate : ''))
 const manual = ref(Boolean(birthday.value && !props.query.id))
 const now = ref(new Date())
 const date = computed(() => explicitDate.value || dateInZone(zone.value, now.value))
 const daily = computed(() => mansionForDate(date.value))
-const choices = computed(() => zoneOptions.some(item => item.value === zone.value) ? zoneOptions
-  : [...zoneOptions, { value: zone.value, label: zone.value }])
 const firstId = ref(props.query.id || '')
 const secondId = ref(props.query.second || '')
 const first = computed(() => savedProfiles.value.find(item => item.id === firstId.value))
 const secondOptions = computed(() => savedProfiles.value.filter(item => item.id !== firstId.value))
 const second = computed(() => secondOptions.value.find(item => item.id === secondId.value))
-const natal = computed(() => mansionForDate(mode.value === 'natal' && manual.value ? birthday.value : first.value?.date || ''))
-const other = computed(() => mansionForDate(second.value?.date || ''))
-const pair = computed(() => natal.value && other.value ? mansionPair(natal.value.mansion, other.value.mansion) : undefined)
+const natal = computed(() => mansionForDate(mode.value === 'natal' && manual.value ? birthday.value : first.value?.date || '', method.value))
+const other = computed(() => mansionForDate(second.value?.date || '', method.value))
+const fromPerson = computed(() => reverse.value ? second.value : first.value)
+const toPerson = computed(() => reverse.value ? first.value : second.value)
+const fromDay = computed(() => reverse.value ? other.value : natal.value)
+const toDay = computed(() => reverse.value ? natal.value : other.value)
+const pair = computed(() => fromDay.value && toDay.value ? mansionRelation(fromDay.value, toDay.value) : undefined)
+const direction = computed(() => fromPerson.value?.name + ' → ' + toPerson.value?.name)
+const atlasReturn = ref<Exclude<Mode, 'atlas'>>('day')
 const selectedGroup = ref('')
 const atlasGroups = ['east', 'south', 'west', 'north'].map(id => mansionGroups.find(item => item.id === id)!)
 const visibleGroups = computed(() => atlasGroups.filter(item => !selectedGroup.value || item.id === selectedGroup.value))
@@ -71,7 +78,6 @@ async function loadProfiles() {
     if (revision !== loadRevision) return
     if (!firstId.value) firstId.value = defaultProfile.value?.id || ''
     if (secondId.value === firstId.value) secondId.value = ''
-    if (!secondId.value && secondOptions.value.length === 1) secondId.value = secondOptions.value[0]!.id
   } catch (cause) { if (revision === loadRevision) error.value = apiMessage(cause) }
   finally { if (revision === loadRevision) loading.value = false }
 }
@@ -97,10 +103,10 @@ function chooseDate(value: string) {
 
 function monthDate(offset: number) {
   const current = parseDate(date.value)
-  const month = new Date(current.getFullYear(), current.getMonth() + offset, 1)
-  const end = new Date(month.getFullYear(), month.getMonth() + 1, 0)
-  month.setDate(Math.min(current.getDate(), end.getDate()))
-  return dateKey(month)
+  const month = new Date(Date.UTC(current.getUTCFullYear(), current.getUTCMonth() + offset, 1))
+  const end = new Date(Date.UTC(month.getUTCFullYear(), month.getUTCMonth() + 1, 0))
+  month.setUTCDate(Math.min(current.getUTCDate(), end.getUTCDate()))
+  return month.toISOString().slice(0, 10)
 }
 function inspect(mansion: Mansion, context = '二十八星宿图鉴', facts?: MansionDay, timezone = '') {
   detailContext.value = context
@@ -117,10 +123,21 @@ function today() {
   explicitDate.value = ''
 }
 
-function chooseMode(value: (typeof modes)[number]['id']) {
+async function chooseMode(value: Mode) {
+  if (value === mode.value) return
+  positions[mode.value] = props.currentScroll()
+  if (value === 'atlas' && mode.value !== 'atlas') atlasReturn.value = mode.value
   mode.value = value
-  if (value === 'pair' && secondId.value === firstId.value) secondId.value = ''
+  await nextTick()
+  uni.pageScrollTo({ scrollTop: positions[value] || 0, duration: 0 })
 }
+
+function swapPeople() {
+  const previous = firstId.value
+  firstId.value = secondId.value
+  secondId.value = previous
+}
+
 
 function selectFirst(id: string) {
   firstId.value = id
@@ -129,7 +146,9 @@ function selectFirst(id: string) {
 
 function addProfile(slot: 'first' | 'second') {
   void openChartProfileEditor(destination('charts', 'mansion', {
-    id: firstId.value, second: secondId.value, mode: mode.value, date: manual.value ? birthday.value : undefined,
+    ...props.query, id: firstId.value, second: secondId.value, mode: mode.value,
+    date: explicitDate.value || undefined, timezone: zone.value, birthDate: manual.value ? birthday.value : undefined,
+    mansionMethod: method.value, direction: reverse.value ? 'reverse' : 'forward',
   }), slot, id => {
     if (slot === 'first') { selectFirst(id); manual.value = false }
     else secondId.value = id
@@ -151,19 +170,18 @@ function addProfile(slot: 'first' | 'second') {
         <text class="field-label">值日 · {{ daily.date }} · {{ zone }}</text>
         <text class="mansion-name">{{ daily.mansion.id }}宿</text>
         <text class="gold">{{ daily.mansion.label }} · {{ daily.mansion.groupName }}</text>
+        <text>{{ mansionMethodLabel(daily.method) }} · {{ mansionGroupNotes[daily.mansion.group].direction }}方</text>
         <text>{{ mansionGroupNotes[daily.mansion.group].meaning }}</text>
         <text class="mansion-observation">{{ mansionGroupNotes[daily.mansion.group].observation }}</text>
-        <InterpretationPanel :document="mansionGuide('day',daily,zone)" button-only label="核对当天怎样查得这一宿" />
         <view class="actions">
           <button class="btn primary mansion-detail" role="button" tabindex="0" @tap="inspectDay(daily, '值日星宿', zone)"
             @keydown.enter.prevent="inspectDay(daily, '值日星宿', zone)">查看值日依据</button>
-          <NavLink class="link" :to="destination('today', 'calendar', { date, timezone: zone })">查看当天日历</NavLink>
+          <NavLink class="link" :to="destination('today', query.calendarView || 'calendar', { date, timezone: zone })">查看当天日历</NavLink>
         </view>
       </view>
       <view class="panel stack mansion-inputs">
         <view class="mansion-dates">
           <DateField :model-value="date" label="公历日期" start="1901-01-01" end="2099-12-31" @update:model-value="chooseDate" />
-          <SelectField v-model="zone" label="值日时区" :options="choices" />
         </view>
         <view class="actions">
           <button class="btn" :disabled="date <= '1901-01-01'" @tap="chooseDate(offsetDate(date, -1))">前一日</button>
@@ -178,6 +196,7 @@ function addProfile(slot: 'first' | 'second') {
     </view>
 
     <view v-else-if="mode === 'atlas'" class="stack">
+      <button class="link" @tap="chooseMode(atlasReturn)">返回原星宿页签</button>
       <view class="chips" aria-label="四象筛选">
         <button class="chip" :class="{ selected: !selectedGroup }" :aria-pressed="!selectedGroup" role="button" tabindex="0"
           @tap="selectedGroup = ''" @keydown.enter.prevent="selectedGroup = ''">全部四象</button>
@@ -204,13 +223,13 @@ function addProfile(slot: 'first' | 'second') {
       </view>
     </view>
 
-    <view v-else class="mansion-layout">
+    <view v-else class="mansion-layout" :class="{ 'pair-layout': mode === 'pair' }">
       <view v-if="mode === 'natal' && natal" class="panel reading-panel stack mansion-result" :class="natal.mansion.group">
         <text class="field-label">本命 · {{ manual ? '临时查询' : first?.name }} · {{ natal.date }}</text>
         <text class="mansion-name">{{ natal.mansion.id }}宿</text>
         <text class="gold">{{ natal.mansion.label }} · {{ natal.mansion.groupName }}</text>
+        <text>{{ mansionMethodLabel(natal.method) }} · {{ mansionGroupNotes[natal.mansion.group].direction }}方 · 宿序第 {{ natal.order }}</text>
         <text>{{ mansionGroupNotes[natal.mansion.group].meaning }}</text>
-        <InterpretationPanel :document="mansionGuide('natal',natal,manual ? '' : first?.timezone)" button-only label="按这个生日深入看" />
         <view class="actions">
           <button class="btn primary mansion-detail" role="button" tabindex="0" @tap="inspectDay(natal, '本命星宿', manual ? '' : first?.timezone)"
             @keydown.enter.prevent="inspectDay(natal, '本命星宿', manual ? '' : first?.timezone)">查看生日映射</button>
@@ -218,9 +237,10 @@ function addProfile(slot: 'first' | 'second') {
       </view>
       <view v-else-if="mode === 'pair' && natal && other && pair && first && second" class="panel reading-panel stack mansion-result mansion-pair">
         <text class="field-label">双人星宿 · {{ first.name }} 与 {{ second.name }}</text>
-        <text class="panel-head">{{ pair.label }}</text>
+        <text class="pair-direction gold">{{ direction }} · {{ pair.direction }}</text>
+        <text class="panel-head pair-label">{{ pair.label }}</text>
+        <text>{{ mansionMethodLabel(method) }} · 顺数 {{ pair.distance }} 步</text>
         <text class="mansion-observation">{{ pair.prompt }}</text>
-        <InterpretationPanel :document="mansionGuide('pair',natal,first?.timezone,other)" button-only label="按两份生日对照星宿" />
         <view class="pair-mansions">
           <button class="atlas-entry mansion-detail" :class="natal.mansion.group" role="button" tabindex="0"
             @tap="inspectDay(natal, first.name + ' · 本命星宿', first.timezone)"
@@ -234,11 +254,17 @@ function addProfile(slot: 'first' | 'second') {
           </button>
         </view>
         <view class="actions">
-          <button class="btn primary" aria-haspopup="dialog" @tap="pairEvidence = true">查看双人依据</button>
+          <button class="btn" @tap="reverse = !reverse">反看方向</button>
+          <button class="btn" @tap="swapPeople">交换甲乙</button>
+          <button class="btn primary" aria-haspopup="dialog" @tap="pairEvidence = true">查看关系词条</button>
         </view>
       </view>
 
       <view class="panel stack mansion-inputs">
+        <view class="chips" aria-label="取宿规则">
+          <button class="chip" :aria-pressed="method === 'sukuyo27'" :class="{ selected: method === 'sukuyo27' }" @tap="method = 'sukuyo27'">二十七宿生日法</button>
+          <button class="chip" :aria-pressed="method === 'daily28'" :class="{ selected: method === 'daily28' }" @tap="method = 'daily28'">二十八宿值日</button>
+        </view>
         <view v-if="mode === 'natal'" class="chips">
           <button class="chip" :class="{ selected: !manual }" :aria-pressed="!manual" @tap="manual = false">使用出生档案</button>
           <button class="chip" :class="{ selected: manual }" :aria-pressed="manual" @tap="manual = true">手输公历生日</button>
@@ -253,6 +279,7 @@ function addProfile(slot: 'first' | 'second') {
             label="第二份出生档案" :show-manage="false" />
           <text v-if="savedProfiles.length && !first && !loading" class="muted">请选择当前账号的出生档案。</text>
           <text v-else-if="mode === 'pair' && !second && savedProfiles.length >= 2" class="muted">请选择另一份出生档案。</text>
+          <button v-if="mode === 'pair' && first && savedProfiles.length >= 2" class="link" @tap="addProfile('second')">新增第二份出生档案</button>
           <ProfileRequired v-if="!loading && !error && savedProfiles.length < (mode === 'pair' ? 2 : 1)"
             :pair="mode === 'pair'" :add="() => addProfile(first ? 'second' : 'first')" />
         </template>
@@ -260,17 +287,56 @@ function addProfile(slot: 'first' | 'second') {
       </view>
     </view>
 
+    <view v-if="(mode === 'day' && daily) || (mode === 'natal' && natal) || (mode === 'pair' && pair)" class="panel stack mansion-end">
+      <template v-if="mode === 'day' && daily">
+        <text class="panel-head">值日换宿依据</text>
+        <text>农历{{ daily.lunar }} · 日支{{ daily.branch }} · {{ daily.weekday }}</text>
+        <text>{{ mansionMethodBasis(daily.method) }}时区用于确定当地日期。已选日期按该日查表。</text>
+        <InterpretationPanel :document="mansionGuide('day',daily,zone)" button-only label="核对当天怎样查得这一宿" />
+        <button class="btn" @tap="chooseMode('atlas')">浏览二十八宿图鉴</button>
+      </template>
+      <template v-else-if="mode === 'natal' && natal">
+        <text class="panel-head">生日取宿依据</text>
+        <text>{{ natal.date }} · {{ manual ? '出生当地日期' : birthTimezoneLabel(first?.timezone || '') }} · 农历{{ natal.lunar }}</text>
+        <text v-if="natal.fullMoon">本月望宿为{{ natal.fullMoon }}宿，农历{{ natal.lunarDay }}日得{{ natal.mansion.id }}宿。</text>
+        <text>{{ mansionMethodBasis(natal.method) }}出生时刻可留空。</text>
+        <InterpretationPanel :document="mansionGuide('natal',natal,manual ? '' : first?.timezone)" button-only label="按这个生日深入看" />
+        <button class="btn" @tap="chooseMode('pair')">查看更多星宿关系</button>
+      </template>
+      <template v-else-if="mode === 'pair' && pair && fromDay && toDay">
+        <text class="panel-head">关系由来</text>
+        <text>{{ direction }} · {{ pair.evidence }}</text>
+        <text>{{ mansionMethodBasis(method) }}</text>
+        <InterpretationPanel :document="mansionGuide('pair',fromDay,fromPerson?.timezone,toDay)" button-only label="按两份生日对照星宿" />
+        <button class="btn" aria-haspopup="dialog" @tap="pairEvidence = true">展开关系由来</button>
+      </template>
+    </view>
+
     <MansionDetail v-if="detail" :mansion="detail" :artwork="groupArt" :context="detailContext" :facts="detailFacts" :timezone="detailZone"
       @close="detail = undefined" />
-    <DetailDialog v-if="pairEvidence && natal && other && pair && first && second" title="双人星宿依据" return-label="返回双人结果" @close="pairEvidence = false">
-      <view class="stack">
-        <text>{{ pair.evidence }}</text>
-        <text>{{ first.name }} · {{ natal.date }} · {{ birthTimezoneLabel(first.timezone) }}</text>
-        <text class="muted small">农历{{ natal.lunar }} · 日支{{ natal.branch }} · {{ natal.weekday }} → {{ natal.mansion.label }}</text>
-        <text>{{ second.name }} · {{ other.date }} · {{ birthTimezoneLabel(second.timezone) }}</text>
-        <text class="muted small">农历{{ other.lunar }} · 日支{{ other.branch }} · {{ other.weekday }} → {{ other.mansion.label }}</text>
-        <text class="gold small">{{ mansionRule }} · {{ mansionBasis }}</text>
-        <text class="muted small">宿名、四象和七曜取传统历法编目。相处问题为编辑提问。</text>
+    <DetailDialog v-if="pairEvidence && fromDay && toDay && pair && fromPerson && toPerson" :title="pair.label" category="星宿关系"
+      return-label="返回原方向" start-expanded @close="pairEvidence = false">
+      <view class="stack mansion-relation-detail">
+        <view class="actions relation-symbols" aria-hidden="true">
+          <text class="mansion-mark">{{ fromDay.mansion.id }}</text><text>→</text><text class="mansion-mark">{{ toDay.mansion.id }}</text>
+        </view>
+        <text class="gold">{{ direction }} · {{ pair.direction }}</text>
+        <text>{{ pair.prompt }}</text>
+        <text class="panel-head">由来</text>
+        <text>{{ pair.evidence }} 宿序由 {{ fromDay.order }} 到 {{ toDay.order }}。</text>
+        <text>{{ fromPerson.name }} · {{ fromDay.date }} · {{ birthTimezoneLabel(fromPerson.timezone) }} · 农历{{ fromDay.lunar }}</text>
+        <text>{{ toPerson.name }} · {{ toDay.date }} · {{ birthTimezoneLabel(toPerson.timezone) }} · 农历{{ toDay.lunar }}</text>
+        <text class="gold small">{{ mansionMethodLabel(method) }}</text>
+        <text class="muted small">{{ mansionMethodBasis(method) }}相处问题为编辑提问。</text>
+        <template v-if="method === 'sukuyo27'">
+          <!-- #ifdef H5 -->
+          <a class="link" :href="sukuyoRelationSource" target="_blank" rel="noopener noreferrer">查《宿曜经》三九秘宿品</a>
+          <!-- #endif -->
+          <!-- #ifdef MP-WEIXIN -->
+          <CopyButton :value="sukuyoRelationSource" label="复制《宿曜经》三九秘宿品出处" />
+          <!-- #endif -->
+        </template>
+        <text v-else class="small muted">按二十八宿四象和配日七曜比较，见值日星宿出处。</text>
       </view>
     </DetailDialog>
   </view>
@@ -280,6 +346,7 @@ function addProfile(slot: 'first' | 'second') {
 .mansion { gap: 16px; --mansion-ink: #ecd6a9; }
 .mansion-layout { display: grid; grid-template-columns: minmax(0,1.2fr) minmax(0,.8fr); align-items: start; gap: 14px; }
 .mansion-result { background: #251931f2; gap: 7px; }
+.mansion-end { max-width: 780px; width: 100%; box-sizing: border-box; }
 .mansion-inputs:only-child { grid-column: 1 / -1; }
 .mansion-dates { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
 .mansion-observation { line-height: 1.5; }
@@ -307,9 +374,11 @@ function addProfile(slot: 'first' | 'second') {
   border: 1px solid currentColor; border-radius: 50%; color: var(--mansion-ink); font: 17px/1 var(--font-title, serif); }
 .pair-mansions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 @media (max-width: 900px) { .mansion-list { grid-template-columns: repeat(3, minmax(0,1fr)); } }
+@media (max-width: 767px) { .mansion-layout { grid-template-columns:minmax(0,1fr); } }
 @media (max-width: 650px) {
   .mansion-layout, .atlas-grid { grid-template-columns: 1fr; }
-  .mansion-tabs { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 6px; }
+  .pair-layout .mansion-inputs { order: -1; }
+  .mansion-tabs { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px; }
   .mansion-tabs .chip { min-height: 44px; margin: 0; padding-inline: 3px; white-space: nowrap; }
 }
 </style>

@@ -4,7 +4,7 @@ let previousHeaderTab: number | undefined
 </script>
 
 <script setup lang="ts">
-import { computed, onActivated, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import SceneImage from './SceneImage.vue'
 import AppIcon from './AppIcon.vue'
 import NavLink from './NavLink.vue'
@@ -13,12 +13,15 @@ import ActionConfirmation from './ActionConfirmation.vue'
 import { resumeAccountRefresh } from '../features/account/authFlow'
 import { account } from '../features/account/state'
 import { refreshSocialStats, socialStats } from '../features/social/remote'
-import { back, destination, type Destination, type Section } from '../shared/navigation'
+import { back, destination, fourTabs, primaryDestination, primarySection, primaryTabs as tabs, type Destination, type Section } from '../shared/navigation'
 import { useReducedMotion } from '../shared/reducedMotion'
-import { useVisibleViewport } from '../shared/visibleViewport'
+import { useVisibleViewport, wechatTextSize } from '../shared/visibleViewport'
 
 const props = withDefaults(defineProps<{
   section: Section
+  navSection?: Section
+  primaryChart?: boolean
+  pinnedActions?: boolean
   title?: string
   headingScene?: 'paper' | 'room'
   subtitle?: string
@@ -34,32 +37,26 @@ const menuOpen = ref(false)
 const hasMessageNotice = computed(() => !!socialStats.value?.enabled && Object.values(socialStats.value.unread).some(Boolean))
 watch(menuOpen, opened => { if (opened) void refreshSocialStats().catch(() => undefined) })
 const reducedMotion = useReducedMotion()
-const hasPreviousPage = ref(false)
+const textSize = wechatTextSize()
 const { top, height, keyboard } = useVisibleViewport(() => !!props.conversation)
 const shellStyle = computed(() => ({
+  '--reader-unit': textSize,
   '--status-padding': statusPadding,
+  '--capsule-end-padding': capsulePadding,
   '--conversation-top': top.value + 'px',
   '--conversation-height': height.value ? height.value + 'px' : undefined,
 }))
 const returnLabel = computed(() => {
-  if (hasPreviousPage.value) return '返回上一页'
-  return props.backLabel || '返回' + (tabs.find(item => item.section === active.value)?.title || '首页')
+  return props.backLabel || '返回' + (tabs.find(item => item.section === (props.backTo?.section || active.value))?.title || '上一页')
 })
 
 function returnToPreviousPage() {
   if (props.backAction) return props.backAction()
-  void back(props.backTo || destination(fallback[props.section] || props.section))
+  void back(props.backTo || primaryDestination(primarySection(props.section)))
 }
 watch(() => props.entering, (entering) => {
   if (!entering) menuOpen.value = false
 })
-const tabs = [
-  { section: 'home', title: '首页', icon: 'home' },
-  { section: 'explore', title: '探索', icon: 'explore' },
-  { section: 'today', title: '今日', icon: 'today' },
-  { section: 'ai', title: 'AI 对话', icon: 'ai' },
-  { section: 'account', title: '我的', icon: 'user' },
-] as const
 let statusPadding = '0px'
 let capsulePadding: string | undefined
 // #ifdef MP-WEIXIN
@@ -71,20 +68,12 @@ if (capsule.top > 0 && capsule.left > 0) {
   capsulePadding = Math.max(0, windowWidth - capsule.left + 8 - 16) + 'px'
 }
 // #endif
-const fallback: Partial<Record<Section, Section>> = {
-  charts: 'explore',
-  divination: 'explore',
-  social: 'account',
-  commerce: 'account',
-}
-const active = computed(() => fallback[props.section] || props.section)
+const active = computed(() => primarySection(fourTabs && props.navSection ? props.navSection : props.section))
 const activeTabIndex = computed(() => tabs.findIndex((item) => item.section === active.value))
 const startingTabIndex = previousHeaderTab ?? activeTabIndex.value
 onMounted(() => {
   previousHeaderTab = activeTabIndex.value
-  hasPreviousPage.value = getCurrentPages().length > 1
 })
-onActivated(() => { hasPreviousPage.value = getCurrentPages().length > 1 })
 
 const sectionArtwork: Record<Section, string> = {
   home: 'home',
@@ -100,7 +89,7 @@ const sectionArtwork: Record<Section, string> = {
 </script>
 
 <template>
-  <view class="app-shell" :class="{ 'home-shell': section === 'home', 'has-page-backdrop': !!$slots.backdrop, 'has-page-return': detail, 'conversation-shell': conversation, 'keyboard-open': conversation && keyboard }" :style="shellStyle">
+  <view class="app-shell" :class="{ 'home-shell': section === 'home', 'has-page-backdrop': !!$slots.backdrop, 'has-page-return': detail, 'primary-chart-shell': primaryChart, 'has-action-dock': pinnedActions, 'conversation-shell': conversation, 'keyboard-open': conversation && keyboard }" :style="shellStyle">
     <view class="site-header brand-bar">
       <view class="header-inner" :style="{ paddingRight: capsulePadding }">
         <NavLink class="brand" aria-label="玄机知命首页" :to="destination('home')" mode="reLaunch">
@@ -124,8 +113,9 @@ const sectionArtwork: Record<Section, string> = {
               class="desktop-tab"
               :class="{ active: item.section === active }"
               :aria-current="item.section === active ? 'page' : undefined"
-              :to="destination(item.section)"
-              mode="reLaunch"
+              :label="item.title"
+              :to="primaryDestination(item.section)"
+              mode="tab"
             >
               {{ item.title }}
             </NavLink>
@@ -158,8 +148,9 @@ const sectionArtwork: Record<Section, string> = {
           class="drawer-link"
           :class="{ active: item.section === active }"
           :aria-current="item.section === active ? 'page' : undefined"
-          :to="destination(item.section)"
-          mode="reLaunch"
+          :label="item.title"
+          :to="primaryDestination(item.section)"
+          mode="tab"
         >
           <AppIcon :name="item.icon" /> <text>{{ item.title }}</text>
         </NavLink>
@@ -175,20 +166,21 @@ const sectionArtwork: Record<Section, string> = {
     <view class="shell-content">
       <view v-if="detail || title" class="shell-heading content-width">
         <view v-if="detail" class="page-return-row">
-          <button hover-class="brand-return-press" class="page-return" role="button" tabindex="0"
+          <button hover-class="brand-return-press" class="page-return" role="button" tabindex="0" :aria-label="returnLabel"
             @keydown.enter.prevent="returnToPreviousPage" @keydown.space.prevent="returnToPreviousPage" @tap="returnToPreviousPage">
             <view class="page-return-mark" aria-hidden="true" />
-            <text>{{ returnLabel }}</text>
+            <text class="page-return-label">{{ returnLabel }}</text>
           </button>
         </view>
         <view v-if="title" class="page-heading" :class="{'illustrated-heading': headingScene}">
           <view v-if="headingScene" class="heading-art" aria-hidden="true"><SceneImage :scene="headingScene" /></view>
           <view class="heading-text">
-            <text class="page-title" role="heading" aria-level="1">{{ title }}</text>
+            <text class="page-title" :title="title" role="heading" aria-level="1">{{ title }}</text>
             <text v-if="subtitle" class="muted heading-copy">{{ subtitle }}</text>
           </view>
           <AppIcon :name="sectionArtwork[section]" class="page-ornament" />
         </view>
+        <view v-if="$slots['detail-actions']" class="shell-detail-actions"><slot name="detail-actions" /></view>
       </view>
       <slot />
       <view class="site-footer content-width">
@@ -201,9 +193,11 @@ const sectionArtwork: Record<Section, string> = {
         v-for="item in tabs"
         :key="item.section"
         class="mobile-tab"
-        :class="{ active: item.section === section || item.section === fallback[section] }"
-        :to="destination(item.section)"
-        mode="reLaunch"
+        :class="{ active: item.section === active }"
+        :aria-current="item.section === active ? 'page' : undefined"
+        :label="item.title"
+        :to="primaryDestination(item.section)"
+        mode="tab"
       >
         <AppIcon :name="item.icon" class="tab-icon" /><text>{{ item.title }}</text>
       </NavLink>
@@ -216,4 +210,6 @@ const sectionArtwork: Record<Section, string> = {
 .illustrated-heading { position:relative; isolation:isolate; overflow:hidden; }
 .heading-art { position:absolute; inset:0; z-index:-1; opacity:.54; background:#21172b; }
 .heading-art::after { content:''; position:absolute; inset:0; background:linear-gradient(90deg,#1c1426e8,#1c142630); }
+ .shell-detail-actions { display:none; }
+@media (max-width:767px) { .shell-detail-actions { display:flex; flex:none; } }
 </style>

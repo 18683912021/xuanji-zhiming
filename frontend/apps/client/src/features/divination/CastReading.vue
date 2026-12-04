@@ -18,6 +18,11 @@ const props = defineProps<{ reading: Reading; questionAtSide?: boolean }>()
 const expanded = ref(false)
 const liuyao = computed(() => props.reading.liuyao ||
   (props.reading.kind === 'liuyao' && props.reading.lines ? basicLiuyao(props.reading.lines) : undefined))
+const castTime = computed(() => {
+  const time = liuyao.value?.analysis?.time
+  const local = time?.local || props.reading.snapshot?.configuration.cast_time
+  return local ? local.slice(0, 19).replace('T', ' ') : undefined
+})
 const movingNames = computed(() => liuyao.value?.moving.map(position => yaoNames[position - 1]).filter(Boolean).join('、'))
 const dice = computed(() => props.reading.dice ? diceFaces(props.reading.dice) : [])
 const titles: Record<string, string> = { liuyao: '六爻卦象', dice: '本次星骰', oracle: '本次签文', book: '答案之书' }
@@ -29,6 +34,7 @@ const deepLabels: Record<string, string> = { liuyao: '看爻位与我的问题�
   <ResultCardFrame :title="title" :date="displayDate(reading.date) + (reading.online ? '' : ' · 本机记录')" full>
     <view v-if="liuyao" class="stack">
       <text class="cast-result-name">本卦 {{ liuyao.hexagram }}<text v-if="liuyao.changedHexagram"> · 变卦 {{ liuyao.changedHexagram }}</text></text>
+      <text v-if="castTime" class="muted small">起卦时间 · {{ castTime }} · {{ liuyao.analysis?.time.timezone || reading.snapshot?.configuration.timezone }}</text>
       <text class="gold">{{ movingNames ? '动爻 · ' + movingNames : '静卦 · 无动爻' }}</text>
     </view>
     <DiceBoard v-else-if="reading.dice" :result="reading.dice" />
@@ -50,7 +56,7 @@ const deepLabels: Record<string, string> = { liuyao: '看爻位与我的问题�
       {{ expanded ? '收起依据' : liuyao ? '展开六爻与纳甲依据' : '查看三面解读' }}
     </button>
     <view v-if="expanded && liuyao" class="stack">
-      <text class="muted small">{{ castMethodLabel(liuyao) }} · 由初爻到上爻录入</text>
+      <text class="muted small">{{ castMethodLabel(liuyao) }} · 由初爻到上爻录入 · {{ reading.version }}</text>
       <LiuyaoBoard :lines="liuyao.lines" :coins="liuyao.coins" :result="liuyao" />
       <LiuyaoEvidence v-if="liuyao.analysis" :chart="liuyao.analysis" :coins="liuyao.coins" expanded />
       <text v-else class="muted small">当前记录保留本卦、变卦和动爻。服务端新卦可查纳甲与排盘口径。</text>

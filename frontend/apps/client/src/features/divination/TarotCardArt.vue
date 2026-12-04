@@ -1,19 +1,41 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { cards, tarotImage } from './tarot'
+// #ifdef MP-WEIXIN
+import { useMiniArtwork } from '../../shared/miniArtwork'
+// #endif
 
 defineOptions({ options: { virtualHost: true } })
 
 const props = defineProps<{ index?: number; reversed?: boolean; lazy?: boolean; decorative?: boolean; localDeck?: boolean }>()
 const emit = defineEmits<{ ready: [] }>()
-const src = computed(() => tarotImage(props.index, props.localDeck))
+const originalSrc = computed(() => tarotImage(props.index, props.localDeck))
+let src = originalSrc
+// #ifdef MP-WEIXIN
+const tryLocalDeck = ref(false)
+const useLocalDeck = computed(() => !props.localDeck && props.index !== undefined && (tryLocalDeck.value || !originalSrc.value))
+const localArt = useMiniArtwork(() => useLocalDeck.value ? tarotImage(props.index, true) : '')
+src = computed(() => useLocalDeck.value ? localArt.value : originalSrc.value)
+// #endif
 const label = computed(() => props.index === undefined
   ? '塔罗牌背'
   : (cards[props.index]?.[0] || '塔罗牌面') + ' · ' + (props.reversed ? '逆位' : '正位'))
 const failed = ref(false)
-watch(src, () => { failed.value = false })
+watch(() => [props.index, props.localDeck], () => {
+  failed.value = false
+  // #ifdef MP-WEIXIN
+  tryLocalDeck.value = false
+  // #endif
+})
 
 function imageFailed() {
+  // #ifdef MP-WEIXIN
+  if (!props.localDeck && !useLocalDeck.value && props.index !== undefined && cards[props.index]) {
+    tryLocalDeck.value = true
+    emit('ready')
+    return
+  }
+  // #endif
   failed.value = true
   emit('ready')
 }
@@ -24,6 +46,7 @@ function imageFailed() {
     <!-- #ifdef H5 -->
     <img
       v-if="src && !failed"
+      :key="src"
       class="tarot-card-image" :class="{ 'is-reversed': reversed }"
       :src="src" :loading="lazy ? 'lazy' : 'eager'" decoding="async"
       alt="" aria-hidden="true" @load="emit('ready')" @error="imageFailed"
@@ -32,6 +55,7 @@ function imageFailed() {
     <!-- #ifdef MP-WEIXIN -->
     <image
       v-if="src && !failed"
+      :key="src"
       class="tarot-card-image"
       :class="{ 'is-reversed': reversed }"
       :src="src"

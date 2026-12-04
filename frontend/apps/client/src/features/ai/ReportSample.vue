@@ -7,7 +7,8 @@ import { displayDate } from '../../shared/storage'
 import ReportChapters from './ReportChapters.vue'
 import type { loadReportExample } from './reports'
 
-const props = defineProps<{ example: Awaited<ReturnType<typeof loadReportExample>>; participation?: string }>()
+const props = defineProps<{ example: Awaited<ReturnType<typeof loadReportExample>>; participation?: string; generationLink?: boolean }>()
+const emit = defineEmits<{ conditions: [] }>()
 const expanded = ref(false)
 const evidenceOpen = ref(false)
 const opening = computed(() => props.example.sections[0])
@@ -19,7 +20,8 @@ const chapters = computed(() => props.example.sections.slice(1).filter(part => p
 <template>
   <view class="stack report-sample">
     <view class="panel reading-panel stack sample-opening">
-      <text class="section-title">公开样例</text>
+      <text class="section-title">公开样章</text>
+      <text v-if="example.source.template_version" class="muted small">样章版本 V{{ example.source.template_version }}</text>
       <text v-if="example.source.reading_day" class="muted small">日签日期 · {{ displayDate(example.source.reading_day) }}</text>
       <text v-if="opening" class="panel-head">{{ opening.title }}</text>
       <text class="sample-copy">{{ opening?.content || example.source.summary }}</text>
@@ -39,7 +41,8 @@ const chapters = computed(() => props.example.sections.slice(1).filter(part => p
       </view>
       <text v-if="participation" class="muted small">{{ participation }}</text>
     </view>
-    <ReportChapters v-if="expanded" :sections="chapters" :version="example.source.version" />
+    <ReportChapters v-if="expanded" :sections="chapters" :version="example.source.version" expand-all />
+    <button v-if="expanded && generationLink" class="link sample-control" @tap="emit('conditions')">查看生成条件</button>
     <DetailDialog v-if="evidenceOpen && opening" :title="opening.title" category="公开样例依据" return-label="返回样例"
       @close="evidenceOpen = false">
       <view class="stack">

@@ -71,7 +71,7 @@ class PostOut(BaseModel):
     id: UUID
     author: ProfileCard
     body: str
-    status: Literal["published", "withdrawn", "removed"]
+    status: Literal["pending", "published", "withdrawn", "removed"]
     created_at: datetime
     updated_at: datetime
     owner: bool

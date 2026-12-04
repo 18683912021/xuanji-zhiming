@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import CopyButton from '../../components/CopyButton.vue'
-import { computed, getCurrentInstance, nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue'
+import { computed, getCurrentInstance, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { isFavorited, toggleFavorite } from '../../features/account/favorites'
 import InterpretationPanel from '../../features/divination/InterpretationPanel.vue'
 import { atlasInterpretation } from '../../features/divination/privateInterpretation'
 import DetailDialog from '../../components/DetailDialog.vue'
 import NavLink from '../../components/NavLink.vue'
 import { destination } from '../../shared/navigation'
 import { cultureAtlas, type AtlasKind } from '../../features/divination/cultureCatalog'
+import { usePublishedCopy } from '../../features/catalog/contentOps'
 import type { LocalPhoto } from './photoInput'
 // #ifdef H5
 import { browserPhoto, selectBrowserPhoto, takeBrowserPhoto } from './photoInput'
@@ -17,11 +19,14 @@ import faceArt from './static/culture/face.webp'
 import { miniPhoto, releaseMiniPhoto } from './photoInput'
 // #endif
 
-const props = defineProps<{ kind: AtlasKind; entry?: string }>()
+const props = defineProps<{ kind: AtlasKind; entry?: string; from?: string; topic?: string }>()
 const atlas = computed(() => cultureAtlas[props.kind])
+const copy = usePublishedCopy('atlas', computed(() => [props.kind]))
+const published = computed(() => copy.value[props.kind]?.content)
 const selectedId = ref(props.entry || '')
 const selected = computed(() => atlas.value.entries.find(item => item.id === selectedId.value) || atlas.value.entries[0])
 const detailId = ref(atlas.value.entries.some(entry => entry.id === props.entry) ? props.entry : '')
+const atlasImageFailed = ref(false)
 const art = computed(() => {
   // #ifdef H5
   return props.kind === 'palm' ? palmArt : faceArt
@@ -31,7 +36,9 @@ const art = computed(() => {
   // #endif
 })
 const other = computed(() => props.kind === 'palm' ? 'face' : 'palm')
+watch(art, () => { atlasImageFailed.value = false })
 const photo = shallowRef<LocalPhoto>()
+const confirmed = ref(false)
 const checkOpen = ref(props.entry === 'photo')
 const busy = ref(false)
 const status = ref('')
@@ -64,6 +71,13 @@ const visibleMarks = computed(() => atlas.value.entries.flatMap(entry => {
   const { x, y } = rotatePoint(point, rotation.value)
   return [{ ...entry, style: { left: x + '%', top: y + '%' } }]
 }))
+
+const favoriteTarget = computed(() => destination('divination', props.kind, { entry: selected.value?.id, from: 'favorites' }))
+function saveEntry() {
+  const item = selected.value
+  if (item) void toggleFavorite({ id: 'catalog:atlas:' + props.kind + ':' + item.id,
+    title: atlas.value.title + ' · ' + item.term, to: favoriteTarget.value })
+}
 
 function openPart(id: string) {
   selectedId.value = id
@@ -98,6 +112,7 @@ function placeMark(event: Event) {
 function discard() {
   photo.value?.release()
   photo.value = undefined
+  confirmed.value = false
   rotation.value = 0
   marks.value = {}
   marking.value = false
@@ -108,7 +123,7 @@ function discard() {
 function removePhoto() {
   cancelPhotoWork()
   discard()
-  status.value = '本机预览已清除。'
+  status.value = '已撤回照片，本机预览和标记已清除。'
 }
 
 async function inspectPhoto(token: number, load: () => Promise<LocalPhoto>) {
@@ -121,7 +136,7 @@ async function inspectPhoto(token: number, load: () => Promise<LocalPhoto>) {
     discard()
     photo.value = item
     sample.value = false
-    status.value = '检查完成。照片仅用于本机画面检查。'
+    status.value = '已生成本机预览，确认照片后可查看画面质量。'
   } catch (cause) {
     if (alive && token === generation) status.value = cause instanceof Error ? cause.message : '无法检查这张照片，请重新选择。'
   } finally {
@@ -341,15 +356,21 @@ onMounted(() => {
 <template>
   <view class="content-width stack culture-atlas">
     <view class="atlas-heading">
-      <text class="muted">{{ atlas.description }}</text>
-      <nav-link class="btn" :to="destination('divination', other)" mode="redirect">{{ cultureAtlas[other].title }}</nav-link>
+      <text v-if="published" class="panel-head">{{ published.title }}</text>
+      <text class="muted">{{ published?.text || atlas.description }}</text>
+      <text v-if="published" class="small muted">{{ [published.source, published.asset_version].filter(Boolean).join(' · ') }}</text>
+      <nav-link class="btn" :to="destination('divination', other, { from, topic })" mode="redirect">{{ cultureAtlas[other].title }}</nav-link>
     </view>
     <view class="atlas-grid">
       <view class="panel stack atlas-visual">
         <view class="atlas-map">
-          <image class="atlas-art" :src="art" mode="aspectFit" role="img" :alt="atlas.subject + '位置示意'"
-            :aria-label="atlas.subject + '位置示意，下方可按部位名称查看'" lazy-load />
-          <button v-for="(entry, index) in atlas.entries" :key="entry.id" class="atlas-marker"
+          <image v-if="!atlasImageFailed" :key="art" class="atlas-art" :src="art" mode="aspectFit" role="img"
+            :aria-label="atlas.subject + '位置示意，下方可按部位名称查看'" lazy-load @error="atlasImageFailed = true" />
+          <view v-else class="atlas-unavailable" role="status">
+            <text>{{ atlas.subject }}位置图暂时无法加载，可按部位名称查看。</text>
+            <button class="btn" @tap="atlasImageFailed = false">重新加载位置图</button>
+          </view>
+          <button v-for="(entry, index) in atlasImageFailed ? [] : atlas.entries" :key="entry.id" class="atlas-marker"
             :class="{ selected: selected?.id === entry.id }" :style="{ left: entry.x + '%', top: entry.y + '%' }"
             :aria-label="entry.name" :aria-pressed="selected?.id === entry.id" aria-haspopup="dialog"
             @tap="openPart(entry.id)" @keydown.enter.prevent="openPart(entry.id)" @keydown.space.prevent="openPart(entry.id)">
@@ -377,6 +398,7 @@ onMounted(() => {
         <text class="atlas-term">{{ selected.term }}</text>
         <text>{{ selected.place }}</text>
         <text class="muted">{{ selected.detail }}</text>
+        <button class="btn atlas-favorite" :aria-pressed="isFavorited(favoriteTarget)" @tap="saveEntry">{{ isFavorited(favoriteTarget) ? '取消收藏条目' : '收藏图鉴条目' }}</button>
         <InterpretationPanel :document="atlasInterpretation(kind, selected.id)" button-only label="对照部位与出处" />
         <!-- #ifdef H5 -->
         <a class="link" :href="selected.source.url" target="_blank" rel="noopener noreferrer">{{ selected.source.title }}</a>
@@ -411,6 +433,7 @@ onMounted(() => {
           <button class="btn" :aria-expanded="sample" @tap="sample = !sample">{{ sample ? '收起构图示例' : '查看构图示例' }}</button>
         </view>
       </view>
+      <button v-if="selected" class="link photo-read-entry" @tap="openPart(selected.id)">读公开图鉴 · {{ selected.term }}</button>
       <text v-if="status" class="notice photo-status" role="status">{{ status }}</text>
       <view v-if="sample" class="photo-grid photo-example">
         <view class="photo-frame">
@@ -445,11 +468,15 @@ onMounted(() => {
             <button v-if="selected" class="btn" :aria-pressed="marking" @tap="marking = !marking">{{ marking ? '取消标记' : '标记' + selected.name }}</button>
             <button class="link" @tap="zoomOpen = true">放大照片</button>
             <button class="btn" @tap="rotation = (rotation + 90) % 360">顺时针旋转</button>
-            <button class="link" @tap="removePhoto">删除临时照片</button>
+            <button class="link photo-withdraw" @tap="removePhoto">撤回照片</button>
           </view>
           <text v-if="marking && selected" class="muted small" role="status">请点照片上你要标记「{{ selected.name }}」的位置。</text>
         </view>
-        <view class="stack photo-quality">
+        <view v-if="!confirmed" class="stack">
+          <text class="panel-head">本机照片预览</text>
+          <button class="btn primary photo-confirm" @tap="confirmed = true; status = ''">确认使用这张照片</button>
+        </view>
+        <view v-else class="stack photo-quality">
           <text class="panel-head">本次照片 · 画面检查</text>
           <text class="muted small">依据画面的明暗、边缘细节和留白给出提示。</text>
           <view class="quality-row"><text class="gold">光照</text><text>{{ photo.quality.light }}</text></view>
@@ -488,8 +515,13 @@ onMounted(() => {
 .atlas-reading { align-content:start; }
 .atlas-map { position:relative; width:min(100%,400px); aspect-ratio:1; overflow:hidden; background:#1b1226; border-radius:9px; }
 .atlas-art { display:block; width:100%; height:100%; }
+.atlas-unavailable { height:100%; display:grid; place-content:center; justify-items:center; gap:10px; padding:16px; color:var(--muted); text-align:center; }
 .atlas-marker { margin:0; padding:0; position:absolute; z-index:1; transform:translate(-50%,-50%); width:36px; height:36px; border-radius:100%; display:grid; place-items:center; background:transparent; }
 .atlas-marker::after { border:0; }
+.atlas-marker:focus-visible { z-index:2; outline:2px solid #e6c27d; outline-offset:-1px; }
+@media (min-width:1024px) {
+  .atlas-marker { width:40px; height:40px; }
+}
 .atlas-dot { width:13px; height:13px; background:#422b4a; border:2px solid #f6d487; border-radius:100%; box-shadow:0 1px 6px #100b1c; }
 .atlas-marker.selected .atlas-dot { background:#ffe0a0; outline:2px solid #231629; }
 .atlas-part { min-height:46px; text-align:left; margin:0; gap:8px; background:transparent; color:inherit; border-radius:0; }

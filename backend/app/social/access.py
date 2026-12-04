@@ -1,4 +1,4 @@
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import delete, or_, select
 from sqlalchemy.dialects.mysql import insert
@@ -46,8 +46,17 @@ async def pair_paused(db: DbSession, first: UUID, second: UUID, *, locked: bool 
     return await db.scalar(query.with_for_update() if locked else query) is not None
 
 
-async def apply_block(db: DbSession, owner: UUID, peer: UUID):
-    stmt = insert(CommunityRelation).values(actor_id=owner, target_id=peer, kind="block")
+async def block_target(db: DbSession, owner: UUID, identifier: UUID) -> UUID:
+    mapped = await db.scalar(select(CommunityRelation.target_id).where(
+        CommunityRelation.actor_id == owner, CommunityRelation.kind == "block", CommunityRelation.block_alias == identifier,
+    ))
+    return mapped or identifier
+
+
+async def apply_block(db: DbSession, owner: UUID, peer: UUID, *, anonymous=False):
+    stmt = insert(CommunityRelation).values(
+        actor_id=owner, target_id=peer, kind="block", block_alias=uuid4() if anonymous else None,
+    )
     await db.execute(stmt.on_duplicate_key_update(kind=CommunityRelation.kind))
     await db.execute(delete(CommunityRelation).where(CommunityRelation.kind == "follow", either_direction(owner, peer)))
     await revoke_pair(db, owner, peer, clear_both=True)

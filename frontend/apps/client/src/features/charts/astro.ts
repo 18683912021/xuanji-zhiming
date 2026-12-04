@@ -40,6 +40,7 @@ export interface NatalResult {
 
 export interface NatalBasis {
   chart: NatalResult
+  profileId?: string
   id?: string
   input?: object
   sample?: boolean

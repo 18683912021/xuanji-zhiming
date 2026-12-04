@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { beijingStamp } from '../../shared/beijingTime'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AppIcon from '../../components/AppIcon.vue'
 import DateField from '../../components/DateField.vue'
@@ -7,11 +8,13 @@ import { accountStore, ApiError, apiMessage, identity, live, restoreIdentity } f
 import { confirmAction, destination, go, type Query } from '../../shared/navigation'
 import { dateKey, makeId } from '../../shared/storage'
 import { useVisibleViewport } from '../../shared/visibleViewport'
+import { usePageAnchor } from '../../shared/listViewport'
+import { focusAccountLink } from './returnFocus'
 import { fetchReading, readings } from '../divination/records'
 import { holdLoginDraft, takeLoginDraft } from './authFlow'
 import { account, deleteJournal, fetchJournalDay, journal, searchJournal, storeJournal, type JournalEntry } from './state'
 
-const props = defineProps<{ view: string; query: Query }>()
+const props = defineProps<{ view: string; query: Query; appearance?: number }>()
 const editing = computed(() => props.view === 'journal-edit')
 const { keyboardBottom } = useVisibleViewport(() => editing.value)
 const entry = ref<JournalEntry>()
@@ -34,6 +37,10 @@ const sourceId = ref('')
 const detached = ref(false)
 const restored = ref(false)
 const source = computed(() => readings.state.value.find(item => item.id === sourceId.value))
+const sourceTarget = computed(() => destination('account', 'result', {
+  id: sourceId.value, from: 'journal', journalDay: date.value, journalView: props.view,
+}))
+const scrollToLink = usePageAnchor()
 const proposed = computed(() => readings.state.value.find(item => item.id === props.query.source))
 const drafts = new Map<string, { title: string; content: string; source: string; detached: boolean }>()
 let revision = 0
@@ -127,9 +134,23 @@ onMounted(async () => {
     drafts.set(draft.date, { title: draft.title, content: draft.text, source: props.query.source || '', detached: false })
   }
   await loadDay()
+  if (props.query.anchor === 'reading' && source.value) {
+    const id = 'journal-origin-' + date.value
+    scrollToLink('#' + id, 112)
+    void focusAccountLink(id)
+  }
   if (live && props.query.source !== sourceId.value && props.query.source) await fetchReading(props.query.source).catch(() => undefined)
 })
 
+let leavingForReading = false
+function rememberSource() { leavingForReading = true }
+watch(() => props.appearance, () => {
+  if (leavingForReading) {
+    leavingForReading = false
+    void focusAccountLink('journal-origin-' + date.value)
+  }
+  if (props.view === 'journal' && highlight.value) void focusAccountLink('journal-row-' + highlight.value)
+})
 watch(keyword, () => {
   results.value = []
   more.value = false
@@ -232,7 +253,7 @@ function chooseSource(id: string) {
         <text v-if="loading" class="muted" role="status">正在读取日记…</text>
         <text v-else-if="!results.length && !error" class="muted">{{ keyword ? '没有符合条件的日记。' : '还没有日记。每个日期可以写一篇私人记录。' }}</text>
         <NavLink v-for="item in results" :key="item.id" class="row-link journal-row" :class="{ highlighted: highlight === item.id }"
-          :to="destination('account', 'journal-entry', { id: item.id })" @tap="remember(item.id)" @click="remember(item.id)">
+          :id="'journal-row-' + item.id" :to="destination('account', 'journal-entry', { id: item.id })" @tap="remember(item.id)" @click="remember(item.id)">
           <text>{{ item.title }}</text><text class="muted small">{{ item.date }} · {{ item.content.slice(0, 72) }}</text>
         </NavLink>
         <button v-if="more" class="btn" :disabled="loading" @tap="loadList(results[results.length - 1]?.date)">查看更多</button>
@@ -250,7 +271,7 @@ function chooseSource(id: string) {
       </button>
       <view><text class="field-label">标题（可选）</text><input v-model="title" class="field" maxlength="120" placeholder="给记录起个名字" /></view>
       <view v-if="sourceId || (entry?.orphanedSource && !detached)" class="row">
-        <NavLink v-if="source?.online || (!live && source)" class="link" :to="destination('account', 'result', { id: source?.id })">关联体验 · {{ source?.title }}</NavLink>
+        <NavLink v-if="source?.online || (!live && source)" class="link" :id="'journal-origin-' + date" :to="sourceTarget" @click="rememberSource" @tap="rememberSource">关联体验 · {{ source?.title }}</NavLink>
         <text v-else>{{ source ? '这份本机体验无法关联到在线日记' : '原关联体验已不可用' }}</text>
         <button class="link" @tap="chooseSource('')">移除关联</button>
       </view>
@@ -259,9 +280,9 @@ function chooseSource(id: string) {
     <view v-else-if="entry" class="panel stack journal-sheet">
       <AppIcon name="note" class="journal-mark" />
       <text class="panel-head">{{ entry.title }}</text>
-      <text class="muted">{{ entry.date }} · 私人记录 · 更新于 {{ entry.updated.slice(0, 10) }}</text>
+      <text class="muted">{{ entry.date }} · 私人记录 · 更新于 {{ beijingStamp(entry.updated, true).slice(0, 10) }}</text>
       <text class="journal-body">{{ entry.content }}</text>
-      <NavLink v-if="source" class="link" :to="destination('account', 'result', { id: source.id })">关联体验 · {{ source.title }}</NavLink>
+      <NavLink v-if="source" class="link" :id="'journal-origin-' + date" :to="sourceTarget" @click="rememberSource" @tap="rememberSource">关联体验 · {{ source.title }}</NavLink>
       <text v-else-if="sourceId || entry.orphanedSource" class="muted small">原关联体验已不可用。</text>
       <view class="actions">
         <NavLink class="btn primary" :to="destination('account', 'journal-edit', { id: entry.id })">编辑日记</NavLink>

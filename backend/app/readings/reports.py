@@ -15,7 +15,7 @@ from sqlalchemy.dialects.mysql import insert
 from app.accounts.auth import Member
 from app.accounts.models import Account
 from app.agent.evidence import evidence_excerpt
-from app.benefits.quota import lock_account, reserve, settle
+from app.benefits.quota import entry_for, lock_account, reserve, settle
 from app.core.db import DbSession, utc_now
 from app.core.errors import ApiError
 from app.core.participation import eligible_accounts
@@ -44,18 +44,21 @@ from app.readings.report_topics import (
 from app.readings.router import RequestKey
 from app.readings.shares import TITLES, summary
 from app.readings.snapshots import make_snapshot
+from app.readings.ziwei import VERSION as ZIWEI_VERSION
+from app.readings.ziwei import build_ziwei
 
 router = APIRouter(prefix="/reports", tags=["基础报告"])
 logger = logging.getLogger(__name__)
 type Template = Literal[
-    "bazi", "match-bazi", "astro", "tarot", "liuyao", "review",
+    "bazi", "match-bazi", "astro", "ziwei", "tarot", "liuyao", "review",
     "love-style", "career-direction", "social-boundary", "choice-clarity", "self-pattern", "today-focus",
 ]
-VERSION = "3"
+VERSION = "4"
 LABELS = {
     "bazi": ("四柱与五行报告", "八字"),
     "match-bazi": ("八字合盘报告", "八字"),
     "astro": ("本命星盘报告", "占星"),
+    "ziwei": ("紫微命盘与运限报告", "紫微"),
     "tarot": ("塔罗牌阵报告", "塔罗"),
     "liuyao": ("六爻卦象报告", "六爻"),
     "review": ("近期自我观察报告", "通用"),
@@ -64,6 +67,7 @@ REQUIREMENTS = {
     "bazi": ("单人八字记录", "四柱、五行与交运资料", "charts", "bazi"),
     "match-bazi": ("双人或多人八字合盘", "成员命盘与关系依据", "charts", "bazi"),
     "astro": ("西洋本命盘记录", "行星、宫位与相位，或出生日期区间", "charts", "astro"),
+    "ziwei": ("含准确出生时刻的紫微命盘快照", "按保存的命宫、身宫、十二宫与运限读盘。", "charts", "ziwei"),
     "tarot": ("塔罗占卜或每日塔罗记录", "牌位、正逆位和对应牌义", "divination", "tarot"),
     "liuyao": ("六爻问事记录", "本卦、动变、纳甲与用神线索", "divination", "liuyao"),
     "review": ("任意已保存的体验记录", "回看记录、备注和下一步", "account", "history"),
@@ -72,6 +76,7 @@ NEXT_ACTION = {
     "bazi": "选一条已确认的柱位或五行观察，用最近的一件事对照，记下吻合和有出入的地方。",
     "match-bazi": "各举一次需要配合的经历，先商量一件能在下次合作时试的小改变。",
     "astro": "挑一个已确认的星体位置，写下它让你想到的一次真实经历。",
+    "ziwei": "从保存的命宫或大限中选一项，回看同一阶段实际发生的变化。",
     "tarot": "选一个牌位，把它的提示改写成今天能试的一小步。",
     "liuyao": "选一个与原问题有关、今天就能核实的条件，约一个时间回看。",
     "review": "选一个自己可以观察或记录的变化，给它一个明确的回看时间。",
@@ -82,6 +87,7 @@ class ReportRequest(BaseModel):
     reading_id: UUID
     template: Template
     template_version: Annotated[str, Field(max_length=16)] | None = None
+    reuse_existing: bool = False
 
 
 class EvidenceItem(BaseModel):
@@ -146,8 +152,52 @@ class ReportParticipation(BaseModel):
     feedback: dict[Template, FeedbackCount]
 
 
+def ziwei_sections(data: dict) -> list[dict]:
+    if not data.get("palaces") or not data.get("period"):
+        return []
+    palaces = data["palaces"]
+    soul = palaces[data["soul_palace"]]
+    body = palaces[data["body_palace"]]
+
+    def palace_fact(palace: dict) -> dict:
+        name = palace["name"] if palace["name"].endswith("宫") else palace["name"] + "宫"
+        stars = "、".join(star["name"] for star in palace["major"]) or "本宫无主星"
+        return fact(name, f"{palace['stem']}{palace['branch']}位 · {stars}", f"/palaces/{palace['index']}/branch")
+
+    period = data["period"]
+    rules_used = data.get("rules", {})
+    decade = period.get("decadal") or {}
+    decade_range = decade.get("age_range")
+    layer = f"保存的农历 {period['year']} 年，虚岁 {period['nominal_age']}。"
+    period_facts = [fact("排盘所存农历年", str(period["year"]), "/period/year")]
+    if decade_range:
+        ages = "–".join(map(str, decade_range)) + " 虚岁"
+        layer += "此年落在 " + ages + " 的大限。"
+        period_facts.append(fact("所处大限", ages, "/period/decadal/age_range"))
+    else:
+        layer += "这份快照未确认该年的大限。"
+    boundary = "按晚子时换日" if rules_used.get("day_boundary") == "late_zi" else "按当地零点换日"
+    leap = "闰月十五日后按下月" if rules_used.get("leap_policy") == "split_after_15" else "闰月沿用本月"
+    palace_facts = [palace_fact(palace) for palace in palaces]
+    return [
+        {"title": "命宫、身宫与五行局",
+         "content": f"命宫在{soul['branch']}位，身宫在{body['branch']}位，属于{data['element']}。先核对所存宫位，再到十二宫读星。",
+         "evidence": [palace_fact(soul), palace_fact(body), fact("五行局", data["element"], "/element")]},
+        {"title": "十二宫主星",
+         "content": "\n".join(f"{item['label']} · {item['excerpt']}" for item in palace_facts),
+         "evidence": palace_facts},
+        {"title": "所选运限和排盘口径",
+         "content": layer + f"此盘{boundary}，{leap}。流年按农历正月初一切换。",
+         "evidence": period_facts + [
+             fact("换日", boundary, "/rules/day_boundary"), fact("闰月", leap, "/rules/leap_policy"),
+         ]},
+    ]
+
+
 def base_sections(template: Template, reading: Reading) -> list[dict]:
     data = reading.result
+    if template == "ziwei":
+        return ziwei_sections(data)
     if reading.kind == "bazi-study" and template in ("bazi", "match-bazi"):
         insights = [("", item, f"/cards/{index}") for index, item in enumerate(data["cards"])]
         for index, segment in enumerate(data["segments"]):
@@ -390,6 +440,7 @@ def describe(template: Template) -> dict:
         "requires": requires, "description": description, "section": section, "view": view,
         "source_kind": source_kind, "topic": topic.topic if topic else None,
         "base_available": True, "quota": "成功生成计 1 次报告额度",
+        "delivery": "提交后开始整理，保存成功即可阅读。",
     }
 
 
@@ -398,12 +449,20 @@ def source_meta(reading: Reading, template: Template) -> dict:
     next_action = topic.action if topic else NEXT_ACTION.get(template)
     if template == "tarot":
         next_action = reading.result.get("action") or next_action
+    snapshot = reading.snapshot or {}
+    inputs = reading.request_data or {}
+    config = snapshot.get("configuration") or {}
+    subject = inputs.get("profile_name") or config.get("profile_name")
+    if not subject and reading.kind == "bazi-study":
+        subject = "、".join(member["name"] for member in reading.result["members"])
     return {
         "kind": reading.kind, "title": TITLES[reading.kind], "summary": (reading.snapshot or {}).get("summary") or summary(reading),
         "version": reading.rules_version, "template_version": VERSION,
         "reading_id": str(reading.id) if reading.id else None,
         "reading_created_at": reading.created_at.isoformat() if reading.created_at else None,
-        "reading_day": (reading.request_data or {}).get("date") if reading.kind == "daily" else None,
+        "reading_day": inputs.get("date") if reading.kind == "daily" else None,
+        "object": subject,
+        "input_source": snapshot.get("input_source"),
         "topic": topic.topic if topic else None,
         "next_action": next_action,
     }
@@ -443,6 +502,10 @@ def sample_reading(template: Template) -> Reading:
     if template == "astro":
         result = build_astro(AstroInput(birth=birth, longitude=116.41, latitude=39.90))
         return Reading(kind="astro", result=result, rules_version=NATAL_VERSION)
+    if template == "ziwei":
+        result = build_ziwei(birth, "female", "midnight", "split_after_15", datetime(2026, 6, 15).date())
+        return Reading(kind="ziwei", result=result, rules_version=ZIWEI_VERSION,
+                       request_data={"birth": birth.model_dump(mode="json"), "profile_id": None})
     first = build_bazi(birth, gender="female")
     if template == "bazi":
         return Reading(kind="bazi", result=first, rules_version=BAZI_VERSION)
@@ -457,20 +520,22 @@ def sample_reading(template: Template) -> Reading:
 def templates(request: Request) -> list[dict]:
     available = request.app.state.agent is not None
     return [
-        {**describe(template), "ai_available": available, "sample_summary": topic_sample_summary(template)}
+        {**describe(template), "ai_available": available,
+         "sample_summary": parts[0]["content"], "chapters": [part["title"] for part in parts]}
         for template in (*TOPIC_REPORTS, *LABELS)
+        for parts in (public_sample_sections(template),)
     ]
 
 
 @lru_cache(maxsize=len(LABELS) + len(TOPIC_REPORTS))
-def topic_sample_summary(template: Template) -> str:
-    return render_report(template, example_reading(template))[0]["content"]
+def public_sample_sections(template: Template) -> list[dict]:
+    return render_report(template, example_reading(template))
 
 
 @router.get("/templates/{template}/example")
 def example(template: Template) -> dict:
     reading = example_reading(template)
-    return {"source": source_meta(reading, template), "sections": render_report(template, reading)}
+    return {"source": source_meta(reading, template), "sections": public_sample_sections(template)}
 
 
 @router.get("/participation")
@@ -511,21 +576,46 @@ def replay(item: ReadingReport, payload: ReportRequest) -> ReportOut:
     return ReportOut.model_validate(item)
 
 
+def matching_reports(owner: UUID, reading: UUID, template: Template):
+    return select(ReadingReport).where(
+        ReadingReport.account_id == owner, ReadingReport.reading_id == reading,
+        ReadingReport.template == template,
+    ).order_by(ReadingReport.created_at.desc(), ReadingReport.id.desc())
+
+
+async def matching_current(db: DbSession, owner: UUID, payload: ReportRequest, version: str):
+    return await db.scalar(matching_reports(owner, payload.reading_id, payload.template).where(
+        ReadingReport.source["template_version"].as_string() == version,
+    ).limit(1).with_for_update())
+
+
+@router.get("/matching")
+async def list_matching(
+    reading_id: UUID, template: Template, db: DbSession, account: Member,
+) -> list[ReportOut]:
+    rows = await db.scalars(matching_reports(account.id, reading_id, template).limit(20))
+    return [ReportOut.model_validate(row) for row in rows]
+
+
 @router.post("")
-async def generate(
-    payload: ReportRequest, key: RequestKey, db: DbSession, account: Member
-) -> ReportOut:
-    await lock_account(db, account.id)
-    query = select(ReadingReport).where(
-        ReadingReport.account_id == account.id, ReadingReport.request_key == key
-    )
-    if item := await db.scalar(query):
+async def generate(payload: ReportRequest, key: RequestKey, db: DbSession, account: Member) -> ReportOut:
+    owner = account.id
+    await lock_account(db, owner)
+    query = select(ReadingReport).where(ReadingReport.account_id == owner, ReadingReport.request_key == key)
+    if item := await db.scalar(query.with_for_update()):
         return replay(item, payload)
-    if payload.template_version is not None and payload.template_version != VERSION:
+    version = VERSION
+    if payload.template_version is not None and payload.template_version != version:
         raise ApiError(409, "report_template_changed", "模板已更新，请返回目录刷新后重试。")
-    reading = await db.scalar(select(Reading).where(
-        Reading.id == payload.reading_id, Reading.account_id == account.id,
-    ).with_for_update(read=True))
+    operation = "report:" + key
+    if payload.reuse_existing:
+        previous_attempt = await entry_for(db, owner, "report", operation)
+        if previous_attempt and previous_attempt.state == "consumed":
+            raise ApiError(410, "quota_already_delivered", "这次请求已交付。可回看原结果，或发起一次新请求。")
+        if item := await matching_current(db, owner, payload, version):
+            return ReportOut.model_validate(item)
+    source = select(Reading).where(Reading.id == payload.reading_id, Reading.account_id == owner)
+    reading = await db.scalar(source.with_for_update(read=True))
     if reading is None:
         raise ApiError(404, "reading_not_found", "体验记录不存在。")
     source_template = reading.kind
@@ -538,36 +628,49 @@ async def generate(
                   else (topic.source_kind if topic else payload.template) == source_template)
     if payload.template != "review" and not compatible:
         raise ApiError(422, "incompatible_report", "所选资料与报告模板不匹配。")
-    if payload.template == "review" and not reading.saved:
-        raise ApiError(422, "report_source_unsaved", "请先保存这条体验，再生成回顾报告。")
+    if (payload.template == "review" or payload.reuse_existing) and not reading.saved:
+        raise ApiError(422, "report_source_unsaved", "请先保存这条体验，再生成报告。")
     now, attempt = utc_now(), uuid4()
-    operation = "report:" + key
-    await reserve(db, account.id, "report", operation, "report_base", attempt, now + timedelta(seconds=30), now=now)
-    spec = describe(payload.template)
-    sections = render_report(payload.template, reading)
-    if not sections:
-        raise ApiError(422, "report_source_incomplete", "此资料缺少生成报告所需的内容。")
-    statement = (
-        insert(ReadingReport)
-        .values(
-            account_id=account.id,
-            reading_id=reading.id,
-            request_key=key,
-            template=payload.template,
-            title=spec["name"],
-            category=spec["category"],
-            sections=sections,
-            source=source_meta(reading, payload.template),
+    await reserve(db, owner, "report", operation, "report_base", attempt, now + timedelta(seconds=30), now=now)
+    if payload.reuse_existing:
+        await db.commit()
+
+    try:
+        sections = await asyncio.to_thread(render_report, payload.template, reading)
+        if not sections:
+            raise ApiError(422, "report_source_incomplete", "此资料缺少生成报告所需的内容。")
+        spec = describe(payload.template)
+        metadata = source_meta(reading, payload.template)
+        await lock_account(db, owner)
+        if payload.reuse_existing and (item := await matching_current(db, owner, payload, version)):
+            await settle(db, owner, "report", operation, attempt, delivered=False, outcome="report_reused")
+            result = ReportOut.model_validate(item)
+            await db.commit()
+            return result
+        if await db.scalar(source.with_only_columns(Reading.id).with_for_update(read=True)) is None:
+            raise ApiError(404, "reading_not_found", "原始记录已删除。")
+        if not await settle(db, owner, "report", operation, attempt, delivered=True):
+            raise ApiError(503, "report_timeout", "本次报告未能保存，请稍后重试。")
+        item = ReadingReport(
+            account_id=owner, reading_id=reading.id, request_key=key, template=payload.template,
+            title=spec["name"], category=spec["category"], sections=sections, source=metadata,
         )
-        .on_duplicate_key_update(id=ReadingReport.id)
-    )
-    await db.execute(statement)
-    item = (await db.scalars(query.with_for_update())).one()
-    result = replay(item, payload)
-    if not await settle(db, account.id, "report", operation, attempt, delivered=True):
-        raise ApiError(503, "report_timeout", "本次报告未能保存，请稍后重试。")
-    await db.commit()
-    return result
+        db.add(item)
+        await db.flush()
+        result = ReportOut.model_validate(item)
+        await db.commit()
+        return result
+    except (Exception, asyncio.CancelledError) as cause:
+        await db.rollback()
+        if payload.reuse_existing:
+            await lock_account(db, owner)
+            code = cause.code if isinstance(cause, ApiError) else "report_generation_failed"
+            await settle(db, owner, "report", operation, attempt, delivered=False, outcome=code)
+            await db.commit()
+        if isinstance(cause, (ApiError, asyncio.CancelledError)):
+            raise
+        logger.exception("Unable to generate report %s", payload.template)
+        raise ApiError(503, "report_generation_failed", "本次报告生成失败，暂占额度已释放，可沿用原请求重试。") from cause
 
 
 @router.get("")

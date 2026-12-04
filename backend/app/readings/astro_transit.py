@@ -27,6 +27,7 @@ EXACT_DEGREES = 0.00003
 
 
 class TransitInput(BaseModel):
+    source_transit_id: UUID | None = None
     natal_id: UUID | None = None
     natal_input: AstroInput | None = None
     sample_natal: bool = False
@@ -45,20 +46,20 @@ class TransitInput(BaseModel):
         assert self.local is not None
         candidates = local_candidates(self.local, zone)
         if not candidates:
-            raise ValueError("所选时刻落在夏令时跳过的区间，请改选其他时刻。")
+            raise ApiError(422, "transit_skipped_time", "所选时刻落在夏令时跳过的区间，请改选其他时刻。")
         if len(candidates) > 1 and self.fold is None:
-            raise ValueError("该当地时刻出现两次，请明确选择第一次或第二次。")
+            raise ApiError(422, "transit_repeated_time", "该当地时刻出现两次，请选择第一次出现或第二次出现。")
         return next((item for item in candidates if item.fold == self.fold), candidates[0])
 
     @model_validator(mode="after")
     def validate_time(self):
-        if sum((self.natal_id is not None, self.natal_input is not None, self.sample_natal)) > 1:
+        if sum((self.source_transit_id is not None, self.natal_id is not None, self.natal_input is not None, self.sample_natal)) > 1:
             raise ValueError("请只选一份行运所对应的本命盘。")
         if (self.instant is None) == (self.local is None):
             raise ValueError("请指定一个 UTC 瞬间或当地日期与时间。")
         local = self.moment()
         if not 1901 <= local.year <= 2099 or (local + timedelta(days=self.days)).year > 2099:
-            raise ValueError("行运查询范围为 1901 至 2099 年。")
+            raise ApiError(422, "transit_outside_range", "行运查询范围为 1901 至 2099 年，请调整日期或搜索天数。")
         return self
 
 

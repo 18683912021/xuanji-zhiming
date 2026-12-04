@@ -2,6 +2,7 @@ import { shallowRef, watch } from 'vue'
 import { api, identity, live } from '../../shared/api'
 
 type QuotaKind = 'ai' | 'report'
+type QuotaStatus = 'available' | 'all_reserved' | 'exhausted'
 interface Quota {
   limit: number
   used: number
@@ -14,6 +15,7 @@ export interface Benefits {
   server_time: string
   reset_at: string
   quotas: Record<QuotaKind, Quota>
+  quota_states?: Record<QuotaKind, QuotaStatus>
   balance: number
   ai_available: boolean
   payment_enabled: boolean
@@ -35,6 +37,7 @@ export interface QuotaEntry {
   day: string
   reason: string
   state: 'reserved' | 'consumed' | 'released'
+  outcome_code?: string | null
   outcome: string | null
   accepted_at: string
   updated_at: string
@@ -88,11 +91,17 @@ export function refreshBenefits() {
   void loadBenefits().catch(() => undefined)
 }
 
+export function quotaStatus(summary: Benefits | undefined, kind: QuotaKind): QuotaStatus | undefined {
+  if (!summary) return
+  const { remaining, used, limit } = summary.quotas[kind]
+  return summary.quota_states?.[kind] || (remaining ? 'available' : used >= limit ? 'exhausted' : 'all_reserved')
+}
+
 export const benefitPageSize = 20
-export const fetchQuotaEntries = (offset: number, kind = '') =>
-  api<QuotaEntry[]>(root + '/usage?offset=' + offset + '&limit=' + benefitPageSize + (kind ? '&kind=' + kind : ''))
-export const fetchStarEntries = (offset: number) =>
-  api<StarEntry[]>(root + '/stars?offset=' + offset + '&limit=' + benefitPageSize)
+export const fetchQuotaEntries = (offset: number, kind = '', limit = benefitPageSize + 1) =>
+  api<QuotaEntry[]>(root + '/usage?offset=' + offset + '&limit=' + limit + (kind ? '&kind=' + kind : ''))
+export const fetchStarEntries = (offset: number, limit = benefitPageSize + 1) =>
+  api<StarEntry[]>(root + '/stars?offset=' + offset + '&limit=' + limit)
 
 export function beijingTime(value: string | null | undefined) {
   if (!value) return ''

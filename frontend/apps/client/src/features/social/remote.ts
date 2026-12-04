@@ -13,6 +13,7 @@ export interface ChatMessage {
 }
 export interface InboxNotice {
   id: string; title: string; summary: string; target_kind: string; target_id: string; unread: boolean; created_at: string
+  actor?: ChatPeer; following?: boolean; target_available?: boolean; preview?: string
 }
 export interface ShareChoice { id: string; title: string; summary: string; expires_at: string }
 export type ChatDraft = { client_id: string; text?: string; share_id?: string }
@@ -50,9 +51,12 @@ const roomPath = (id: string) => prefix + '/rooms/' + encodeURIComponent(id)
 function cursorQuery(cursor?: InboxCursor) {
   return cursor ? '&before_at=' + encodeURIComponent(cursor.at) + '&before_id=' + encodeURIComponent(cursor.id) : ''
 }
-export const listRooms = (unread = false, cursor?: InboxCursor) =>
-  api<{ items: ChatRoom[]; next?: InboxCursor | null }>(prefix + '/rooms?unread=' + unread + cursorQuery(cursor))
-export const openRoom = (value: { username: string } | { peer_id: string }) =>
+function anchorQuery(anchor?: string) {
+  return anchor ? '&anchor=' + encodeURIComponent(anchor) : ''
+}
+export const listRooms = (unread = false, cursor?: InboxCursor, anchor?: string) =>
+  api<{ items: ChatRoom[]; next?: InboxCursor | null }>(prefix + '/rooms?unread=' + unread + cursorQuery(cursor) + anchorQuery(anchor))
+export const openRoom = (value: { username: string } | { peer_id: string; via?: 'matching' }) =>
   api<ChatRoom>(prefix + '/rooms', { method: 'POST', body: value })
 export const roomDetails = (id: string) => api<ChatRoom>(roomPath(id))
 export const readMessages = (id: string, options?: { before: number } | { after: number }) =>
@@ -62,8 +66,11 @@ export const sendChatMessage = (id: string, draft: ChatDraft) =>
   api<ChatMessage>(roomPath(id) + '/messages', { method: 'POST', body: draft })
 export const markRoomRead = (id: string, through: number) =>
   api<{ through: number }>(roomPath(id) + '/read', { method: 'PUT', body: { through } })
-export const listNotices = (category: Exclude<InboxCategory,'chat'>, unread: boolean, cursor?: InboxCursor) =>
-  api<{ items: InboxNotice[]; next?: InboxCursor | null }>(prefix + '/notices?category=' + category + '&unread=' + unread + cursorQuery(cursor))
+export type InteractionKind = 'follow' | 'post'
+export const listNotices = (category: Exclude<InboxCategory,'chat'>, unread: boolean, cursor?: InboxCursor,
+  interaction?: InteractionKind, anchor?: string) => api<{ items: InboxNotice[]; next?: InboxCursor | null }>(
+  prefix + '/notices?category=' + category + '&unread=' + unread + cursorQuery(cursor) + anchorQuery(anchor)
+  + (category === 'interaction' ? '&include_context=true' + (interaction ? '&interaction_kind=' + interaction : '') : ''))
 export const markNoticeRead = (id: string) => api(prefix + '/notices/' + encodeURIComponent(id) + '/read', { method: 'PUT' })
 export const listBlocks = () => api<ChatPeer[]>(prefix + '/blocks')
 export const changeBlock = (peer: string, blocked: boolean) =>

@@ -1,9 +1,17 @@
 :root, page, .detail-overlay, .tarot-reveal {
+  --reader-unit: 16px;
   --night: #100b1c;
+  --content-gutter: clamp(16px, calc(6.25vw - 32px), 32px);
+  --panel-inset: clamp(14px, calc(2vw - 1px), 21px);
   --curtain: #181124;
   --panel: #21152f;
   --raised: #302140;
   --gold: #d6b66c;
+  --control-height: 44px;
+  --control-surface: #2d2039;
+  --control-edge: #8b708d;
+  --control-press: #463153;
+  --control-gold-press: #c39d60;
   --mist: #c5b6e2;
   --violet: #8b69b7;
   --deep-violet: #60427e;
@@ -34,3 +42,14 @@
     linear-gradient(115deg, #b5803f, #f1ca79 29%, #ffe09a 54%, #ca903f 87%, #ae7431);
   --gold-rule: linear-gradient(90deg, transparent, #9a6b3e 18%, #f5d598 50%, #a87b48 82%, transparent);
 }
+
+:root, page, .app-shell, .detail-overlay, .tarot-reveal {
+  --reader-label: calc(var(--reader-unit) * .875);
+  --dense-type: calc(var(--reader-unit) * .875);
+}
+
+/* #ifdef H5 */
+/* uni uses the root rem for viewport sizing. Resolve text against the browser's preferred medium size. */
+@property --reader-unit { syntax: '<length>'; inherits: true; initial-value: 16px; }
+.app-shell, .detail-overlay { font-size: medium; --reader-unit: 1em; }
+/* #endif */

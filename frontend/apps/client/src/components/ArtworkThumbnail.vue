@@ -2,13 +2,14 @@
 import { ref, watch } from 'vue'
 
 defineOptions({ options: { virtualHost: true } })
-const props = defineProps<{ src?: string; eager?: boolean; round?: boolean; preview?: boolean; fill?: boolean }>()
+const props = defineProps<{ src?: string; eager?: boolean; round?: boolean; preview?: boolean; fill?: boolean; fit?: 'cover' | 'contain'; label?: string }>()
 const state = ref<'pending' | 'ready' | 'failed'>('pending')
 watch(() => props.src, () => { state.value = 'pending' })
 </script>
 
 <template>
-  <view class="artwork-thumbnail" :class="{ round, preview, fill }" aria-hidden="true">
+  <view class="artwork-thumbnail" :class="{ round, preview, fill, 'contain-art': fit === 'contain' }"
+    :aria-hidden="!label" :role="label ? 'img' : undefined" :aria-label="label">
     <slot v-if="state !== 'ready'" />
     <!-- #ifdef H5 -->
     <img v-if="src && state !== 'failed'" :key="src" class="thumbnail-image" :class="{ loaded: state === 'ready' }"
@@ -17,7 +18,8 @@ watch(() => props.src, () => { state.value = 'pending' })
     <!-- #endif -->
     <!-- #ifdef MP-WEIXIN -->
     <image v-if="src && state !== 'failed'" :key="src" class="thumbnail-image" :class="{ loaded: state === 'ready' }"
-      :src="src" :lazy-load="!eager" webp mode="aspectFill" @load="state = 'ready'" @error="state = 'failed'" />
+      :src="src" :lazy-load="!eager" webp :mode="fit === 'contain' ? 'aspectFit' : 'aspectFill'"
+      @load="state = 'ready'" @error="state = 'failed'" />
     <!-- #endif -->
   </view>
 </template>
@@ -39,6 +41,7 @@ watch(() => props.src, () => { state.value = 'pending' })
 .artwork-thumbnail.fill { width:100%; height:100%; border:0; background:transparent; }
 .thumbnail-image { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; }
 .thumbnail-image.loaded { opacity: 1; }
+.contain-art .thumbnail-image { object-fit:contain; }
 @media (max-width: 767px) {
   .artwork-thumbnail.preview { display: none; }
 }

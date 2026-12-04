@@ -1,2 +1,2 @@
-// AppShell renders the branded bar on tab pages and detail pages alike.
+// AppShell renders the four tabs. The matching native tabBar handles WeChat switching.
 Component({})

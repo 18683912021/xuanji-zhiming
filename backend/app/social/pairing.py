@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
-from sqlalchemy import case, or_, select
+from sqlalchemy import and_, case, or_, select
 from sqlalchemy.dialects.mysql import insert
 from sqlalchemy.orm import aliased
 from starlette.concurrency import run_in_threadpool
@@ -149,7 +149,7 @@ def digest(data: dict) -> str:
 
 
 def chart_input(profile: BirthProfile) -> dict:
-    birth = BirthInput.model_validate(profile.birth)
+    birth = BirthInput.from_saved(profile.birth)
     precision = (profile.details or {}).get("time_precision")
     if precision is None:
         precision = "minute" if birth.birth_time and birth.birth_time.second == 0 else "second"
@@ -158,10 +158,10 @@ def chart_input(profile: BirthProfile) -> dict:
 
 def calculate(first: dict, second: dict) -> tuple[list[dict], list[dict], dict]:
     first_chart = build_bazi(
-        BirthInput.model_validate(first["birth"]), minute_precision=first["minute_precision"]
+        BirthInput.from_saved(first["birth"]), minute_precision=first["minute_precision"]
     )
     second_chart = build_bazi(
-        BirthInput.model_validate(second["birth"]), minute_precision=second["minute_precision"]
+        BirthInput.from_saved(second["birth"]), minute_precision=second["minute_precision"]
     )
     relations = compare_pillars(first_chart, second_chart)
     totals = Counter(item["type"] for item in relations)
@@ -293,6 +293,7 @@ async def list_invitations(
     status: Status | None = None,
     limit: Annotated[int, Query(ge=1, le=50)] = 30,
     offset: Annotated[int, Query(ge=0)] = 0,
+    anchor: UUID | None = None,
 ) -> list[InvitationOut]:
     response.headers["Cache-Control"] = "private, no-store"
     sent = PairInvitation.sender_id == account.id
@@ -305,9 +306,6 @@ async def list_invitations(
             {"all": or_(sent, received), "sent": sent, "received": received}[direction],
             ~pair_block(PairInvitation.sender_id, PairInvitation.recipient_id),
         )
-        .order_by(case((pending, 1), else_=0).desc(), PairInvitation.created_at.desc(), PairInvitation.id.desc())
-        .offset(offset)
-        .limit(limit)
     )
     if status == "pending":
         query = query.where(pending)
@@ -315,10 +313,18 @@ async def list_invitations(
         query = query.where(PairInvitation.status == "pending", PairInvitation.expires_at <= now)
     elif status is not None:
         query = query.where(PairInvitation.status == status)
-    return [
-        invitation_out(row, account.id, sender, recipient)
-        for row, sender, recipient in await db.execute(query)
-    ]
+    priority = case((pending, 1), else_=0)
+    origin = await db.scalar(query.where(PairInvitation.id == anchor)) if anchor else None
+    if origin:
+        rank = 1 if origin.status == "pending" and origin.expires_at > now else 0
+        query = query.where(or_(priority < rank, and_(priority == rank, or_(
+            PairInvitation.created_at < origin.created_at, and_(
+                PairInvitation.created_at == origin.created_at, PairInvitation.id <= origin.id,
+            ),
+        ))))
+    rows = await db.execute(query.order_by(priority.desc(), PairInvitation.created_at.desc(), PairInvitation.id.desc())
+                            .offset(offset).limit(limit))
+    return [invitation_out(row, account.id, sender, recipient) for row, sender, recipient in rows]
 
 
 @router.post("")
@@ -546,6 +552,10 @@ async def result(invitation_id: UUID, db: DbSession, account: Member, response: 
     invitation, sender, recipient = await participant(db, invitation_id, account.id)
     if invitation.status == "revoked":
         raise ApiError(410, "pair_result_revoked", "共享已撤销，此结果已关闭。")
+    if status_of(invitation) == "expired":
+        raise ApiError(410, "pair_invitation_expired", "邀请已过期，请由邀请方重新发起。")
+    if invitation.status == "withdrawn":
+        raise ApiError(410, "pair_invitation_withdrawn", "邀请已撤回，此地址没有可读的合盘结果。")
     if invitation.status != "accepted":
         raise ApiError(409, "pair_result_pending", "双方确认共享范围后才可查看合盘结果。")
     row = (

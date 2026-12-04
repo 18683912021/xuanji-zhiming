@@ -128,7 +128,13 @@ function localProfiles() {
     return true
   } }
 }
-export const profiles = live ? accountStore<BirthProfile[]>('profiles', []) : localProfiles()
+const profileStore = live ? accountStore<BirthProfile[]>('profiles', []) : localProfiles()
+function readStoredProfile(item: BirthProfile): BirthProfile {
+  if (item.time != null && item.city != null && item.currentCity != null && item.timezone && item.relation && item.gender) return item
+  return { ...item, time: item.time || '', city: item.city || '', currentCity: item.currentCity || '',
+    timezone: item.timezone || 'Asia/Shanghai', relation: item.relation || '本人', gender: item.gender || '暂不填写' }
+}
+export const profiles = { state: computed(() => profileStore.state.value.map(readStoredProfile)), write: profileStore.write }
 const legacyJournal = readStorage<Omit<JournalEntry, 'date'>[]>('xuanji:mini:journal:v1', [])
 export const journal = accountStore<JournalEntry[]>(
   'journal',
@@ -232,7 +238,8 @@ interface ApiProfile {
 }
 
 function profileFromApi(value: ApiProfile): BirthProfile {
-  const { birth, details } = value
+  const { birth } = value
+  const details = value.details || {}
   const date = [birth.year, birth.month, birth.day].map((part) => String(part).padStart(2, '0')).join('-')
   const lunarBirth = birth.calendar === 'lunar' ? { date, leap: Boolean(birth.leap_month) } : undefined
   const clock = birth.birth_time || ''
@@ -240,7 +247,7 @@ function profileFromApi(value: ApiProfile): BirthProfile {
   return {
     id: value.id, name: value.name, relation: details.relation || '本人',
     gender: details.gender || '暂不填写', city: details.city || '',
-    currentCity: details.current_city || '', timezone: birth.timezone,
+    currentCity: details.current_city || '', timezone: birth.timezone || 'Asia/Shanghai',
     occurrence: birth.fold == null ? '' : String(birth.fold),
     time: clock.slice(0, minuteOnly ? 5 : 8),
     approximateTime: details.approximate_time || undefined,

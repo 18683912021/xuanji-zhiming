@@ -1,3 +1,4 @@
+import type { FortuneReferenceIndex } from '../calendar/fortuneReference'
 import { destination } from '../../shared/navigation'
 import type { NatalResult } from './astro'
 import type { DailyMark } from './personalDaily'
@@ -8,8 +9,8 @@ export const periods = [
 ] as const
 export type Period = typeof periods[number]['value']
 
-export function personalPeriodTarget(period: Period, date: string, timezone: string, id?: string, sample?: boolean) {
-  return destination('today', 'personal', { period, date, timezone, id, sample: sample ? '1' : undefined })
+export function personalPeriodTarget(period: Period, date: string, timezone: string, id?: string, sample?: boolean, from?: string) {
+  return destination('today', 'personal', { period, date, timezone, id, sample: sample ? '1' : undefined, from })
 }
 
 export interface PeriodEvent {
@@ -25,6 +26,7 @@ export interface PersonalPeriod {
   timezone: string; utc_start: string; utc_end: string; next: string | null; previous: string | null
   subject: { kind: 'profile' | 'sample' | 'natal'; name: string; id?: string; revision: string; profile_id?: string }
   natal: NatalResult
+  index?: FortuneReferenceIndex
   theme: string; summary: string; action: string; count: number; scope: string
   events: PeriodEvent[]; sections: PeriodSection[]
 }

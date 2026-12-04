@@ -9,7 +9,7 @@ import NavLink from '../../components/NavLink.vue'
 import { refreshAgentRoles, remoteRoles } from '../ai/remote'
 import { apiMessage, identity, live } from '../../shared/api'
 import { destination } from '../../shared/navigation'
-import type { DreamContext } from './dream'
+import { dreamClues, type DreamContext } from './dream'
 import type { Reading } from './records'
 
 const props = defineProps<{ reading: Reading }>()
@@ -27,12 +27,16 @@ const initialClues: DreamContext = {
   include_original: false,
   include_topic: false,
 }
+const savedHere = computed(() => dreamClues.state.value[props.reading.id])
 const clues = reactive<DreamContext>({ ...initialClues })
+const dialog = ref<InstanceType<typeof DetailDialog>>()
+const canKeep = computed(() => [clues.scenes, clues.people, clues.feelings].some(value => value.trim()))
+const kept = ref(false)
 const consented = computed(() => dreamInterpretation(props.reading.id, clues, props.reading.topic, dream.value?.topic))
-const dirty = computed(() => Object.keys(initialClues).some(key => {
-  const field = key as keyof DreamContext
-  return initialClues[field] !== clues[field]
-}))
+const dirty = computed(() => {
+  const initial = { ...initialClues, ...savedHere.value }
+  return (Object.keys(initial) as (keyof DreamContext)[]).some(field => initial[field] !== clues[field])
+})
 const opened = ref(false)
 const evidence = ref(false)
 const checkingModel = ref(false)
@@ -54,6 +58,8 @@ async function checkModel() {
 function preview(question = '', role?: string) {
   firstQuestion.value = question
   requestedRole.value = role || 'dream'
+  if (!opened.value) Object.assign(clues, initialClues, savedHere.value)
+  kept.value = false
   opened.value = true
   void checkModel()
 }
@@ -78,10 +84,19 @@ function discard() {
   firstQuestion.value = error.value = activeField.value = ''
   requestedRole.value = 'dream'
 }
-watch(() => identity.value?.id, discard)
+function holdClues() {
+  const entries = { ...dreamClues.state.value }
+  if (canKeep.value) entries[props.reading.id] = { scenes: clues.scenes, people: clues.people, feelings: clues.feelings }
+  else delete entries[props.reading.id]
+  if (!dreamClues.write(entries)) return
+  kept.value = true
+  void dialog.value?.dismiss()
+}
+
+watch(() => identity.value?.id, () => { kept.value = false; discard() })
 function restoreClues(values: DreamContext) {
+  if (!opened.value) preview()
   Object.assign(clues, values)
-  if (!opened.value) void preview()
 }
 defineExpose({ preview, restoreClues })
 </script>
@@ -95,10 +110,11 @@ defineExpose({ preview, restoreClues })
     <text class="notice">醒来后，哪个画面让你最想停下来想一想？它让你想到最近的哪件事？</text>
     <view class="actions">
       <button class="btn primary dream-preview" role="button" tabindex="0" aria-haspopup="dialog" :aria-expanded="opened" @tap="preview()"
-        @keydown.enter.prevent="preview()" @keydown.space.prevent="preview()">继续解读</button>
+        @keydown.enter.prevent="preview()" @keydown.space.prevent="preview()">{{ savedHere ? '继续已保留的线索' : '继续解读' }}</button>
       <button class="link" aria-haspopup="dialog" @tap="evidence = true">查看整理依据</button>
       <NavLink class="link" :to="destination('account', 'journal-edit', { source: reading.id })">关联私人日记</NavLink>
     </view>
+    <text v-if="kept" class="muted small" role="status">{{ savedHere ? '线索已保留在本机。稍后可从这份记录继续。' : '本机保留的线索已清除。' }}</text>
     <DetailDialog v-if="evidence" title="梦境整理依据" return-label="返回梦境整理" @close="evidence = false">
       <view class="stack">
         <text class="gold small">来自本次原文 · {{ reading.version }}</text>
@@ -108,7 +124,7 @@ defineExpose({ preview, restoreClues })
         <text v-if="dream?.people?.length">原文中的人物称呼 · {{ dream.people.join('、') }}</text>
       </view>
     </DetailDialog>
-    <DetailDialog v-if="opened" title="选择这次想读的梦境线索" return-label="返回梦境整理" :dirty="dirty" :active-field="activeField" @close="discard">
+    <DetailDialog v-if="opened" ref="dialog" title="选择这次想读的梦境线索" return-label="返回梦境整理" :dirty="dirty" :active-field="activeField" @close="discard">
       <view class="stack">
         <text class="muted small">勾选这次愿意使用的片段，也可以自己填写。</text>
         <button v-for="part in selectableFragments" :key="part" class="chip dream-fragment" :class="{ selected: includesFragment(part) }"
@@ -129,11 +145,15 @@ defineExpose({ preview, restoreClues })
         <text v-if="error" class="notice error" role="alert">{{ error }}</text>
         <button v-if="error && model === undefined" class="link" @tap="checkModel">重新检查解梦服务</button>
         <text v-else-if="checkingModel" class="muted small" role="status">正在检查解梦服务…</text>
-        <text v-else-if="model === false" class="muted small" role="status">解梦模型暂不可用。基础整理与私人记录可继续查看。</text>
+        <view v-else-if="model === false" class="stack" role="status">
+          <text class="muted small">解梦模型暂不可用。基础整理与私人记录可继续查看。</text>
+          <button class="link" @tap="checkModel">重新检查解梦服务</button>
+        </view>
         <text class="muted small">可以就已选线索提问；发送前可核对本次采用的内容。</text>
       </view>
       <template #footer>
-        <ResultQuestion v-if="reading.online && consented" :reading-id="reading.id" :role-id="requestedRole"
+        <button v-if="canKeep || savedHere" class="btn dream-hold-clues" @tap="holdClues">{{ canKeep ? '保留线索，稍后继续' : '清除已保留的线索' }}</button>
+        <ResultQuestion v-if="reading.online && consented && model === true" :reading-id="reading.id" :role-id="requestedRole"
           :scope="consented.facts.map(f => f.label).join('、')" :initial="firstQuestion" :clues="{ ...clues }" />
       </template>
     </DetailDialog>

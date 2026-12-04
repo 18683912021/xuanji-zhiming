@@ -2,6 +2,8 @@
 import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useReducedMotion } from '../../shared/reducedMotion'
 import { useAnswerDraft } from './answerDraft'
+import NavLink from '../../components/NavLink.vue'
+import { destination } from '../../shared/navigation'
 import DetailDialog from '../../components/DetailDialog.vue'
 import { apiMessage, identity, requestId, type StreamHandle } from '../../shared/api'
 import type { DreamContext } from '../divination/dream'
@@ -31,6 +33,10 @@ function reset() {
 }
 watch([() => identity.value?.id, () => props.readingId, () => props.roleId, () => JSON.stringify(props.clues)], reset)
 onUnmounted(reset)
+const conversationTarget = computed(() => destination('ai', 'new', {
+  from: 'reading', source: props.readingId, role: props.roleId,
+}))
+const questionLabel = computed(() => props.roleId === 'astrologer' ? '让 AI 核对这份盘面' : '就这份结果向 AI 提问')
 function open() {
   opened.value = true
   if (!question.value) question.value = props.initial || ''
@@ -79,7 +85,8 @@ async function stop() {
 </script>
 <template>
   <view>
-    <button class="btn" aria-haspopup="dialog" @tap="open">就这份结果向 AI 提问</button>
+    <NavLink v-if="roleId !== 'dream'" class="btn" :to="conversationTarget">{{ questionLabel }}</NavLink>
+    <button v-else class="btn" aria-haspopup="dialog" @tap="open">就这份结果向 AI 提问</button>
     <DetailDialog v-if="opened" title="就这份结果提问" :category="role?.name" return-label="回到这份结果" @close="opened = false">
       <view class="stack">
         <text class="gold">本次授权范围 · {{ scope }}</text>

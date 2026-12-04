@@ -1,11 +1,12 @@
 <script lang="ts">
-const chapterReturns = new Map<string, { index: number; top: number }>()
+const chapterReturns = new Map<string, { index: number; top: number; opened: number[] }>()
 </script>
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { identity } from '../../shared/api'
+import { identity, live } from '../../shared/api'
 import DetailDialog from '../../components/DetailDialog.vue'
 import NavLink from '../../components/NavLink.vue'
+import { benefitDestination } from '../commerce/benefitFlow'
 import { reportEvidenceTarget } from './reports'
 import type { Context, Report, ReportEvidence, ReportSection } from './state'
 
@@ -14,13 +15,14 @@ const props = defineProps<{
   reportId?: string
   initialChapter?: string
   appearance?: number
+  expandAll?: boolean
   readScroll?: () => number
   source?: Context
   version?: string
   polish?: Report['polish']
 }>()
-const opened = ref([0])
-const evidenceView = ref<{ title: string; items: ReportEvidence[]; insight?: string; index?: number }>()
+const opened = ref(props.expandAll ? props.sections.map((_, index) => index) : [0])
+const evidenceView = ref<{ title: string; items: ReportEvidence[]; insight?: string; index?: number; top: number }>()
 const memoryKey = computed(() => identity.value?.id + '/' + props.reportId)
 function chapterId(index: number) { return props.sections[index]?.id || 'chapter-' + (index + 1) }
 async function jump(index: number, top?: number) {
@@ -41,20 +43,20 @@ function restore() {
   const remembered = chapterReturns.get(memoryKey.value)
   if (remembered) {
     chapterReturns.delete(memoryKey.value)
+    opened.value = remembered.opened
     void jump(remembered.index, remembered.top)
   } else if (props.initialChapter) void jump(props.sections.findIndex((_, i) => chapterId(i) === props.initialChapter))
 }
 function leave(item?: ReportEvidence) {
   let index = evidenceView.value?.index ?? -1
   if (index < 0 && item) index = props.sections.findIndex(part => part.evidence?.some(e => e.id === item.id))
-  if (index >= 0 && props.reportId) {
-    let top = props.readScroll?.() || 0
-    // #ifdef H5
-    top = window.scrollY
-    // #endif
-    chapterReturns.set(memoryKey.value, { index, top })
-  }
+  if (index >= 0) rememberChapter(index)
   evidenceView.value = undefined
+}
+function rememberChapter(index: number) {
+  if (props.reportId) chapterReturns.set(memoryKey.value, {
+    index, top: evidenceView.value?.top ?? readingTop(), opened: [...opened.value],
+  })
 }
 onMounted(restore)
 watch(() => props.appearance, restore)
@@ -64,11 +66,20 @@ const allEvidence = computed(() => new Map(props.sections.flatMap(part => part.e
 function toggle(index: number) {
   opened.value = opened.value.includes(index) ? opened.value.filter(item => item !== index) : [...opened.value, index]
 }
+function readingTop() {
+  // #ifdef H5
+  return window.scrollY
+  // #endif
+  // #ifndef H5
+  return props.readScroll?.() || 0
+  // #endif
+}
 function showNote(ids: string[]) {
-  evidenceView.value = { title: 'AI 阅读提示的依据', items: ids.flatMap(id => allEvidence.value.get(id) || []) }
+  evidenceView.value = { title: 'AI 阅读提示的依据', items: ids.flatMap(id => allEvidence.value.get(id) || []), top: readingTop() }
 }
 function showChapter(part: ReportSection) {
-  evidenceView.value = { title: part.title, items: part.evidence || [], index: props.sections.indexOf(part), insight: part.insight_id || undefined }
+  evidenceView.value = { title: part.title, items: part.evidence || [], index: props.sections.indexOf(part),
+    insight: part.insight_id || undefined, top: readingTop() }
 }
 </script>
 
@@ -93,6 +104,8 @@ function showChapter(part: ReportSection) {
         <text v-if="!part.evidence?.length && !part.insight_id" class="muted small">这一版保留了章节原文，可核对的逐项引用尚未收录。</text>
         <button v-if="part.evidence?.length || part.insight_id" class="link chapter-link" role="button" tabindex="0" aria-haspopup="dialog"
           @tap="showChapter(part)" @keydown.enter.prevent="showChapter(part)" @keydown.space.prevent="showChapter(part)">查看依据</button>
+        <NavLink v-if="live && reportId" class="link chapter-link" :to="benefitDestination('report', reportId, undefined, { chapter: chapterId(index) })"
+          @tap="rememberChapter(index)" @click="rememberChapter(index)">查看体验权益</NavLink>
       </view>
     </view>
     <DetailDialog v-if="evidenceView" :title="evidenceView.title" category="报告依据" return-label="返回报告" @close="evidenceView = undefined">

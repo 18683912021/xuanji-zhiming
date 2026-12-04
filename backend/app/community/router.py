@@ -1,14 +1,16 @@
+from datetime import datetime
 from hashlib import sha256
 from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Query, Request, Response
-from sqlalchemy import case, delete, exists, func, select
+from sqlalchemy import case, delete, exists, func, or_, select
 from sqlalchemy.dialects.mysql import insert
 from sqlalchemy.orm import aliased
 
 from app.accounts.auth import Member, OptionalIdentity
 from app.accounts.avatars import avatar_row
+from app.accounts.models import WishWallEntry
 from app.community.access import lock_accounts, profile_card, public_row, viewer_id, visible_profile
 from app.community.models import (
     CommunityPost,
@@ -16,6 +18,9 @@ from app.community.models import (
     CommunityReaction,
     CommunityRelation,
     CommunityReport,
+)
+from app.community.publications import (
+    ACTIVE_PUBLICATION_STATES, PublicationReview, ReviewPublication, before_row, can_review, no_store, require_reviewer,
 )
 from app.community.schemas import (
     OwnProfile,
@@ -32,16 +37,12 @@ from app.community.schemas import (
 )
 from app.core.db import DbSession, utc_now
 from app.core.errors import ApiError
-from app.social.access import apply_block
+from app.social.access import apply_block, block_target
 from app.social.inbox import put_notice, remove_notice
 
 router = APIRouter(prefix="/community", tags=["社区"])
 type Limit = Annotated[int, Query(ge=1, le=60)]
 type Offset = Annotated[int, Query(ge=0, le=10000)]
-
-
-def no_store(response: Response) -> None:
-    response.headers["Cache-Control"] = "private, no-store"
 
 
 async def profile_owner(db: DbSession, account: Member) -> OwnProfile:
@@ -104,12 +105,13 @@ async def profile(subject: UUID, db: DbSession, current: OptionalIdentity, respo
 @router.get("/me/relations", response_model_exclude_none=True)
 async def relations(
     db: DbSession, account: Member, response: Response,
-    kind: Literal["following", "followers", "blocks"] = "following", limit: Limit = 20, offset: Offset = 0,
+    kind: Literal["following", "followers", "mutual", "blocks"] = "following", limit: Limit = 20,
+    offset: Offset = 0, anchor: UUID | None = None,
 ) -> list[ProfileCard]:
     no_store(response)
     peer = aliased(CommunityRelation)
     target = peer.actor_id if kind == "followers" else peer.target_id
-    query = select(target, CommunityProfile).select_from(peer).outerjoin(
+    query = select(target, CommunityProfile, peer.block_alias, peer.created_at).select_from(peer).outerjoin(
         CommunityProfile, CommunityProfile.account_id == target,
     ).where(
         (peer.target_id if kind == "followers" else peer.actor_id) == account.id,
@@ -117,8 +119,17 @@ async def relations(
     )
     if kind != "blocks":
         query = query.where(visible_profile(account.id))
+    if kind == "mutual":
+        query = query.where(exists().where(CommunityRelation.actor_id == target, CommunityRelation.target_id == account.id,
+                                          CommunityRelation.kind == "follow"))
+    origin = (await db.execute(query.where(target == anchor))).one_or_none() if anchor and kind != "blocks" else None
+    if origin:
+        query = query.where(or_(peer.created_at < origin[3], (peer.created_at == origin[3]) & (target >= origin[0])))
     rows = await db.execute(query.order_by(peer.created_at.desc(), target).limit(limit).offset(offset))
-    return [profile_card(row) if row else ProfileCard(id=identifier) for identifier, row in rows]
+    return [
+        ProfileCard(id=alias, nickname="匿名星友") if alias else profile_card(row) if row else ProfileCard(id=identifier)
+        for identifier, row, alias, _ in rows
+    ]
 
 
 @router.put("/me/relations/{target}/{kind}", status_code=204)
@@ -142,6 +153,8 @@ async def add_relation(target: UUID, kind: Literal["follow", "block"], db: DbSes
 
 @router.delete("/me/relations/{target}/{kind}", status_code=204)
 async def remove_relation(target: UUID, kind: Literal["follow", "block"], db: DbSession, account: Member):
+    if kind == "block":
+        target = await block_target(db, account.id, target)
     await lock_accounts(db, account.id, target)
     if kind == "follow":
         await remove_notice(db, target, "community_profile", account.id, actor_id=account.id)
@@ -173,6 +186,7 @@ def post_out(row, viewer: UUID | None) -> PostOut:
 async def feed(
     db: DbSession, current: OptionalIdentity, response: Response, author: UUID | None = None,
     scope: Literal["all", "following", "mine"] = "all", limit: Limit = 20, offset: Offset = 0,
+    before_at: datetime | None = None, before_id: UUID | None = None, anchor: UUID | None = None,
 ) -> list[PostOut]:
     no_store(response)
     viewer = viewer_id(current)
@@ -186,6 +200,9 @@ async def feed(
             CommunityRelation.actor_id == viewer, CommunityRelation.target_id == CommunityPost.account_id,
             CommunityRelation.kind == "follow",
         ))
+    origin = await db.scalar(query.where(CommunityPost.id == anchor)) if anchor and before_at is None and before_id is None else None
+    boundary = before_row(CommunityPost, origin.created_at, origin.id) if origin else before_row(CommunityPost, before_at, before_id)
+    query = query.where(or_(CommunityPost.id == origin.id, boundary) if origin else boundary)
     rows = await db.execute(query.order_by(CommunityPost.created_at.desc(), CommunityPost.id.desc())
                             .limit(limit).offset(offset))
     return [post_out(row, viewer) for row in rows]
@@ -220,7 +237,7 @@ async def create_post(post_id: UUID, payload: PostInput, db: DbSession, account:
     author = await public_row(db, account.id, account.id)
     digest = sha256(payload.body.encode()).hexdigest()
     await db.execute(insert(CommunityPost).values(id=post_id, account_id=account.id, body=payload.body,
-                                                status="published", original_digest=digest)
+                                                status="pending", original_digest=digest)
                      .on_duplicate_key_update(id=CommunityPost.id))
     item = await owned_post(db, account, post_id)
     if digest != item.original_digest:
@@ -233,17 +250,18 @@ async def create_post(post_id: UUID, payload: PostInput, db: DbSession, account:
 async def edit_post(post_id: UUID, payload: PostInput, db: DbSession, account: Member):
     await lock_accounts(db, account.id)
     item = await owned_post(db, account, post_id)
-    if item.status != "published":
-        raise ApiError(409, "community_post_closed", "这条动态已撤回或已由审核处理。")
-    if payload.body != item.body:
-        item.body, item.updated_at = payload.body, utc_now()
+    if item.status == "withdrawn":
+        raise ApiError(409, "community_post_closed", "这条动态已撤回，请另写一条。")
+    if payload.body != item.body or item.status == "removed":
+        item.body, item.status, item.updated_at = payload.body, "pending", utc_now()
     await db.commit()
 
 
 @router.delete("/posts/{post_id}", status_code=204)
 async def withdraw_post(post_id: UUID, db: DbSession, account: Member):
+    await lock_accounts(db, account.id)
     item = await owned_post(db, account, post_id)
-    if item.status == "published":
+    if item.status in ACTIVE_PUBLICATION_STATES:
         item.status, item.updated_at = "withdrawn", utc_now()
     await db.commit()
 
@@ -320,19 +338,54 @@ async def submit_report(payload: ReportInput, db: DbSession, account: Member) ->
     return result
 
 
-def can_review(account: Member, request: Request) -> bool:
-    return account.is_development_admin or account.id in request.app.state.settings.community_reviewer_ids
-
-
 @router.get("/me/permissions")
 async def permissions(account: Member, request: Request, response: Response) -> dict[str, bool]:
     no_store(response)
     return {"can_review": can_review(account, request)}
 
 
-def require_reviewer(account: Member, request: Request):
-    if not can_review(account, request):
-        raise ApiError(403, "community_review_forbidden", "当前账号无审核权限。")
+def publication_model(channel: Literal["wish", "post"]):
+    return WishWallEntry if channel == "wish" else CommunityPost
+
+
+def review_publication_data(item) -> ReviewPublication:
+    return ReviewPublication(id=item.id, body=item.excerpt if isinstance(item, WishWallEntry) else item.body,
+                             status=item.status, created_at=item.created_at, updated_at=item.updated_at)
+
+
+@router.get("/moderation/publications/{channel}")
+async def publication_queue(channel: Literal["wish", "post"], db: DbSession, account: Member, request: Request,
+                            response: Response, limit: Limit = 20, offset: Offset = 0) -> list[ReviewPublication]:
+    no_store(response)
+    require_reviewer(account, request)
+    model = publication_model(channel)
+    items = await db.scalars(select(model).where(model.status == "pending", model.account_id != account.id)
+                             .order_by(model.created_at, model.id).limit(limit).offset(offset))
+    return [review_publication_data(item) for item in items]
+
+
+@router.put("/moderation/publications/{channel}/{identifier}")
+async def decide_publication(channel: Literal["wish", "post"], identifier: UUID, payload: PublicationReview,
+                             db: DbSession, account: Member, request: Request, response: Response) -> ReviewPublication:
+    no_store(response)
+    require_reviewer(account, request)
+    model = publication_model(channel)
+    owner = await db.scalar(select(model.account_id).where(model.id == identifier, model.account_id != account.id))
+    if owner is None:
+        raise ApiError(404, "community_publication_missing", "该发布申请不可访问。")
+    await lock_accounts(db, owner)
+    item = await db.get(model, identifier, with_for_update=True, populate_existing=True)
+    if not item:
+        raise ApiError(404, "community_publication_missing", "该发布申请不可访问。")
+    target = "published" if payload.decision == "approve" else "removed"
+    if item.status == "pending":
+        if item.updated_at != payload.expected_updated_at:
+            raise ApiError(409, "community_publication_changed", "正文已更新，请重新读取本次审核内容。")
+        item.status, item.updated_at = target, utc_now()
+    elif item.status != target:
+        raise ApiError(409, "community_publication_closed", "发布状态已变化，请重新读取。")
+    await db.commit()
+    return review_publication_data(item)
 
 
 def reviewable_reports(reviewer: UUID):

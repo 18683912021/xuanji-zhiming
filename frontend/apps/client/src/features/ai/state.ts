@@ -91,6 +91,8 @@ export interface Context {
   title: string
   summary: string
   evidence?: ReadingSection
+  object?: string
+  provenance?: string
   to: Destination
 }
 export interface Message {
@@ -107,6 +109,7 @@ export interface Message {
   remote?: boolean
   updated?: string
   task?: 'general' | 'reading'
+  referenceId?: string | null
   citations?: Citation[]
   points?: { text: string; source_ids: string[] }[]
   followUp?: string | null
@@ -214,6 +217,9 @@ export function readingContext(id?: string): Context | undefined {
     title: item.title,
     summary: item.summary,
     evidence: item.sections[0],
+    object: item.personalPeriod?.subject.name || item.profileName || item.snapshot?.configuration.profile_name
+      || (item.natal ? '本次保存的本命对象' : undefined),
+    provenance: [item.date, item.snapshot?.input_source || item.inputSource, item.version].filter(Boolean).join(' · '),
     to: destination('account', 'result', { id: item.id }),
   }
 }

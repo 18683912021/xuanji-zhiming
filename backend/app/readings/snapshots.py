@@ -113,7 +113,8 @@ def make_snapshot(
         config["topic"] = result["topic"]["id"]
         config["members"] = [
             {"name": item["name"], "birth_snapshot": item["birth"], "location": item["location"],
-             "time_precision": item["chart"]["time_precision"], "timezone": item["chart"]["timezone"]}
+             "time_precision": item["chart"]["time_precision"], "timezone": item["chart"]["timezone"],
+             **({"natal_snapshot_id": item["natal_snapshot_id"]} if item.get("natal_snapshot_id") else {})}
             for item in result["members"]
         ]
         summary = " × ".join(item["name"] for item in result["members"])
@@ -201,6 +202,8 @@ def make_snapshot(
         input_source = "所选天象时刻与本命盘快照" if has_natal else "所选天象时刻"
         source("calculation", "pyephemera 星历库", "行运与本命盘采用一致黄道制。相位按最短角距取值，精确时刻以区间求根。")
         config.update(**{key: result[key] for key in ("natal_id", "natal_version", "timezone", "local", "utc", "zodiac", "orb", "days")})
+        if request.get("source_transit_id"):
+            config["source_transit_id"] = request["source_transit_id"]
         summary = result["local"][:16] + " · " + (f"{len(result['active'])} 组当前相位" if has_natal else "实时天象")
         fact("目标时刻（UTC）", "/utc", result["utc"])
         for index, aspect in enumerate(result["active"][:12]):
@@ -211,16 +214,34 @@ def make_snapshot(
         source("traditional", "《紫微斗数全书》卷二", "用于核对命身宫、五行局及安星的传统口径。")
         config.update(birth=request["birth"], timezone=result["input"]["timezone"], day_boundary=result["rules"]["day_boundary"],
                       leap_policy=result["rules"]["leap_policy"], hour_index=result["input"]["hour_index"], profile_id=request["profile_id"])
+        config.update(
+            effective_date=result["input"]["effective_date"], time_precision=result["input"].get("time_precision"),
+            chart_hour_index=result["input"]["chart_hour_index"], palace_month=result["palace_month"],
+            gender=result["input"]["gender"],
+        )
         soul = result["palaces"][result["soul_palace"]]
         body = result["palaces"][result["body_palace"]]
         summary = f"命宫 {soul['branch']} · 身宫 {body['branch']} · {result['element']}"
         fact("命宫", "/soul_palace", soul["branch"])
         fact("身宫", "/body_palace", body["branch"])
         fact("五行局", "/element", result["element"])
+        for index, palace in enumerate(result["palaces"]):
+            prefix = f"/palaces/{index}"
+            fact(palace["name"] + " · 宫支", prefix + "/branch", palace["branch"])
+            for star_index, star in enumerate(palace["major"]):
+                fact(palace["name"] + " · 主星", f"{prefix}/major/{star_index}/name", star["name"])
         for index, value in enumerate(result["transformations"]):
-            fact("生年化" + value["kind"], f"/transformations/{index}", value["star"])
+            fact("生年化" + value["kind"], f"/transformations/{index}/star", value["star"])
+        if (decadal := result["period"]["decadal"]) and decadal.get("age_range"):
+            fact("排盘年大限虚岁", "/period/decadal/age_range", "–".join(map(str, decadal["age_range"])))
     elif kind in ("tarot", "daily"):
-        input_source = "自然日" if kind == "daily" else ("手动选牌" if request.get("positions") else "自动抽牌")
+        if kind == "daily":
+            input_source = "自然日"
+        else:
+            selection_sources = {"manual": "手动选牌", "quick": "快速抽牌", "mixed": "手选后快速补齐"}
+            input_source = selection_sources.get(request.get("selection_method")) or (
+                "手动选牌" if request.get("positions") else "自动抽牌"
+            )
         source("random", "塔罗洗牌与正逆位", "使用一次洗牌的牌序与正逆位，本次牌位和牌义随结果保存。", "tarot-v1")
         source("editorial", "玄机知命塔罗牌义与牌位文案", "按本次牌和牌位作象征性解读。")
         if kind == "daily":

@@ -19,12 +19,14 @@ import { fetchReading, performReading, readings, updateReading } from '../../fea
 import { prepareAttempt, readingAttempts, submitAttempt } from '../../features/divination/readingAttempts'
 import ReadingEvidence from '../../features/divination/ReadingEvidence.vue'
 import { baziBoundaryChoices, baziGender, projectBazi } from '../../features/charts/bazi'
-import BaziPicker from './BaziPicker.vue'
+import ColumnPicker from '../../components/ColumnPicker.vue'
+import StudyLayerPicker from './StudyLayerPicker.vue'
 import StudyPersonal from './StudyPersonal.vue'
 import StudyRelations from './StudyRelations.vue'
 import StudyEvidence from './StudyEvidence.vue'
 import {
-  chapters,
+  personalTabs, flowLayers, changesToStudy,
+  type PersonalTab, type FlowLayer, type RelationPanel, type RelationPosition,
   sampleProfiles,
   maxRelationMembers,
   relationPairStudy,
@@ -41,6 +43,7 @@ const props = defineProps<{
   query: Query
   boundaryDefault: string
   solarDefault: boolean
+  defaultLayers: FlowLayer[]
   currentScroll: () => number
 }>()
 const q = studyQuery(props.query)
@@ -54,6 +57,13 @@ const chapter = ref<Chapter>(
         ? 'annual'
         : 'natal',
 )
+const flowChapter = ref<'annual' | 'decade'>(chapter.value === 'decade' ? 'decade' : 'annual')
+const personalTab = ref<PersonalTab>(['annual', 'decade'].includes(chapter.value) || q.tab === 'flow' ? 'flow' : q.tab === 'chart' ? 'chart' : 'birth')
+const selectedPillar = ref(2)
+const tabOffsets: Partial<Record<PersonalTab, number>> = {}
+const layers = ref<FlowLayer[]>([...props.defaultLayers])
+const draftLayers = ref<FlowLayer[]>([])
+const ruleChanges = ref<string[]>([])
 const topic = ref(topics.some((t) => t.key === q.topic) ? q.topic || '' : '')
 const scene = ref(scenes.includes(q.scene || '') ? q.scene! : scenes[0]!)
 const demo = ref(q.sample === '1')
@@ -74,6 +84,7 @@ const draftGenders = ref<Record<string, string>>({})
 function openRules() {
   rulesDraft.value = { boundary: boundary.value, solar: solar.value }
   draftGenders.value = { ...calculationGenders.value }
+  draftLayers.value = [...layers.value]
   rulesOpen.value = true
 }
 const placeDrafts = ref<Record<string, ChartSite>>({})
@@ -90,6 +101,27 @@ const pairPreview = shallowRef<Pair>()
 const filter = ref('')
 let personalSelection = ''
 let relationSelection: string[] = []
+const relationPositions = new Map<string, RelationPosition>()
+function panelPosition(result: Study) {
+  const key = JSON.stringify([identity.value?.id, demo.value, snapshot.value, result.scene, result.members.map(m => m.id)])
+  let position = relationPositions.get(key)
+  if (!position) {
+    position = { panel: 'compare', tops: {} }
+    relationPositions.set(key, position)
+  }
+  return position
+}
+function rememberPanel(result: Study, panel: RelationPanel, top?: number) {
+  const position = panelPosition(result)
+  position.panel = panel
+  if (top !== undefined) position.tops[panel] = top
+}
+function rememberRootPanel(panel: RelationPanel, top?: number) {
+  if (study.value) rememberPanel(study.value, panel, top)
+}
+function rememberPairPanel(panel: RelationPanel, top?: number) {
+  if (selectedPair.value) rememberPanel(selectedPair.value, panel, top)
+}
 const pairDirection = ref('')
 const rootDirection = ref('')
 const pairAnchor = ref('')
@@ -109,6 +141,14 @@ const readyCount = computed(() => Boolean(members.value[0] && (!relationMode.val
 const pairSlots = [{ index: 0, label: '甲方' }, { index: 1, label: '乙方' }] as const
 const savedRecord = computed(() => readings.state.value.find((r) => r.id === reportId.value))
 const saved = computed(() => savedRecord.value?.saved)
+const draftSummary = computed(() => {
+  const edits: string[] = []
+  if (boundary.value !== rulesDraft.value.boundary) edits.push('换日改为' + ruleLabel.value + '，将重新核对日柱、时柱及十神。')
+  if (solar.value !== rulesDraft.value.solar) edits.push(rulesDraft.value.solar ? '按出生地经度校正日时。' : '日时改按出生地民用钟表。')
+  if (Object.keys({...calculationGenders.value, ...draftGenders.value}).some(id => calculationGenders.value[id] !== draftGenders.value[id])) edits.push('将按所选起运口径核对大运顺逆和区间。')
+  if (flowLayers.some(l => layers.value.includes(l.key) !== draftLayers.value.includes(l.key))) edits.push('显示列改为' + (flowLayers.filter(l => draftLayers.value.includes(l.key)).map(l => l.label).join('、') || '全部收起') + '。')
+  return edits
+})
 const ruleLabel = computed(() => baziBoundaryChoices.find((o) => o.value === rulesDraft.value.boundary)?.label || '')
 const relationStatus = computed(() => demo.value ? '公开示例' : snapshot.value ? '历史快照' : '当前解读')
 const pageTitle = computed(() => (study.value ? study.value.members.map((m) => m.name).join('、') : ''))
@@ -168,6 +208,10 @@ function useStudy(value: Study, id = '') {
   chapter.value = value.chapter
   scene.value = value.scene
   if (value.chapter === 'relations') relationSetupOpen.value = false
+  if (value.chapter === 'annual' || value.chapter === 'decade') {
+    flowChapter.value = value.chapter
+    personalTab.value = 'flow'
+  }
   if (value.chapter === 'annual') selectedYear.value = value.year
   if (value.chapter === 'decade') selectedCycle.value = value.period?.start || ''
 }
@@ -215,6 +259,10 @@ async function read() {
       selectedYear.value = undefined
       await read()
       toast(cause.code === 'year_before_birth' ? '所选流年早于出生，已定位到可读流年。' : '原选年份超出此档案范围，已定位到可读流年。')
+    } else if (opts.cycle && cause instanceof ApiError && cause.code === 'unknown_period') {
+      selectedCycle.value = ''
+      await read()
+      toast('原运段已改变，已定位到这份盘的大运。')
     } else error.value = apiMessage(cause)
   } finally {
     if (turn === generation) loading.value = false
@@ -284,6 +332,9 @@ async function init(useSample = demo.value, fromLink = true, retain?: string[]) 
       }
     }
     if (turn !== generation) return
+    if (fromLink && !demo.value && !savedProfiles.value.length && !q.id && !q.second && !q.members && !q.resume) {
+      return init(true, false, relationMode.value ? sampleProfiles.slice(0, 2).map(person => person.id) : undefined)
+    }
     const requested = fromLink
       ? q.members !== undefined
         ? q.members.split(/[,~]/)
@@ -341,19 +392,34 @@ function setMode(value: 'natal' | 'relations') {
   resetResult()
   snapshot.value = ''
   filter.value = ''
-  chapter.value = value
+  chapter.value = value === 'natal' && personalTab.value === 'flow' ? flowChapter.value : value
   topic.value = ''
-  selectedYear.value = undefined
-  selectedCycle.value = ''
+  mobileRailOpen.value = false
+  ruleChanges.value = []
   members.value = value === 'relations'
     ? (relationSelection.length ? relationSelection.map(id => valid(id) ? id : '') : [start])
     : [valid(personalSelection) ? personalSelection : start]
   if (readyCount.value) void read()
 }
-function changeChapter(next: Chapter, year?: number) {
+async function selectTab(tab: PersonalTab) {
+  if (personalTab.value === tab) return
+  tabOffsets[personalTab.value] = props.currentScroll()
+  personalTab.value = tab
+  const next = tab === 'flow' ? flowChapter.value : 'natal'
+  if (chapter.value !== next) {
+    chapter.value = next
+    await read()
+  }
+  if (personalTab.value !== tab || chapter.value !== next) return
+  await nextTick()
+  uni.pageScrollTo({ scrollTop: tabOffsets[tab] || 0, duration: 0 })
+}
+function changeChapter(next: 'annual' | 'decade', year?: number) {
+  if (chapter.value === next && (year === undefined || selectedYear.value === year)) return
+  flowChapter.value = next
+  personalTab.value = 'flow'
   chapter.value = next
   if (year !== undefined) selectedYear.value = year
-  if (next === 'decade') selectedCycle.value = ''
   void read()
 }
 function openCycle(start: string) {
@@ -362,6 +428,8 @@ function openCycle(start: string) {
 }
 function chooseProfile(id: string) {
   members.value = [id]
+  selectedPillar.value = 2
+  ruleChanges.value = []
   selectedCycle.value = ''
   void read()
 }
@@ -396,12 +464,14 @@ function openMember(id: string) {
   pairAnchor.value = 'pair-relation-members'
   memberPreview.value = id
 }
-function edit(id?: string, slot?: number) {
-  if (demo.value) return toast('当前为示例档案。切换到个人档案后可编辑。')
+function edit(id?: string, slot?: number, field?: 'clock') {
+  const fromSample = demo.value
+  if (fromSample && id) return
   if (id && !profiles.value.some((p) => p.id === id)) return toast('原档案已删除，这份历史解读仍可查看。')
   const target = destination('charts', q.view === 'match-bazi' ? 'match-bazi' : q.view === 'cycles' ? 'cycles' : 'bazi', {
     ...reportPreviewContext(props.query),
     chapter: chapter.value,
+    tab: personalTab.value,
     year: selectedYear.value ? String(selectedYear.value) : undefined,
     cycle: selectedCycle.value || undefined,
     date: q.date,
@@ -411,18 +481,23 @@ function edit(id?: string, slot?: number) {
     secondSign: q.secondSign,
     topic: q.from === 'concern' ? q.topic : topic.value,
     scene: scene.value,
-    members: members.value.join('~'),
+    sample: fromSample ? '1' : undefined,
+    id: fromSample ? undefined : members.value[0],
+    second: fromSample ? undefined : members.value[1],
+    members: fromSample ? '' : members.value.join('~'),
   })
-  void openChartProfileEditor(target, 'first', (savedId) => {
+  const position = relationMode.value ? slot ?? (!fromSample && members.value[0] ? 1 : 0) : undefined
+  void openChartProfileEditor(target, position === 1 ? 'second' : 'first', (savedId) => {
+    if (fromSample) { void init(false, false, [savedId]); return }
     // A new profile revision must produce a new reading even when the IDs are unchanged.
     restart = true
-    if (relationMode.value) {
-      const position = slot ?? (members.value[0] ? 1 : 0)
+    if (position !== undefined) {
       if (slot !== undefined || !members.value[position]) selectSlot(position, savedId, false)
-    } else members.value = [savedId]
+    }
+    else members.value = [savedId]
     if (readyCount.value) void read()
     else resetResult()
-  }, id, relationMode.value ? slot ?? (members.value[0] ? 1 : 0) : undefined)
+  }, id, position, { useExisting: fromSample, field })
 }
 async function bookmark() {
   if (!reportId.value) return
@@ -437,15 +512,32 @@ function goToSelection() {
   relationSetupOpen.value = true
   void nextTick(() => uni.pageScrollTo({ selector: '#study-selection', duration: 0 }))
 }
-function applyRules() {
+function resetDraft() {
+  rulesDraft.value = { boundary: 'midnight', solar: false }
+  draftGenders.value = {}
+  draftLayers.value = ['month']
+}
+async function applyRules() {
+  const before = study.value
+  const recalculate = boundary.value !== rulesDraft.value.boundary || solar.value !== rulesDraft.value.solar ||
+    JSON.stringify(calculationGenders.value) !== JSON.stringify(draftGenders.value)
+  layers.value = [...draftLayers.value]
   calculationGenders.value = { ...draftGenders.value }
   boundary.value = rulesDraft.value.boundary
   solar.value = rulesDraft.value.solar
   rulesOpen.value = false
-  if (readyCount.value) void read()
+  mobileRailOpen.value = false
+  ruleChanges.value = []
+  if (readyCount.value && (recalculate || !before)) {
+    await read()
+    if (before && study.value && before.members.map(m => m.id).join() === study.value.members.map(m => m.id).join()) {
+      ruleChanges.value = changesToStudy(before, study.value)
+    }
+  }
 }
 function resetForMode() {
   detail.value = false
+  if (demo.value && !savedProfiles.value.length) return edit()
   const publicPair = !demo.value && relationMode.value ? sampleProfiles.slice(0, 2).map(profile => profile.id) : undefined
   void init(!demo.value, false, publicPair)
 }
@@ -472,6 +564,7 @@ function resetForMode() {
         <view v-if="relationMode && study && !relationSetupOpen && !isLocked" class="relation-selection">
           <text class="snapshot-names">{{ pageTitle }}</text>
           <text class="rail-caption">{{ scene }}</text>
+          <button class="rail-btn return-solo" @tap="setMode('natal')">返回个人盘</button>
           <button class="rail-btn" role="button" tabindex="0" @tap="goToSelection" @keydown.enter.prevent="goToSelection">调整参与者与场景</button>
         </view>
         <template v-else>
@@ -501,14 +594,16 @@ function resetForMode() {
             @update:model-value="chooseProfile"
           />
           <view v-else class="member-selection">
-            <view v-for="slot in pairSlots" :key="slot.index" class="stack">
-              <BirthProfilePicker v-if="slotOptions(slot.index).length" compact clearable empty-label="请选择档案"
+            <view class="pair-slots">
+            <view v-for="slot in pairSlots" :key="slot.index" class="stack pair-slot">
+              <BirthProfilePicker compact paired clearable :empty-label="slotOptions(slot.index).length ? '选择' + slot.label : '添加' + slot.label + '档案'"
                 :label="slot.label" :items="slotOptions(slot.index)" :model-value="members[slot.index] || ''"
-                :show-manage="false" @update:model-value="selectSlot(slot.index, $event)" />
-              <view v-else class="member-choice"><text>{{ slot.label }}</text><text>待添加档案</text></view>
+                :show-manage="false" :disabled="demo && !slotOptions(slot.index).length"
+                @empty="edit(undefined, slot.index)" @update:model-value="selectSlot(slot.index, $event)" />
               <button v-if="!demo" class="link-action" @tap="edit(members[slot.index] || undefined, slot.index)">
                 {{ members[slot.index] ? '编辑' + slot.label + '档案' : '为' + slot.label + '添加出生档案' }}
               </button>
+            </view>
             </view>
             <template v-if="readyCount && profiles.length > 2">
               <text class="rail-caption">其他参与者 · 已选 {{ selectedIds.length }} / {{ maxRelationMembers }} 人</text>
@@ -547,14 +642,14 @@ function resetForMode() {
           <button class="link-action" @tap="openRules">计算口径</button>
           <text v-if="pendingLongitude && !rulesOpen" class="notice">请在计算口径中补充出生地或改用民用时间。</text>
           <DetailDialog v-if="rulesOpen" title="计算口径" @close="rulesOpen = false">
-            <view class="rules-box"><text class="rail-caption">子时和真太阳时影响日柱、时柱。年月柱依交节时刻。</text>
+            <view class="rules-box"><text class="panel-head">影响计算</text><text class="rail-caption">子时和真太阳时影响日柱、时柱。年月柱依交节时刻。</text>
             <view v-for="p in activeProfiles.filter(item => !baziGender(item.gender))" :key="p.id" class="stack">
               <SelectField :label="p.name + ' · 本次起运口径'" :model-value="draftGenders[p.id] || ''"
                 :options="[{ value: '', label: '跳过，只看可定的柱' }, { value: 'female', label: '女命' }, { value: 'male', label: '男命' }]"
                 @update:model-value="draftGenders[p.id] = $event" />
               <text class="muted small">用于确定大运顺逆，仅随这一份盘保存。档案性别为{{ profileGender(p) }}。</text>
             </view>
-            <BaziPicker
+            <ColumnPicker
               label="子时规则"
               :display="ruleLabel"
               :value="rulesDraft.boundary"
@@ -573,7 +668,12 @@ function resetForMode() {
               </view>
               <text v-if="placeError" class="error" role="alert">{{ placeError }}</text>
             </view>
-            <button class="rail-btn" :disabled="rulesDraft.solar && missingLongitude" @tap="applyRules">按此口径重排</button>
+            <StudyLayerPicker v-model="draftLayers" />
+            <text class="rail-caption">默认采用午夜换日、出生地民用时间，显示流月。显示列只控制流盘中的对照表。</text>
+            <view v-if="draftSummary.length" class="rules-result"><text v-for="line in draftSummary" :key="line">{{ line }}</text></view>
+            <view class="scene-row"><button class="rail-btn" @tap="resetDraft">恢复默认</button>
+              <button class="rail-btn" @tap="rulesOpen = false">取消</button>
+              <button class="btn primary apply-rules" :disabled="rulesDraft.solar && missingLongitude" @tap="applyRules">应用</button></view>
             </view>
           </DetailDialog>
         </template>
@@ -581,16 +681,19 @@ function resetForMode() {
         </DetailDialog>
       </view>
       <view class="study-paper">
-        <view v-if="!relationMode && (profiles.length || isLocked)" class="chapter-tabs">
+        <view v-if="!relationMode && (profiles.length || isLocked)" id="study-tabs" class="chapter-tabs" aria-label="八字页签">
           <button
-            v-for="tab in chapters"
+            v-for="tab in personalTabs"
             :key="tab.key"
             class="study-tab"
-            :class="{ chosen: chapter === tab.key }"
-            @tap="changeChapter(tab.key)"
+            :class="{ chosen: personalTab === tab.key }" :aria-pressed="personalTab === tab.key"
+            @tap="selectTab(tab.key)"
           >
-            <text>{{ tab.label }}</text><text>{{ tab.title }}</text>
+            <text>{{ tab.label }}</text>
           </button>
+        </view>
+        <view v-if="ruleChanges.length" class="rules-result" role="status">
+          <text class="panel-head">本次重排</text><text v-for="line in ruleChanges" :key="line">{{ line }}</text>
         </view>
         <view v-if="loading" class="state-box" role="status"><text>正在排盘…</text></view>
         <view v-else-if="error" class="state-box"
@@ -618,7 +721,8 @@ function resetForMode() {
             :key="[study.members[0]?.id, study.chapter, study.year].join(':')"
             :result="study"
             :sample="demo"
-            :detailed="detail"
+            :detailed="detail" :tab="personalTab" :flow-year="selectedYear" :pillar="selectedPillar" :layers="layers"
+            @select="selectedPillar = $event" @board="selectTab('chart')" @decade="changeChapter('decade')"
             :editable="!demo && !isLocked"
             :topic="topic"
             @inspect="inspect = $event"
@@ -626,13 +730,13 @@ function resetForMode() {
             @topic="topic = $event"
             @year="changeChapter('annual', $event)"
             @cycle="openCycle"
-            @edit="edit(members[0])"
+            @edit="edit(members[0], undefined, 'clock')"
           />
           <text v-if="study.chapter === 'relations'" class="relation-version">{{ relationStatus }}<text v-if="savedRecord"> · {{ displayDate(savedRecord.date) }}</text> · {{ study.version }}</text>
           <StudyRelations :reading-id="reportId" :sample="demo"
             v-if="study.chapter === 'relations'"
             :key="members.join(',')"
-            :result="study"
+            :result="study" :position="panelPosition(study)" @position="rememberRootPanel"
             :filter="filter"
             :detailed="detail"
             :direction="rootDirection"
@@ -654,16 +758,18 @@ function resetForMode() {
           <view v-if="reportId" class="record-actions"
             ><button class="rail-btn" @tap="bookmark">{{ saved ? '已收藏' : '收藏这份解读' }}</button
             ><ResultQuestion v-if="members.length <= 2" :reading-id="reportId" role-id="report" scope="本次保存的八字解读" />
-            <NavLink v-if="reportTarget" class="btn" :to="reportTarget" mode="redirect">用这份记录看报告</NavLink>
             <ReadingEvidence v-if="savedRecord" :reading="savedRecord" />
           </view
           >
+          <view v-if="reportId || demo" class="report-access">
+            <NavLink class="btn" :to="reportTarget || destination('ai', 'preview', { id: relationMode ? 'match-bazi' : 'bazi', source: reportId || undefined })" :mode="reportTarget ? 'redirect' : 'navigate'">{{ reportId ? '用这份记录看报告' : '查看报告示例' }}</NavLink>
+          </view>
         </template>
       </view>
     </view>
     <DetailDialog v-if="selectedPair" :title="selectedPair.members.map(item => item.name).join(' × ')"
       category="组内双人对照" return-label="返回整组" start-expanded :scroll-target="pairAnchor" @close="closePair">
-      <StudyRelations :reading-id="reportId" :sample="demo" :original="study" :result="selectedPair" :direction="pairDirection" filter="" :detailed="false" in-pair
+      <StudyRelations :reading-id="reportId" :sample="demo" :original="study" :result="selectedPair" :position="panelPosition(selectedPair)" @position="rememberPairPanel" :direction="pairDirection" filter="" :detailed="false" in-pair
         @inspect="openPairEvidence" @member="openMember" @direction="pairDirection = $event" />
     </DetailDialog>
     <DetailDialog v-if="member && memberBoard" :title="member.name + '的原盘'" category="本次对照所用四柱" start-expanded
@@ -682,7 +788,18 @@ function resetForMode() {
   </view>
 </template>
 <style scoped>
+.rules-result { display:grid; gap:5px; padding:12px; background:var(--reading-contrast); border:1px solid var(--gilt-edge); border-radius:9px; }
 .mobile-rel-action { display: none; }
+.report-access { min-height: 60px; }
+.report-access :deep(.btn) {
+  position: fixed;
+  z-index: 12;
+  right: max(var(--content-gutter), calc((100vw - 1260px) / 2));
+  bottom: calc(var(--shell-bottom-inset, 0px) + 8px);
+  min-height: 44px;
+  background: var(--curtain);
+  border: 1px solid var(--gilt-edge);
+}
 .relation-selection { display: grid; gap: 8px; }
 .relation-tools { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .relation-version { display: block; color: #d0bcae; font-size: 12px; margin-bottom: 10px; }
@@ -833,7 +950,7 @@ function resetForMode() {
 .study-tab text:first-child {
   font-size: 17px;
 }
-.study-tab text:last-child {
+.study-tab text + text {
   font-size: 11px;
   opacity: 0.85;
 }
@@ -883,9 +1000,9 @@ function resetForMode() {
   margin-top: 18px;
 }
 .study-mobile-actions { display: none; }
-@media (max-width: 767px) {
+@media (max-width: 899px) {
   .study-mobile-actions { display: flex; gap: 8px; margin-bottom: 8px; }
-  .study-mobile-actions .rail-btn { min-height: 36px; }
+  .study-mobile-actions .rail-btn { min-height: 44px; }
   .study-rail.mobile-rail-collapsed { display: none; }
   .has-personal-result .study-mast { display: none; }
   .study-mast {
@@ -944,4 +1061,9 @@ function resetForMode() {
     min-height: 125px;
   }
 }
+ .pair-slots { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; width:100%; }
+.pair-slot { min-width:0; display:grid; grid-template-rows:1fr auto; align-self:stretch; justify-items:stretch; }
+.member-selection { align-items:stretch; }
+.pair-slot .link-action { min-height:44px; text-align:left; }
+@media (min-width:376px) and (max-width:767px) { .pair-slots { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 </style>

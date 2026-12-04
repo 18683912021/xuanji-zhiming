@@ -67,6 +67,8 @@ class Location(BaseModel):
 
 
 class ChartMember(Location):
+    latitude: CoordinateLatitude | None = None
+    longitude: CoordinateLongitude | None = None
     profile_id: UUID
     birth: BirthInput | None = None
     time_precision: Literal["minute", "second"] | None = None
@@ -78,6 +80,7 @@ class DestinationLocation(Location):
 
 class AdvancedInput(BaseModel):
     method: ChartMethod
+    source_reading_id: UUID | None = None
     first: ChartMember
     second: ChartMember | None = None
     target_date: DateOption | None = None
@@ -114,15 +117,18 @@ class AdvancedInput(BaseModel):
 
 
 def natal_input(member: ChartMember, profile, options: AdvancedInput) -> AstroInput:
-    birth = member.birth or BirthInput.model_validate(profile.birth)
+    birth = member.birth or BirthInput.from_saved(profile.birth)
     clock = birth.birth_time
     if clock is None:
         raise ApiError(422, "advanced_requires_birth_time", "请补充出生时刻后再计算进阶盘。")
+    if member.latitude is None or member.longitude is None:
+        raise ApiError(422, "advanced_requires_birth_place", "请补充出生地经纬度后再计算进阶盘。")
     precision = birth_precision(birth, member.time_precision if member.birth else profile.details.get("time_precision"))
     return AstroInput(
         birth=birth, time_precision=precision,
         latitude=member.latitude, longitude=member.longitude,
-        place=member.place or profile.details.get("city", ""), place_source=member.place_source,
+        place=member.place or profile.details.get("city", ""),
+        place_source=None if options.source_reading_id else member.place_source,
         **options.model_dump(include={"zodiac", "house_system", "orb", "extras", "node_type"}),
     )
 
@@ -347,6 +353,8 @@ def build_advanced(options: AdvancedInput, profiles: list) -> dict:
     for person, profile in zip(filter(None, (options.first, options.second)), profiles, strict=True):
         config = natal_input(person, profile, options)
         natal = build_astro(config)
+        if options.source_reading_id and person.place_source:
+            natal["place_source"] = person.place_source.model_dump()
         members.append({"id": str(profile.id), "name": profile.name,
                         "birth": config.birth.model_dump(mode="json"), "chart": natal})
         configs.append(config)

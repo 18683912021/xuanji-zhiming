@@ -111,11 +111,16 @@ async function submit() {
 </script>
 
 <template>
+  <view class="panel stack support-contact">
+    <text class="panel-head">站内客服</text>
+    <text class="muted small">{{ live ? '填写下方反馈，提交后可凭单号在「我的反馈」查看进度。' : '当前为本机体验，填写的内容会保存在这台设备。' }}</text>
+  </view>
   <view class="split support-workspace">
     <view class="panel stack support-form">
       <AppIcon name="note" class="support-mark" />
       <text class="panel-head">提交反馈</text>
       <textarea v-model="text" :cursor-spacing="80" class="field area" aria-label="反馈内容" maxlength="600" placeholder="描述你遇到的情况" />
+"      <text class="muted small">{{ text.length }} / 600</text>
       <button class="btn primary feedback-save" :class="{ 'above-keyboard': keyboardBottom }" :style="{ '--keyboard-bottom': keyboardBottom }" :disabled="sending || !text.trim()" @tap="submit">
         {{ sending ? '正在提交…' : !live ? '保存本机反馈' : account.state.value ? '提交反馈' : '登录后提交反馈' }}
       </button>

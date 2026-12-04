@@ -1,17 +1,22 @@
 <script setup lang="ts">
 import InterpretationPanel from '../../features/divination/InterpretationPanel.vue'
 import { studyInterpretation } from '../../features/charts/studyInterpretation'
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
+import StudyFlowColumns from './StudyFlowColumns.vue'
 import BaziBoard from '../../features/charts/BaziBoard.vue'
-import BaziPicker from './BaziPicker.vue'
+import ColumnPicker from '../../components/ColumnPicker.vue'
 import StudyCard from './StudyCard.vue'
 import { pillarKeys, projectBazi } from '../../features/charts/bazi'
 import { placePrecision } from '../../features/charts/chartBirth'
-import { topics, type Insight, type Study } from '../../features/charts/study'
+import { topics, studyPrecision, type PersonalTab, type FlowLayer, type Insight, type Study } from '../../features/charts/study'
 
-const props = defineProps<{ result: Study; readingId?: string; topic: string; detailed: boolean; sample?: boolean; editable?: boolean }>()
-defineEmits<{ inspect: [Insight]; topic: [string]; year: [number]; cycle: [string]; edit: []; 'toggle-detail': [] }>()
-const fullTimeline = ref(false)
+const props = defineProps<{ result: Study; readingId?: string; topic: string; tab: PersonalTab; flowYear?: number; pillar: number; layers: FlowLayer[]; detailed: boolean; sample?: boolean; editable?: boolean }>()
+const emit = defineEmits<{ select: [number]; board: []; decade: []; inspect: [Insight]; topic: [string]; year: [number]; cycle: [string]; edit: []; 'toggle-detail': [] }>()
+const godsExpanded = ref(false)
+function selectPillar(index: number) {
+  emit('select', index)
+  if (props.tab !== 'chart') emit('board')
+}
 const member = computed(() => props.result.members[0]!)
 const chart = computed(() => member.value.chart)
 const board = computed(() => projectBazi(chart.value))
@@ -19,16 +24,21 @@ const pillarNames = ['年柱', '月柱', '日柱', '时柱']
 const cycles = computed(() =>
   chart.value.major_cycles?.status === 'ready' ? chart.value.major_cycles.periods : [],
 )
+const yearAnchor = ref('')
+const cycleAnchor = ref('')
+watch(() => [props.result.year, props.result.period?.start, props.result.chapter], async () => {
+  yearAnchor.value = ''
+  cycleAnchor.value = ''
+  await nextTick()
+  if (props.result.year) yearAnchor.value = 'bazi-year-' + props.result.year
+  const index = cycles.value.findIndex(c => c.start === props.result.period?.start)
+  if (index >= 0) cycleAnchor.value = 'bazi-cycle-' + index
+}, { immediate: true, flush: 'post' })
 const nextCycle = computed(() => {
   if (props.result.next_period !== undefined) return props.result.next_period
   const index = cycles.value.findIndex(p => p.start === props.result.current_period?.start)
   if (index >= 0) return cycles.value[index + 1]
   if (props.result.cards[0]?.title === '尚未起运') return cycles.value[0]
-})
-const visibleCycles = computed(() => {
-  if (fullTimeline.value) return cycles.value
-  const starts = [props.result.current_period?.start, nextCycle.value?.start, props.result.period?.start]
-  return cycles.value.filter(p => starts.includes(p.start))
 })
 const chosenStage = computed(() => props.result.segments.find(segment =>
   segment.start === props.result.active_segment_start) || props.result.segments[0])
@@ -55,6 +65,7 @@ const yearOptions = computed(() => {
       })).reverse()
     : []
 })
+const ascendingYears = computed(() => [...yearOptions.value].reverse())
 const draftYear = ref('')
 const decadeOf = (year: string) => year.slice(0, -1) + '0'
 const yearColumns = computed(() => {
@@ -123,6 +134,13 @@ const guide = computed(() => {
       <text class="kicker">{{ sample ? '公开示例 · ' : '' }}{{ member.name }}</text>
       <text class="section-title">{{ result.year ? result.year + ' 年 · ' + result.annual + '流年' : result.title }}</text>
     </view>
+    <text class="range">{{ board.birthDate || board.solarDate }} {{ board.birthTime || '' }} · {{ studyPrecision(member) }} · {{ board.timezone }}</text>
+    <BaziBoard :reading="board" compact :summary="tab !== 'chart'" :pillar="pillar" @select="selectPillar" />
+    <text v-if="mainInsight?.evidence[0]" class="range basis-line">{{ mainInsight.evidence[0].value }}</text>
+    <view v-if="tab === 'flow'" class="brief-actions flow-mode" aria-label="岁运周期">
+      <button class="minor" :class="{active: result.chapter === 'decade'}" @tap="$emit('decade')">大运</button>
+      <button class="minor" :class="{active: result.chapter === 'annual'}" @tap="$emit('year', result.year || flowYear || result.current_year)">流年</button>
+    </view>
     <view class="reading-intro">
       <view v-if="mainInsight" class="brief-copy">
         <text class="brief-title">{{ mainInsight.title }}</text>
@@ -132,7 +150,7 @@ const guide = computed(() => {
         <view class="brief-actions">
           <button class="minor" role="button" tabindex="0" aria-haspopup="dialog" @tap="$emit('inspect', mainInsight)"
             @keydown.enter.prevent="$emit('inspect', mainInsight)" @keydown.space.prevent="$emit('inspect', mainInsight)">查看本段依据</button>
-          <button class="minor" :aria-expanded="detailed" @tap="$emit('toggle-detail')">
+          <button v-if="tab !== 'chart'" class="minor" :aria-expanded="detailed" @tap="$emit('toggle-detail')">
             {{ detailed ? '收起详版' : '查看详版' }}
           </button>
         </view>
@@ -145,9 +163,9 @@ const guide = computed(() => {
         <button v-if="editable" class="minor" @tap="$emit('edit')">补充档案</button>
       </view>
     </view>
-    <view v-if="detailed" class="detailed-board">
+    <view v-if="tab === 'chart' || detailed" class="detailed-board">
       <text class="segment-title">四柱与计算口径</text>
-      <BaziBoard :key="member.id + result.version" :reading="board" />
+      <BaziBoard v-if="tab !== 'chart'" :reading="board" :pillar="pillar" @select="$emit('select', $event)" />
       <text v-if="chart.longitude != null" class="range">
         经度 {{ chart.longitude }}° · {{ chart.place_source ? placePrecision(chart.place_source) : '本次计算输入' }}
         {{ chart.place_source?.version || '' }}
@@ -160,9 +178,11 @@ const guide = computed(() => {
     </view>
     <view class="reading-followup">
     <template v-if="result.chapter === 'decade'">
-      <view v-if="cycles.length" class="timeline">
+      <scroll-view v-if="cycles.length" scroll-x class="time-scroll" aria-label="大运时间条" :scroll-into-view="cycleAnchor">
+      <view class="timeline">
         <button
-          v-for="p in visibleCycles"
+          v-for="(p, index) in cycles"
+          :id="'bazi-cycle-' + index"
           :key="p.start"
           class="cycle-item"
           :class="{ active: p.start === result.period?.start }"
@@ -178,15 +198,13 @@ const guide = computed(() => {
           <text>{{ p.ganzhi }}</text><text>{{ p.start.slice(0, 10) }} 至 {{ p.end.slice(0, 10) }}</text>
         </button>
       </view>
+      </scroll-view>
       <view v-if="result.next_insight && result.period?.start !== nextCycle?.start" class="candidate next-brief">
         <text class="brief-title">下一步 · {{ nextCycle?.ganzhi }}大运</text>
         <text>{{ result.next_insight.text }}</text>
         <button class="minor" role="button" tabindex="0" aria-haspopup="dialog" @tap="$emit('inspect', result.next_insight)"
           @keydown.enter.prevent="$emit('inspect', result.next_insight)">查看下步大运依据</button>
       </view>
-      <button v-if="fullTimeline || cycles.length > visibleCycles.length" class="minor all-cycles" @tap="fullTimeline = !fullTimeline">
-        {{ fullTimeline ? '收起时间轴' : '展开全部运柱' }}
-      </button>
       <view v-if="result.period" class="period-info"
         ><text>{{ result.period.start }} 至 {{ result.period.end }} 前 · 北京时间</text
         ><button
@@ -204,6 +222,10 @@ const guide = computed(() => {
         </button></view
       >
     </template>
+    <scroll-view v-if="result.chapter === 'annual' && yearOptions.length" scroll-x class="time-scroll" aria-label="流年时间条" :scroll-into-view="yearAnchor">
+      <view class="timeline years"><button v-for="y in ascendingYears" :key="y.value" :id="'bazi-year-' + y.value" class="minor year-chip"
+        :aria-pressed="y.value === String(result.year)" :class="{active: y.value === String(result.year)}" @tap="$emit('year', Number(y.value))">{{ y.label }}</button></view>
+    </scroll-view>
     <view v-if="result.chapter === 'annual'" class="annual-controls">
       <button
         class="minor prev-year"
@@ -212,7 +234,7 @@ const guide = computed(() => {
       >
         上一年
       </button>
-      <BaziPicker
+      <ColumnPicker
         label="选择流年"
         :display="result.year + ' 年'"
         :columns="yearColumns" @open="draftYear = String(result.year)" @pick="pickYear"
@@ -233,6 +255,7 @@ const guide = computed(() => {
         今年
       </button>
     </view>
+    <StudyFlowColumns v-if="result.chapter === 'annual'" :result="result" :layers="layers" />
     <view v-if="result.chapter !== 'decade'" class="topic-row" aria-label="阅读维度">
       <button
         v-for="t in topics"
@@ -263,6 +286,15 @@ const guide = computed(() => {
         >现有柱位不足以展开这一维度。可补充档案，或切回「全部」查看已知依据。</text
       >
     </template>
+    <view v-if="tab === 'birth'" class="gods-section">
+      <text class="segment-title">十神解读</text>
+      <text class="range">{{ board.dayMaster ? '以日干' + board.dayMaster + '为参照，逐柱核对天干主星和地支藏干。' : '日干待定，十神须保留到出生时段确认后。' }}</text>
+      <button v-if="!godsExpanded" class="minor" :aria-expanded="false" @tap="godsExpanded = true">展开十神全文</button>
+      <template v-else><view v-for="item in board.pillars" :key="item.label" class="candidate">
+        <text>{{ item.label }} · {{ item.text }}</text><text>天干十神 · {{ item.deity || '待定' }}</text>
+        <text>藏干 · {{ item.hidden }}　藏干十神 · {{ item.hiddenDeities?.join('、') || '待定' }}</text>
+      </view><button class="minor close-gods" :aria-expanded="true" @tap="godsExpanded = false">收起十神全文</button></template>
+    </view>
     </view>
   </view>
 </template>
@@ -314,12 +346,12 @@ const guide = computed(() => {
   color: #fff2d9;
   text-shadow: 0 2px 12px #170d1e;
 }
-.timeline {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(142px, 1fr));
-  gap: 9px;
-  margin-bottom: 8px;
-}
+.time-scroll { width:100%; min-width:0; white-space:nowrap; }
+.timeline { display:inline-flex; gap:8px; padding:3px 1px 8px; }
+.timeline .cycle-item { flex:0 0 162px; min-width:162px; }
+.timeline .year-chip { flex:none; min-width:78px; min-height:44px; }
+.gods-section { display:grid; gap:8px; margin-top:12px; }
+.flow-mode { margin-block:10px; }
 .cycle-item {
   display: flex;
   flex-direction: column;

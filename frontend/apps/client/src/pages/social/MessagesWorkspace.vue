@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { beijingStamp } from '../../shared/beijingTime'
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import CommunityAvatar from '../../features/social/CommunityAvatar.vue'
 import AppSwitch from '../../components/AppSwitch.vue'
@@ -8,9 +9,11 @@ import SelectField from '../../components/SelectField.vue'
 import { changeBlock, chatOutbox, listBlocks, listNotices, listRooms, listShareCards, markNoticeRead, markRoomRead,
   notificationsEnabled, openRoom, readMessages, readShareCard, refreshSocialStats, reportChat, roomDetails,
   sendChatMessage, socialStats, type ChatMessage, type ChatPeer, type ChatRoom, type InboxCategory,
-  type InboxCursor, type InboxNotice, type ShareChoice } from '../../features/social/remote'
+  type InboxCursor, type InboxNotice, type InteractionKind, type ShareChoice } from '../../features/social/remote'
 import { accountStore, ApiError, apiMessage, identity, requestId, restoreIdentity } from '../../shared/api'
 import { confirmAction, destination, go, type Query } from '../../shared/navigation'
+import { usePageAnchor } from '../../shared/listViewport'
+import { changeCommunityRelation } from '../../features/social/community'
 
 const props = defineProps<{ view: 'messages' | 'chat' | 'blocks'; query: Query }>()
 const tabs = [
@@ -20,6 +23,10 @@ const tabs = [
 const storedView = accountStore<{ category: InboxCategory; unread?: boolean; filters?: Partial<Record<InboxCategory, boolean>> }>('social-inbox-view', { category: 'chat', filters: {} })
 const category = ref<InboxCategory>('chat')
 const unread = ref(false)
+const interaction = ref<InteractionKind>(props.query.inboxKind === 'post' ? 'post' : 'follow')
+const noticeBusy = ref('')
+const scrollTo = usePageAnchor()
+let anchor = props.query.messageRef || ''
 const roomRows = shallowRef<ChatRoom[]>([])
 const noticeRows = shallowRef<InboxNotice[]>([])
 const blocked = shallowRef<ChatPeer[]>([])
@@ -58,6 +65,8 @@ const draft = computed(() => room.value && chatOutbox.state.value[room.value.id]
 const selectedCard = computed(() => shares.value?.find(item => item.id === selectedShare.value))
 const loginTarget = computed(() => destination('login', undefined, {
   next: 'social', nextView: props.view, id: props.query.id, peer: props.query.peer, category: props.query.category,
+  from: props.query.from, messageRef: props.query.messageRef, inboxKind: props.query.inboxKind,
+  matchTab: props.query.matchTab, matchPeer: props.query.matchPeer,
 }))
 const reasons = [
   { value: 'harassment', label: '骚扰或攻击' }, { value: 'spam', label: '垃圾消息' },
@@ -69,6 +78,7 @@ let pollTimer: ReturnType<typeof setInterval> | undefined
 let polling = false
 let latestScroll = 0
 let listScrollTop = 0
+let returnAfterReading = ''
 let loadedMore = false
 let entryRun = 0
 let syncedThrough: number | undefined
@@ -76,10 +86,7 @@ const positions = new Map<InboxCategory, { top: number; unread: boolean; cursor?
 const recovering = ref(false)
 
 function time(value: string) {
-  const parsed = new Date(value)
-  if (Number.isNaN(parsed.valueOf())) return ''
-  const part = (n: number) => String(n).padStart(2, '0')
-  return `${part(parsed.getMonth()+1)}-${part(parsed.getDate())} ${part(parsed.getHours())}:${part(parsed.getMinutes())}`
+  return beijingStamp(value, true).slice(5)
 }
 function merge<T extends { id: string }>(first: T[], second: T[]) {
   const seen = new Set(first.map(item => item.id))
@@ -98,27 +105,49 @@ async function list(append = false, retain = false) {
   const stamp = ++revision
   const page = props.view === 'chat' ? 'chat' : category.value
   const endpoint = append ? cursor.value : undefined
+  const keep = retain && loadedMore ? (page === 'chat' ? roomRows.value.length : noticeRows.value.length) : 0
+  const near = page === category.value && !append ? anchor : undefined
   loading.value = true
   error.value = ''
   try {
+    let continuation = endpoint
     if (page === 'chat') {
-      const data = await listRooms(props.view !== 'chat' && unread.value, endpoint)
-      if (stamp !== revision || id !== owner.value) return
-      roomRows.value = append ? merge(roomRows.value, data.items) : retain && loadedMore ? merge(data.items, roomRows.value) : data.items
-      if (!retain || !loadedMore) cursor.value = data.next || undefined
+      let rows = append ? roomRows.value : []
+      do {
+        const data = await listRooms(props.view !== 'chat' && unread.value, continuation, near)
+        if (stamp !== revision || id !== owner.value) return
+        rows = merge(rows, data.items)
+        continuation = data.next || undefined
+      } while (!append && continuation && rows.length < keep)
+      roomRows.value = rows
     } else {
-      const data = await listNotices(page, unread.value, endpoint)
-      if (stamp !== revision || id !== owner.value) return
-      noticeRows.value = append ? merge(noticeRows.value, data.items) : retain && loadedMore ? merge(data.items, noticeRows.value) : data.items
-      if (!retain || !loadedMore) cursor.value = data.next || undefined
+      let rows = append ? noticeRows.value : []
+      do {
+        const data = await listNotices(page, unread.value, continuation, interaction.value, near)
+        if (stamp !== revision || id !== owner.value) return
+        rows = merge(rows, data.items)
+        continuation = data.next || undefined
+      } while (!append && continuation && rows.length < keep)
+      noticeRows.value = rows
     }
+    cursor.value = continuation
     if (append) loadedMore = true
   } catch (cause) { if (stamp === revision) error.value = apiMessage(cause) }
   finally { if (stamp === revision) loading.value = false }
 }
 
+function switchInteraction(value: InteractionKind) {
+  if (value === interaction.value) return
+  anchor = ''
+  interaction.value = value
+  noticeRows.value = []
+  cursor.value = undefined
+  loadedMore = false
+  void list()
+}
 function filter(next: InboxCategory, onlyUnread?: boolean) {
   if (next === category.value && (onlyUnread === undefined || onlyUnread === unread.value)) return
+  anchor = ''
   const sameCategory = next === category.value
   if (!sameCategory) positions.set(category.value, { top: listScrollTop, unread: unread.value, cursor: cursor.value, rooms: roomRows.value, notices: noticeRows.value, loadedMore })
   const previous = sameCategory ? undefined : positions.get(next)
@@ -146,7 +175,7 @@ async function startRoom() {
     username.value = ''
     finding.value = false
     await nextTick()
-    await go(destination('social','chat',{ id: item.id }))
+    await go(destination('social','chat',{ id: item.id, from: 'messages', category: 'chat', messageRef: item.id }))
   } catch (cause) { if (actor === owner.value) findError.value = apiMessage(cause) }
   finally { if (actor === owner.value) changing.value = false }
 }
@@ -163,19 +192,39 @@ async function mark(id: string) {
   } catch (cause) { error.value = apiMessage(cause) }
 }
 function noticeLink(item: InboxNotice) {
+  if (item.target_available === false) return
+  const origin = { from:'messages', category:category.value, messageRef:item.id,
+    inboxKind: category.value === 'interaction' ? interaction.value : undefined }
   switch (item.target_kind) {
     case 'calendar_event': return destination('account', 'event-edit', { id: item.target_id })
-    case 'pair-invitation': return destination('social', 'invite', { invite: item.target_id })
-    case 'community_profile': return destination('social', 'person', { id: item.target_id })
-    case 'community_post': return destination('social', 'post', { id: item.target_id })
+    case 'pair-invitation': return destination('social', 'invite', { ...origin, invite: item.target_id, direction: 'received' })
+    case 'community_profile': return destination('social', 'person', { ...origin, id: item.target_id })
+    case 'community_post': return destination('social', 'post', { ...origin, id: item.target_id })
   }
+}
+async function followBack(item: InboxNotice) {
+  if (!item.actor || item.following || noticeBusy.value) return
+  const actor = owner.value
+  noticeBusy.value = item.id
+  error.value = ''
+  try {
+    await changeCommunityRelation(item.actor.id, 'follow', true)
+    if (actor === owner.value) await list(false, true)
+  } catch (cause) { if (actor === owner.value) error.value = apiMessage(cause) }
+  finally { if (actor === owner.value) noticeBusy.value = '' }
+}
+function keepReadItemInView(id: string) {
+  if (!unread.value) return
+  unread.value = false
+  anchor = returnAfterReading = id
 }
 async function openNotice(item: InboxNotice) {
   const actor = owner.value
-  if (item.unread) await mark(item.id)
-  if (actor !== owner.value) return
   const target = noticeLink(item)
-  if (target) await go(target)
+  if (!target) return
+  keepReadItemInView(item.id)
+  if (item.unread) await mark(item.id)
+  if (actor === owner.value) await go(target)
 }
 async function setNoticePreference(next: boolean) {
   changing.value = true
@@ -260,6 +309,7 @@ async function refreshRoom(initial = false) {
   if (owner.value !== member) return
   syncedThrough = initial ? data.items.at(-1)?.sequence : Math.max(syncedThrough || 0, data.items.at(-1)?.sequence || 0)
   room.value = current
+  if (!current.can_send) { cardOpen.value = false; card.value = undefined; shares.value = undefined }
   if (initial) { messages.value = data.items; older.value = data.more }
   else messages.value = merge(messages.value, data.items).sort((a, b) => a.sequence - b.sequence)
   if (initial || data.items.length) {
@@ -375,17 +425,23 @@ async function initialize() {
     if (props.view === 'blocks') await loadBlocks()
     else if (props.view === 'chat') {
       if (!props.query.id && props.query.peer) {
-        const opened = await openRoom({ peer_id: props.query.peer })
-        if (run === entryRun && actor === owner.value) await go(destination('social', 'chat', { ...props.query, id: opened.id, peer: undefined }), 'replace')
+        const opened = await openRoom({ peer_id: props.query.peer, via: props.query.from === 'matching' || props.query.from === 'birthday' ? 'matching' : undefined })
+        if (run === entryRun && actor === owner.value) await go(destination('social', 'chat', { ...props.query, id: opened.id, peer: undefined, roomPeer: opened.peer.id }), 'replace')
         return
       }
       await refreshRoom(true)
       void list()
     } else {
       category.value = tabs.find(tab => tab.id === props.query.category)?.id || storedView.state.value.category
-      unread.value = storedView.state.value.filters?.[category.value]
-        ?? (storedView.state.value.category === category.value && Boolean(storedView.state.value.unread))
+      anchor = props.query.messageRef || ''
+      interaction.value = props.query.inboxKind === 'post' ? 'post' : 'follow'
+      unread.value = !anchor && (storedView.state.value.filters?.[category.value]
+        ?? (storedView.state.value.category === category.value && Boolean(storedView.state.value.unread)))
       await list()
+      if (anchor && actor === owner.value) {
+        await nextTick()
+        scrollTo('#inbox-' + anchor, 90)
+      }
     }
     void refreshSocialStats().catch(() => undefined)
   } catch (cause) { if (run === entryRun) error.value = apiMessage(cause) }
@@ -394,6 +450,16 @@ async function initialize() {
 function resume() {
   const scrollTop = listScrollTop
   active = true
+  if (props.view === 'messages' && returnAfterReading) {
+    const item = returnAfterReading
+    returnAfterReading = ''
+    const actor = owner.value
+    void list().then(async () => {
+      await nextTick()
+      if (active && actor === owner.value && anchor === item) scrollTo('#inbox-' + item, 90)
+    })
+    return
+  }
   if (props.view === 'messages' && scrollTop > 0) void nextTick(() => { uni.pageScrollTo({ scrollTop, duration: 0 }) })
   void poll()
 }
@@ -413,10 +479,12 @@ watch(owner, (current, previous) => {
   roomRows.value = []
   noticeRows.value = []
   blocked.value = []
+  noticeBusy.value = ''
   cursor.value = undefined
   loadedMore = false
   positions.clear()
   listScrollTop = 0
+  returnAfterReading = ''
   input.value = ''
   username.value = ''
   finding.value = false
@@ -439,7 +507,7 @@ onUnmounted(() => { pause(); clearInterval(pollTimer); revision++; entryRun++ })
 <template>
   <view class="stack messages-workspace" :class="{ 'messages-chat': view === 'chat' }">
     <text v-if="!ready" class="panel muted" role="status">正在读取消息…</text>
-    <view v-else-if="!owner" class="panel stack">
+    <view v-else-if="!owner" class="panel stack task-notice">
       <text>登录后可查看真人私聊、关注互动和邀请。</text>
       <NavLink class="btn primary" :to="loginTarget">登录消息中心</NavLink>
     </view>
@@ -458,7 +526,7 @@ onUnmounted(() => { pause(); clearInterval(pollTimer); revision++; entryRun++ })
 
       <template v-else-if="view === 'messages'">
         <view class="panel stack">
-          <view class="inbox-heading"><text class="panel-head">消息分类</text>
+          <view class="inbox-heading"><text class="panel-head">真人与社区消息</text>
             <button class="link" aria-haspopup="dialog" @tap="settings = true">更多</button>
           </view>
           <view class="chips" aria-label="消息分类">
@@ -467,6 +535,7 @@ onUnmounted(() => { pause(); clearInterval(pollTimer); revision++; entryRun++ })
               {{ tab.label }}{{ socialStats?.unread[tab.id] ? ' · ' + socialStats.unread[tab.id] + (tab.id === 'chat' ? ' 个未读会话' : ' 条未读') : '' }}
             </button>
           </view>
+          <NavLink class="link inbox-ai" :to="destination('ai','history')">查看 AI 对话历史</NavLink>
         </view>
         <view class="panel stack">
           <view class="inbox-heading"><text class="panel-head">{{ tabs.find(item => item.id === category)?.label }}</text>
@@ -476,17 +545,37 @@ onUnmounted(() => { pause(); clearInterval(pollTimer); revision++; entryRun++ })
               @tap="filter(category,!unread)" @keydown.enter.prevent="filter(category,!unread)">仅看未读</button>
           </view>
           <template v-if="category === 'chat'">
-            <NavLink v-for="item in roomRows" :key="item.id" class="row-link inbox-room" :to="destination('social','chat',{ id: item.id })">
+            <NavLink v-for="item in roomRows" :id="'inbox-' + item.id" :key="item.id" class="row-link inbox-room" :to="destination('social','chat',{ id: item.id, from: 'messages', category: 'chat', messageRef: item.id })"
+              @tap="keepReadItemInView(item.id)" @click="keepReadItemInView(item.id)">
               <CommunityAvatar :avatar="item.peer.avatar" />
               <view class="inbox-copy"><text>{{ item.peer.name }}</text><text class="muted small">{{ item.latest }}</text></view>
               <view class="inbox-meta"><text v-if="item.unread" class="gold">未读</text><text class="muted small">{{ time(item.updated_at) }}</text></view>
             </NavLink>
           </template>
           <template v-else>
-            <view v-for="notice in noticeRows" :key="notice.id" class="row inbox-notice">
-              <button class="link inbox-copy" @tap="openNotice(notice)"><text>{{ notice.title }}</text><text class="small muted">{{ notice.summary }}</text></button>
-              <button v-if="notice.unread" class="btn notice-read" @tap="mark(notice.id)">标记已读</button>
-              <text v-else class="muted small">已读</text>
+            <view v-if="category === 'interaction'" class="chips" aria-label="关注互动分类">
+              <button class="chip" :class="{ selected: interaction === 'follow' }" :aria-pressed="interaction === 'follow'" @tap="switchInteraction('follow')">新关注</button>
+              <button class="chip" :class="{ selected: interaction === 'post' }" :aria-pressed="interaction === 'post'" @tap="switchInteraction('post')">动态互动</button>
+            </view>
+            <view v-for="notice in noticeRows" :id="'inbox-' + notice.id" :key="notice.id" class="row inbox-notice">
+              <button v-if="notice.actor && notice.target_kind === 'community_profile' && notice.target_available !== false"
+                class="notice-avatar" :aria-label="'查看' + notice.actor.name + '的公开主页'" @tap="openNotice(notice)">
+                <CommunityAvatar :avatar="notice.actor.avatar" />
+              </button>
+              <CommunityAvatar v-else-if="notice.actor" :avatar="notice.actor.avatar" />
+              <view class="inbox-copy">
+                <button v-if="notice.target_available !== false" class="link inbox-open" @tap="openNotice(notice)">{{ notice.actor?.name ? notice.actor.name + ' · ' : '' }}{{ notice.title }}</button>
+                <text v-else class="inbox-unavailable">{{ notice.title }} · 原内容已不可访问</text>
+                <text class="small muted">{{ notice.preview || notice.summary }}</text>
+                <text class="small muted">{{ time(notice.created_at) }}</text>
+              </view>
+              <view class="actions inbox-notice-actions">
+                <button v-if="notice.actor && notice.target_kind === 'community_profile' && !notice.following" class="btn notice-follow"
+                  :disabled="!!noticeBusy" @tap="followBack(notice)">回关</button>
+                <text v-else-if="notice.following" class="small gold">互相关注</text>
+                <button v-if="notice.unread" class="btn notice-read" @tap="mark(notice.id)">标记已读</button>
+                <text v-else class="muted small">已读</text>
+              </view>
             </view>
           </template>
           <text v-if="loading" class="muted" role="status">正在读取…</text>
@@ -506,7 +595,7 @@ onUnmounted(() => { pause(); clearInterval(pollTimer); revision++; entryRun++ })
           <view class="inbox-heading chat-heading">
             <CommunityAvatar :avatar="room.peer.avatar" />
             <view class="inbox-copy"><text class="panel-head">{{ room.peer.name }}</text><text class="muted small">真人私聊</text></view>
-            <button class="btn mobile-peer" @tap="peerActions = !peerActions">会话操作</button>
+            <button class="btn mobile-peer" :aria-expanded="peerActions" @tap="peerActions = !peerActions">会话操作</button>
           </view>
           <scroll-view class="private-transcript" scroll-y :scroll-into-view="scrollTarget" :lower-threshold="38" @scroll="scroll" @scrolltolower="reachEnd">
             <view class="stack private-transcript-content">
@@ -514,7 +603,7 @@ onUnmounted(() => { pause(); clearInterval(pollTimer); revision++; entryRun++ })
               <text v-if="!messages.length" class="muted small">还没有消息。</text>
               <view v-for="entry in messages" :id="'dm-' + entry.sequence" :key="entry.id" class="chat-message" :class="{ own: entry.mine }">
                 <view class="chat-bubble">
-                  <text v-if="entry.kind==='text'">{{ entry.text }}</text>
+                  <text v-if="entry.kind==='text'" selectable>{{ entry.text }}</text>
                   <button v-else class="link message-card" @tap="showCard(entry)">
                     {{ entry.card?.available && room.can_send ? (entry.card.title || '授权卡片') + ' · 查看摘要' : '卡片已失效' }}
                   </button>
@@ -550,7 +639,9 @@ onUnmounted(() => { pause(); clearInterval(pollTimer); revision++; entryRun++ })
         </view>
         <view class="panel stack chat-person" :class="{ 'mobile-open': peerActions }">
           <text class="panel-head">会话与隐私</text>
-          <NavLink class="link" :to="destination('social','person',{id:room.peer.id})">查看对方主页</NavLink>
+          <NavLink class="link" :to="destination('social','person',{id:room.peer.id, from:'chat', room:room.id})">查看对方主页</NavLink>
+          <NavLink v-if="room.can_send" class="link chat-invite"
+            :to="destination('social', 'invite', { recipient: room.peer.id, from: 'chat', room: room.id })">发起合盘邀请</NavLink>
           <button class="btn" @tap="updateBlock(room.peer,true)">拉黑用户</button>
           <button class="btn" @tap="reportTarget = {}">举报此会话</button>
           <NavLink class="link" :to="destination('social','blocks')">管理拉黑名单</NavLink>
@@ -614,6 +705,9 @@ onUnmounted(() => { pause(); clearInterval(pollTimer); revision++; entryRun++ })
 .inbox-room { display: flex; min-height: 62px; justify-content: flex-start; align-items: center; gap: 12px; }
 .inbox-copy { display: grid; flex: 1; gap: 4px; min-width: 0; overflow-wrap: anywhere; text-align: left; }
 .inbox-meta, .chat-meta { display: flex; gap: 7px; align-items: center; flex-wrap: wrap; }
+.inbox-meta { min-width:0; justify-content:flex-end; text-align:right; }
+.chat-heading .inbox-copy { min-width:7em; }
+.notice-avatar { display:grid; place-items:center; flex:none; min-width:44px; min-height:44px; padding:0; margin:0; background:transparent; }
 .inbox-notice .inbox-copy { justify-items: start; }
 .inbox-notice .inbox-copy text { pointer-events: none; }
 .live-chat-layout { display: grid; grid-template-columns: minmax(135px,.65fr) minmax(0,2fr) minmax(140px,.63fr); align-items: start; gap: 12px; }
@@ -643,6 +737,8 @@ onUnmounted(() => { pause(); clearInterval(pollTimer); revision++; entryRun++ })
   .private-chat { height: min(67vh, 610px); height: min(67dvh, 610px); min-height: 310px; }
 }
 @media (max-width: 767px) {
+  .inbox-room { gap:8px; }
+  .inbox-meta { display:grid; justify-items:end; max-width:8.5em; gap:1px; }
   .messages-chat { display: flex; flex-direction: column; height: 100%; min-height: 0; gap: 4px; }
   .live-chat-layout { flex: 1; min-height: 0; position: relative; }
   .private-chat { height: 100%; min-height: 0; grid-template-rows: auto minmax(0, 1fr) auto; }
@@ -660,5 +756,6 @@ onUnmounted(() => { pause(); clearInterval(pollTimer); revision++; entryRun++ })
   .dm-input { height: 48px; min-height: 44px; }
   .keyboard-open .dm-share, .keyboard-open .chat-person.mobile-open { display: none; }
   .keyboard-open .chat-heading { padding: 4px 8px; }
+  .keyboard-open .chat-heading .mobile-peer { display:none; }
 }
 </style>

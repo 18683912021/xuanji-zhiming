@@ -3,7 +3,7 @@ import { accountStore, ApiError, api, apiMessage, identity, live, restoreIdentit
 import { destination, toast, type Destination } from '../../shared/navigation'
 
 type Category = 'reading' | 'catalog' | 'fortune' | 'calendar'
-interface Target { category: Category; id?: string | null; date?: string | null; sign?: string | null; topic?: string | null; view?: string | null; period?: string | null; revision?: number | null; timezone?: string | null }
+interface Target { category: Category; id?: string | null; date?: string | null; sign?: string | null; topic?: string | null; view?: string | null; entry?: string | null; period?: string | null; revision?: number | null; timezone?: string | null }
 export interface Favorite { id: string; title: string; to: Destination; available?: boolean }
 interface WireFavorite { target: Target; title: string; available: boolean }
 
@@ -14,6 +14,8 @@ const pending = new Set<string>()
 
 function targetFor(to: Destination): Target | undefined {
   const { id, sign, date, period, revision, timezone } = to.query || {}
+  if (to.section === 'divination' && (to.view === 'face' || to.view === 'palm') && to.query?.entry)
+    return { category: 'catalog', view: to.view, entry: to.query.entry }
   if (to.section === 'account' && to.view === 'result' && id) return { category: 'reading', id }
   if (to.section === 'explore' && to.view === 'sign' && id) return { category: 'catalog', sign: id }
   if (to.section === 'explore' && to.view === 'topic' && id) return { category: 'catalog', topic: id }
@@ -28,6 +30,7 @@ function targetFor(to: Destination): Target | undefined {
 }
 
 function key(target: Target) {
+  if (target.entry) return 'catalog:atlas:' + target.view + ':' + target.entry
   if (target.topic) return 'catalog:topic:' + target.topic
   return [target.category, target.view, target.date, target.id, target.sign, target.period, target.revision, target.timezone].filter(Boolean).join(':')
 }
@@ -58,6 +61,9 @@ export function isFavorited(to: Destination) {
 
 function project(item: WireFavorite): Favorite {
   const { target, title, available } = item
+  if (target.category === 'catalog' && target.entry && (target.view === 'face' || target.view === 'palm')) {
+    return { id: key(target), title, available, to: destination('divination', target.view, { entry: target.entry, from: 'favorites' }) }
+  }
   const to = target.category === 'reading' ? destination('account', 'result', { id: target.id || '' })
     : target.category === 'catalog'
       ? target.topic ? destination('explore', 'topic', { id: target.topic }) : destination('explore', 'sign', { id: target.sign || '' })

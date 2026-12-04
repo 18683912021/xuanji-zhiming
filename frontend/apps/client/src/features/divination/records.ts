@@ -1,7 +1,8 @@
+import { beijingStamp } from '../../shared/beijingTime'
 import { forgetInterpretation, type InterpretationPreview } from './interpretation'
 import type { Situation } from './situation'
 import type { PersonalityResult } from './personality'
-import type { DreamObservation } from './dream'
+import { forgetDreamClues, type DreamObservation } from './dream'
 import { dateKey, makeId, readPreviousWebData } from '../../shared/storage'
 import { accountStore, ApiError, api, identity, live, requireVisitor } from '../../shared/api'
 import { degreeText, type NatalResult, type TransitResult } from '../charts/astro'
@@ -34,13 +35,17 @@ export interface ReadingSnapshot {
     birth?: BirthSnapshot
     timezone?: string
     time_precision?: string
-    method?: 'coins' | 'manual'
+    method?: RecordedMethod
+    cast_time?: string
+    day_boundary?: 'midnight' | 'late_zi'
     date?: string
     spread?: string
     choices?: TarotChoices
     choice_criterion?: string
     chart?: ChartConfiguration
     profile_id?: string | null
+    profile_name?: string
+    profile_relation?: string
     members?: ChartConfiguration[]
     house_system?: string
     zodiac?: string
@@ -103,6 +108,8 @@ export interface Reading {
   online?: boolean
   preview?: InterpretationPreview | null
   summaryOnly?: boolean
+  inputSource?: string
+  profileName?: string
   natal?: NatalResult
   advanced?: AdvancedResult
   transit?: TransitResult
@@ -144,7 +151,7 @@ function previousReadings(): Reading[] {
       id: item.id,
       kind: item.kind,
       topic: item.question || '',
-      date: item.createdAt.slice(0, 10),
+      date: beijingStamp(item.createdAt, true).slice(0, 10),
       createdAt: item.createdAt,
       note: item.note || '',
       saved: item.saved,
@@ -218,7 +225,8 @@ export const readings = accountStore<Reading[]>('readings', live ? [] : previous
   [...items.filter(item => item.online).slice(0, 100).map(item => ({
     id: item.id, kind: item.kind, title: item.title, summary: item.summary,
     date: item.date, createdAt: item.createdAt, saved: item.saved, version: item.version,
-    studyChapter: item.studyChapter, topic: '', sections: [], note: '',
+    studyChapter: item.studyChapter, inputSource: item.inputSource || item.snapshot?.input_source,
+    profileName: item.profileName || item.snapshot?.configuration.profile_name, topic: '', sections: [], note: '',
     online: true, summaryOnly: true,
   } satisfies Reading)), ...items.filter(item => !item.online)],
 )
@@ -255,6 +263,7 @@ export async function removeReading(id: string) {
   if (readings.state.value.find((item) => item.id === id)?.online) await api('/readings/' + id, { method: 'DELETE' })
   if (identity.value?.id === account) {
     forgetInterpretation(id)
+    forgetDreamClues(id)
     readings.write(readings.state.value.filter((item) => item.id !== id))
   }
   return identity.value?.id === account
@@ -287,13 +296,13 @@ type ApiReading = WireResult & {
   rules_version: string
   snapshot?: ReadingSnapshot | null
   created_at: string
-  request_data: { topic?: string; situation?: Situation; question?: string; date?: string; text?: string; method?: RecordedMethod; birth?: BirthSnapshot; profile_id?: string | null }
+  request_data: { topic?: string; situation?: Situation; question?: string; date?: string; day?: string; text?: string; method?: RecordedMethod; birth?: BirthSnapshot; profile_id?: string | null }
 }
 
 function project(value: ApiReading): Reading {
   const common = {
     id: value.id, kind: value.kind, createdAt: value.created_at,
-    date: value.request_data.date || dateKey(new Date(value.created_at)),
+    date: value.request_data.date || (value.kind === 'astro-daily' ? value.request_data.day : undefined) || beijingStamp(value.created_at, true).slice(0, 10),
     topic: value.request_data.question || '', note: value.note || '', saved: value.saved,
     version: value.rules_version, online: true,
     snapshot: value.snapshot, preview: value.interpretation_preview, situation: value.request_data.situation,
@@ -403,7 +412,8 @@ function project(value: ApiReading): Reading {
     case 'mbti':
       return {
         ...common, title: '四维性格测验', summary: value.snapshot?.summary || value.result.pattern,
-        personality: value.result, sections: [], source: destination('divination', 'mbti'),
+        personality: { ...value.result, profileName: value.snapshot?.configuration.profile_name,
+          profileRelation: value.snapshot?.configuration.profile_relation }, sections: [], source: destination('divination', 'mbti'),
       }
     case 'dream':
       return {
@@ -507,10 +517,11 @@ export async function refreshReadings() {
   await loadReadingSummaries({ limit: 100 })
 }
 
-type SummaryFilters = { kind?: string; study_chapter?: 'relations'; saved?: boolean; search?: string; day?: string; timezone?: string; offset?: number; limit?: number }
+type SummaryFilters = { kind?: string; study_chapter?: 'relations'; saved?: boolean; search?: string; day?: string; profile_id?: string; timezone?: string; offset?: number; limit?: number }
 interface WireSummary {
   id: string; kind: string; title: string; summary: string; saved: boolean; date: string | null
   created_at: string; rules_version: string; study_chapter: Chapter | null
+  input_source?: string | null; profile_name?: string | null
 }
 
 export async function loadReadingSummaries(filters: SummaryFilters) {
@@ -522,8 +533,9 @@ export async function loadReadingSummaries(filters: SummaryFilters) {
   if (identity.value?.id !== user) return { items: [] as Reading[], next: null }
   const items = values.items.map((row): Reading => ({
     id: row.id, kind: row.kind, title: row.title, summary: row.summary, saved: row.saved,
-    date: row.date || dateKey(new Date(row.created_at)), createdAt: row.created_at,
+    date: row.date || beijingStamp(row.created_at, true).slice(0, 10), createdAt: row.created_at,
     version: row.rules_version, studyChapter: row.study_chapter || undefined,
+    inputSource: row.input_source || undefined, profileName: row.profile_name || undefined,
     topic: '', sections: [], note: '', online: true, summaryOnly: true,
   }))
   const merged = new Map(readings.state.value.map(item => [item.id, item]))

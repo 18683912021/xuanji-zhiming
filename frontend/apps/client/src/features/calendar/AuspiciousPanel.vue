@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { BEIJING_TIME_ZONE } from '../../shared/beijingTime'
 import { computed, onActivated, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import AppSwitch from '../../components/AppSwitch.vue'
 import DateField from '../../components/DateField.vue'
@@ -22,7 +23,7 @@ const props = defineProps<{ query: Query; appearance?: number; readScroll?: () =
 const cached = auspiciousSearches.state.value.find(item => item.id === props.query.search)
 const calendar = calendarSelection.state.value
 const requestedZone = props.query.timezone || props.query.tz || (calendar.date && calendar.timezone) || todayClock.value.timezone
-const timezone = cached?.timezone || (validZone(requestedZone) ? requestedZone : 'Asia/Shanghai')
+const timezone = cached?.timezone || (validZone(requestedZone) ? requestedZone : BEIJING_TIME_ZONE)
 const anchor = cached?.anchor || (supportedCalendarDate(props.query.date) ? props.query.date
   : supportedCalendarDate(calendar.date) ? calendar.date : dateInZone(timezone))
 const latest = computed(() => auspiciousSearches.state.value.find(item => item.anchor === anchor && item.timezone === timezone))
@@ -143,7 +144,6 @@ function rememberCandidate() {
   <view class="auspicious-layout">
     <view class="panel stack auspicious-filters" :class="{ collapsed: !filters }">
       <view class="row"><text class="panel-head">想查什么事？</text><button class="btn small-button" :aria-expanded="filters" @tap="filters = !filters">{{ filters ? '收起条件' : '调整条件' }}</button></view>
-      <text class="muted small">天象时区 {{ timezone }}</text>
       <text v-if="!live" class="muted">连接服务后可以按传统宜忌查询日期。</text>
       <view v-else-if="setupError" class="stack"><text class="notice error">{{ setupError }}</text><button class="btn" @tap="loadOptions">重试读取条件</button></view>
       <view v-else-if="options" class="stack filter-body">

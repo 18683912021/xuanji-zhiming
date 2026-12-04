@@ -10,23 +10,10 @@ import { useVisibleViewport } from '../../shared/visibleViewport'
 defineProps<{ title: string; description?: string }>()
 const { keyboardBottom } = useVisibleViewport()
 const authSceneStyle = { '--auth-tail-image': `url(${scenes.auth.mobile})` }
-let headerTop = '0px'
-let headerReserve = '0px'
-// #ifdef MP-WEIXIN
-const capsule = uni.getMenuButtonBoundingClientRect()
-if (capsule.top > 0) {
-  headerTop = Math.max(0, capsule.top - (56 - capsule.height) / 2) + 'px'
-  headerReserve = capsule.width + 12 + 'px'
-  if (uni.getWindowInfo().windowWidth - capsule.width < 270) {
-    headerTop = capsule.bottom + 4 + 'px'
-    headerReserve = '0px'
-  }
-}
-// #endif
 </script>
 
 <template>
-  <view class="auth-shell" :class="{ 'above-keyboard': keyboardBottom }" :style="{ '--keyboard-bottom': keyboardBottom, '--auth-header-top': headerTop, '--auth-header-reserve': headerReserve }">
+  <view class="auth-shell" :class="{ 'above-keyboard': keyboardBottom }" :style="{ '--keyboard-bottom': keyboardBottom }">
     <view class="auth-scene" aria-hidden="true">
       <!-- #ifdef H5 -->
       <view class="auth-tail" :style="authSceneStyle" />
@@ -36,6 +23,7 @@ if (capsule.top > 0) {
       <!-- #endif -->
       <view class="auth-sky"><SceneImage scene="auth" /></view>
     </view>
+    <!-- #ifdef H5 -->
     <view class="auth-header brand-bar">
       <view class="auth-header-inner">
         <NavLink class="auth-brand" :to="destination('home')" mode="reLaunch">
@@ -45,11 +33,14 @@ if (capsule.top > 0) {
         <NavLink class="auth-home bar-control" :to="destination('home')" mode="reLaunch">首页</NavLink>
       </view>
     </view>
+    <!-- #endif -->
     <view class="auth-stage">
       <view class="auth-card">
         <view class="auth-card-heading">
           <view class="auth-card-ornament" aria-hidden="true"><text>✦</text></view>
+          <!-- #ifdef H5 -->
           <text class="auth-title" role="heading" aria-level="1">{{ title }}</text>
+          <!-- #endif -->
           <text v-if="description" class="auth-description">{{ description }}</text>
         </view>
         <slot />
@@ -232,13 +223,24 @@ if (capsule.top > 0) {
   .auth-stage {
     display: block;
     width: min(100% - 32px, 452px);
-    padding: clamp(168px, 54vw, 360px) 0 max(38px, env(safe-area-inset-bottom));
+    padding: clamp(68px, min(31vw, 21vh), 174px) 0 max(38px, env(safe-area-inset-bottom));
   }
   .auth-card { padding: clamp(20px, 6.2vw, 33px); border-radius: 15px; }
   .auth-card::before { inset: 5px; border-radius: 11px; }
   .auth-card::after { inset: 8px; border-radius: 8px; }
   .auth-card-heading { margin-bottom: 19px; }
   .auth-card-ornament { margin-bottom: 8px; }
+}
+@media (min-width:600px) and (max-width:900px) {
+  .auth-stage { padding-top:min(120px,15vh); }
+}
+@media (max-width: 900px) and (max-height: 650px) {
+  .auth-stage { padding-top:clamp(28px,8vh,64px); }
+  .auth-card-heading { margin-bottom:14px; }
+}
+.auth-shell.above-keyboard .auth-stage {
+  padding-top:18px;
+  padding-bottom:calc(var(--keyboard-bottom, 0px) + 82px);
 }
 .auth-shell.above-keyboard :deep(.auth-submit) {
   position: fixed;
@@ -247,4 +249,7 @@ if (capsule.top > 0) {
   bottom: calc(var(--keyboard-bottom) + 8px);
   width: calc(100% - 32px);
 }
+/* #ifdef MP-WEIXIN */
+.auth-stage { padding-top: clamp(36px, 12vh, 100px); }
+/* #endif */
 </style>

@@ -13,7 +13,7 @@ export type Section =
   | 'divination'
   | 'social'
   | 'commerce'
-export type Page = Section | 'login' | 'register' | 'security'
+export type Page = Section | 'chartTab' | 'login' | 'register' | 'security'
 export type Query = Record<string, string | undefined>
 
 export interface Destination {
@@ -26,6 +26,45 @@ export function destination(section: Page, view?: string, query?: Query): Destin
   return { section, view, query }
 }
 
+export const chartTypes = [
+  { view: 'astro', title: '西洋本命盘', sample: '1' },
+  { view: 'bazi', title: '八字命盘', sample: '1' },
+  { view: 'ziwei', title: '紫微斗数', sample: 'rat' },
+] as const
+
+export function chartTabTarget(chart: typeof chartTypes[number], profileId?: string) {
+  return destination('charts', chart.view, {
+    from: 'chart-tab', id: profileId, sample: profileId ? undefined : chart.sample,
+  })
+}
+
+let useFourTabs = true
+// #ifdef XUANJI_LEGACY_TABS
+useFourTabs = false
+// #endif
+export const fourTabs = useFourTabs
+
+const homeTab = { section: 'home', title: '首页', icon: 'home' } as const
+const exploreTab = { section: 'explore', title: '探索', icon: 'explore' } as const
+const accountTab = { section: 'account', title: '我的', icon: 'user' } as const
+export const primaryTabs = fourTabs
+  ? [homeTab, { section: 'charts', title: '命盘', icon: 'chart' } as const, exploreTab, accountTab]
+  : [homeTab, exploreTab, { section: 'today', title: '今日', icon: 'today' } as const,
+      { section: 'ai', title: 'AI 对话', icon: 'ai' } as const, accountTab]
+
+export function primaryDestination(section: Section) {
+  return destination(section === 'charts' && fourTabs ? 'chartTab' : section)
+}
+
+export function primarySection(section: Section): Section {
+  if (section === 'charts' && !fourTabs) return 'explore'
+  if (section === 'today') return fourTabs ? 'home' : 'today'
+  if (section === 'ai') return fourTabs ? 'explore' : 'ai'
+  if (section === 'divination') return 'explore'
+  if (section === 'commerce' || section === 'social') return 'account'
+  return section
+}
+
 export function decodeRouteValue(value?: string) {
   if (!value?.includes('%')) return value
   try { return decodeURIComponent(value) } catch { return value }
@@ -35,25 +74,26 @@ export function urlFor(target: Destination) {
   const entries = Object.entries({ ...target.query, view: target.view })
     .filter(([, value]) => value !== undefined)
     .map(([key, value]) => encodeURIComponent(key) + '=' + encodeURIComponent(value!))
-  return '/pages/' + target.section + '/index' + (entries.length ? '?' + entries.join('&') : '')
+  const path = target.section === 'chartTab' ? '/pages/tabs/charts' : '/pages/' + target.section + '/index'
+  return path + (entries.length ? '?' + entries.join('&') : '')
 }
 
-type NavigationMode = 'push' | 'replace' | 'root'
+type NavigationMode = 'push' | 'replace' | 'root' | 'tab'
 
 // #ifdef MP-WEIXIN
 const miniTabPaths: Partial<Record<Page, string>> = {
   home: '/pages/home/index',
   explore: '/pages/tabs/explore',
-  today: '/pages/tabs/today',
-  ai: '/pages/tabs/ai',
+  chartTab: fourTabs ? '/pages/tabs/charts' : undefined,
+  today: fourTabs ? undefined : '/pages/tabs/today',
+  ai: fourTabs ? undefined : '/pages/tabs/ai',
   account: '/pages/tabs/account',
 }
 // #endif
 
 export function miniTabUrl(target: Destination, root: boolean): string | undefined {
   // #ifdef MP-WEIXIN
-  if (target.section === 'home') return miniTabPaths.home
-  if (root && target.view === undefined && Object.values(target.query || {}).every((value) => value === undefined)) {
+  if ((root || target.section === 'home' || target.section === 'chartTab') && target.view === undefined && Object.values(target.query || {}).every((value) => value === undefined)) {
     return miniTabPaths[target.section]
   }
   // #endif
@@ -63,6 +103,15 @@ function openPage(url: string, mode: NavigationMode) {
   if (mode === 'root') return uni.reLaunch({ url })
   if (mode === 'replace' || getCurrentPages().length >= 9) return uni.redirectTo({ url })
   return uni.navigateTo({ url })
+}
+
+// A deliberate tab press opens the default chart. Returning from its detail
+// page exposes the stable chart selector, including on a cached WeChat tab.
+let enterDefaultChart = false
+export function takeChartTabEntry() {
+  const requested = enterDefaultChart
+  enterDefaultChart = false
+  return requested
 }
 
 // #ifdef H5
@@ -109,13 +158,29 @@ async function goWeb(target: Destination, url: string, mode: NavigationMode) {
 // #endif
 
 export function go(target: Destination, mode: NavigationMode = 'push') {
+  if (mode === 'tab') {
+    const current = getCurrentPages().at(-1) as { route?: string; options?: Query } | undefined
+    if (target.section === 'chartTab') {
+      // #ifdef H5
+      const here = new URL(location.hash.slice(1) || '/', location.origin)
+      if (here.pathname === '/pages/tabs/charts' || (here.pathname === '/pages/charts/index' && here.searchParams.get('from') === 'chart-tab')) return
+      // #endif
+      if (current?.route === 'pages/tabs/charts' || (current?.route === 'pages/charts/index' && current.options?.from === 'chart-tab')) return
+      enterDefaultChart = true
+    } else {
+      enterDefaultChart = false
+    }
+  }
   // #ifdef MP-WEIXIN
-  const tab = miniTabUrl(target, mode === 'root')
-  if (tab) return uni.switchTab({ url: tab })
+  const tab = miniTabUrl(target, mode === 'root' || mode === 'tab')
+  if (tab) {
+    if (getCurrentPages().at(-1)?.route === tab.slice(1)) return
+    return uni.switchTab({ url: tab })
+  }
   // #endif
   const url = urlFor(target)
   // #ifdef H5
-  return goWeb(target, url, mode)
+  return goWeb(target, url, mode === 'tab' && !fourTabs ? 'root' : mode)
   // #endif
   // #ifndef H5
   return openPage(url, mode)

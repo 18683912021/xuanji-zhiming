@@ -9,14 +9,16 @@ import DetailDialog from '../../components/DetailDialog.vue'
 import NavLink from '../../components/NavLink.vue'
 import SelectField from '../../components/SelectField.vue'
 import BirthProfilePicker from '../../features/account/BirthProfilePicker.vue'
+import { usePageAnchor } from '../../shared/listViewport'
+import { natalTables, type NatalTable } from '../../features/charts/natal'
 import { openChartProfileEditor } from '../../features/account/profileFlow'
 import { holdLoginDraft, takeLoginDraft } from '../../features/account/authFlow'
 import ChartBirthFields from '../../features/charts/ChartBirthFields.vue'
 import ChartPlaceField from '../../features/charts/ChartPlaceField.vue'
-import { chartBirth, chartBirthInput, chartSite, emptySite, type ChartBirth, type ChartSite } from '../../features/charts/chartBirth'
+import { chartBirth, chartBirthInput, chartSite, emptySite, siteFromPayload, type ChartBirth, type ChartSite } from '../../features/charts/chartBirth'
 import { defaultProfile, refreshBirthProfiles, savedProfiles } from '../../features/account/state'
 import AdvancedMethodEvidence from '../../features/charts/AdvancedMethodEvidence.vue'
-import { advancedDestination, advancedGroups, advancedMethods, advancedReadingHeadline, advancedRouteQuery, advancedTime, advancedUnavailable, type AdvancedDraft, type ReturnMethod } from '../../features/charts/advancedAstro'
+import { advancedDestination, advancedGroups, advancedMethods, advancedReadingHeadline, advancedRouteQuery, advancedSourceMembers, advancedTime, advancedUnavailable, type AdvancedDraft, type ReturnMethod } from '../../features/charts/advancedAstro'
 import { supportedCalendarDate } from '../../features/calendar/calendar'
 import { dateInZone, validZone } from '../../features/calendar/astronomy'
 import { degreeText, houseSystems, type AstroAspect } from '../../features/charts/astro'
@@ -29,6 +31,19 @@ import NatalDetails from './NatalDetails.vue'
 
 const props = defineProps<{ query: Query }>()
 const source = props.query.snapshot
+const basisId = props.query.basis
+const basis = shallowRef<Reading>()
+const frozenMembers = computed(() => advancedSourceMembers(basis.value))
+const frozenFirst = computed(() => frozenMembers.value.find(member => member.id === selected.value) || frozenMembers.value[0])
+const frozenSecond = computed(() => frozenMembers.value.find(member => member.id !== frozenFirst.value?.id
+  && (!secondSelected.value || member.id === secondSelected.value)))
+function frozenBirth(member: NonNullable<typeof frozenFirst.value>): ChartBirth {
+  const { chart } = member
+  return {
+    clock: chart.local_time?.slice(11, chart.time_precision === 'second' ? 19 : 16) || '', fold: '',
+    site: siteFromPayload(emptySite(), { ...chart, timezone: chart.timezone || undefined }),
+  }
+}
 const method = ref(advancedMethods.find(item => item.value === props.query.method)?.value || 'composite')
 const selected = ref(props.query.id || '')
 const secondSelected = ref(props.query.second || '')
@@ -38,6 +53,8 @@ const isPair = computed(() => method.value === 'composite')
 const other = computed(() => !isPair.value ? undefined : secondSelected.value
   ? alternatives.value.find(item => item.id === secondSelected.value)
   : alternatives.value.length === 1 ? alternatives.value[0] : undefined)
+const primary = computed(() => basisId ? frozenFirst.value : profile.value)
+const partner = computed(() => basisId ? frozenSecond.value : other.value)
 const returnMethod = computed(() => method.value === 'solar-return' || method.value === 'lunar-return' ? method.value : undefined)
 const isReturn = computed(() => !!returnMethod.value)
 const useLocation = computed(() => isReturn.value || method.value === 'relocation')
@@ -50,27 +67,38 @@ const activeMethod = computed(() => advancedMethods.find(item => item.value === 
 const firstEdit = shallowRef<AdvancedDraft['first']>()
 const secondEdit = shallowRef<AdvancedDraft['second']>()
 const firstBirth = computed({
-  get: () => firstEdit.value && firstEdit.value.id === profile.value?.id ? firstEdit.value.birth : chartBirth(profile.value),
+  get: () => frozenFirst.value ? frozenBirth(frozenFirst.value)
+    : firstEdit.value && firstEdit.value.id === profile.value?.id ? firstEdit.value.birth : chartBirth(profile.value),
   set: (birth: ChartBirth) => { if (profile.value) firstEdit.value = { id: profile.value.id, birth } },
 })
 const secondBirth = computed({
-  get: () => secondEdit.value && secondEdit.value.id === other.value?.id ? secondEdit.value.birth : chartBirth(other.value),
+  get: () => frozenSecond.value ? frozenBirth(frozenSecond.value)
+    : secondEdit.value && secondEdit.value.id === other.value?.id ? secondEdit.value.birth : chartBirth(other.value),
   set: (birth: ChartBirth) => { if (other.value) secondEdit.value = { id: other.value.id, birth } },
 })
 const returnLocation = ref<ChartSite>()
-const relocationLocation = ref(emptySite())
+const relocationLocation = ref<ChartSite>()
+const initialLocation = computed(() => {
+  const prior = basis.value?.advanced
+  const stored = prior?.settings.location
+  if (stored && (isReturn.value ? prior?.method === 'solar-return' || prior?.method === 'lunar-return' : prior?.method === 'relocation')) {
+    return siteFromPayload(emptySite(), stored)
+  }
+  return isReturn.value ? firstBirth.value.site : emptySite()
+})
 const location = computed({
-  get: () => isReturn.value ? returnLocation.value ?? firstBirth.value.site : relocationLocation.value,
+  get: () => (isReturn.value ? returnLocation.value : relocationLocation.value) ?? initialLocation.value,
   set: (site: ChartSite) => {
     if (isReturn.value) returnLocation.value = site
     else relocationLocation.value = site
   },
 })
 const targetOverride = ref(props.query.date)
+const sourceDate = computed(() => props.query.date || basis.value?.advanced?.settings.target_date || undefined)
 const target = computed({
   get: () => {
     const zone = isReturn.value ? location.value.timezone : firstBirth.value.site.timezone
-    return targetOverride.value || (validZone(zone) ? dateInZone(zone) : dateKey())
+    return targetOverride.value || sourceDate.value || (validZone(zone) ? dateInZone(zone) : dateKey())
   },
   set: (value: string) => { targetOverride.value = value },
 })
@@ -98,6 +126,18 @@ const showChart = ref(false)
 const settings = ref(false)
 const reading = shallowRef<Reading>()
 const pane = ref('chart')
+const table = ref<NatalTable>('planets')
+const focusedPlanet = ref('')
+const scrollTo = usePageAnchor()
+async function selectTable(next: NatalTable) {
+  table.value = next
+  await nextTick()
+  if (uni.getWindowInfo().windowWidth < 900) scrollTo('#advanced-parameter-tabs', 84)
+}
+function inspectPlanet(id: string) {
+  selectedPlanet.value = id
+  if (id) focusedPlanet.value = id
+}
 const origin = ref(false)
 const selectedPlanet = ref('')
 const highlighted = shallowRef<AstroAspect>()
@@ -115,26 +155,30 @@ const inputLocation = computed(() => useLocation.value && chartSite(location.val
   ? (location.value.place.trim() || location.value.latitude + '° / ' + location.value.longitude + '°')
     + ' · ' + location.value.timezone
   : undefined)
-const draftKey = computed(() => JSON.stringify([method.value, profile.value?.id, firstBirth.value,
-  isPair.value && [other.value?.id, secondBirth.value], useDate.value && target.value, isReturn.value && windowDays.value,
+const draftKey = computed(() => JSON.stringify([method.value, primary.value?.id, firstBirth.value,
+  isPair.value && [partner.value?.id, secondBirth.value], useDate.value && target.value, isReturn.value && windowDays.value,
   useLocation.value && location.value, house.value, zodiac.value, orb.value, extras.value, extras.value && node.value]))
 const calculatedKey = ref('')
 const currentResult = computed(() => !!output.value && (source || draftKey.value === calculatedKey.value))
 const validClock = (clock: string) => /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(clock.trim())
 const blocked = computed(() => {
-  if (!profile.value) return savedProfiles.value.length
+  if (!primary.value) return savedProfiles.value.length
     ? { message: '原档案不可用，请选择当前账号的出生档案。', field: 'advanced-first' }
-    : { message: '添加出生时刻、经纬度和时区后即可排盘。', field: 'add-first' }
-  if (isPair.value && !other.value) return {
-    message: '组合盘需要两份不同的出生档案，请选择或添加成员 B。', field: alternatives.value.length ? 'advanced-second' : 'add-second',
+    : { message: '添加出生时刻、经纬度后即可排盘。', field: 'add-first' }
+  if (isPair.value && !partner.value) return {
+    message: basisId ? '这份快照只含一人。请选择单人盘型，或从双人比较进入组合盘。' : '组合盘需要两份不同的出生档案，请选择或添加成员 B。',
+    field: basisId || alternatives.value.length ? 'advanced-second' : 'add-second',
   }
   if (!validClock(firstBirth.value.clock)) return { message: '请补齐出生时刻。', field: 'advanced-first' }
-  if (!chartSite(firstBirth.value.site)) return { message: '请补齐出生地的经纬度和时区。', field: 'advanced-first' }
+  if (!chartSite(firstBirth.value.site)) return { message: '请补齐出生地的经纬度。', field: 'advanced-first' }
   if (isPair.value && (!validClock(secondBirth.value.clock) || !chartSite(secondBirth.value.site)))
-    return { message: '请补齐成员 B 的出生时刻、经纬度和时区。', field: 'advanced-second' }
+    return { message: '请补齐成员 B 的出生时刻、经纬度。', field: 'advanced-second' }
   if (useDate.value && !supportedCalendarDate(target.value)) return { message: '请选择有效的目标日期。', field: 'advanced-date' }
+  if (useLocation.value && chartSite(location.value) && !validZone(location.value.timezone)) return {
+    message: '请选择城市或填写有效的当地 IANA 时区。', field: 'advanced-location',
+  }
   if (useLocation.value && !inputLocation.value) return {
-    message: isReturn.value ? '请填写返照地点的经纬度和时区。' : '请填写重置地点的经纬度和时区。', field: 'advanced-location',
+    message: isReturn.value ? '请填写返照地点的经纬度。' : '请填写重置地点的经纬度。', field: 'advanced-location',
   }
   const limit = Number(orb.value)
   if (!Number.isFinite(limit) || limit < 1 || limit > 10) return { message: '相位容许度须在 1° 至 10° 之间。', field: 'advanced-options' }
@@ -148,10 +192,11 @@ watch(draftKey, () => {
   pending.value = false
   calculationFailure.value = undefined
 })
-const comparisonTarget = computed(() => destination('charts', 'match-astro', {
-  id: profile.value?.id, second: other.value?.id, zodiac: zodiac.value, house: house.value, orb: orb.value,
-  extras: extras.value ? '1' : '0',
-}))
+const comparisonTarget = computed(() => basis.value?.synastry ? destination('charts', 'match-astro', { snapshot: basisId, from: 'pair-history' })
+  : destination('charts', 'match-astro', {
+    id: primary.value?.id, second: partner.value?.id, zodiac: zodiac.value, house: house.value, orb: orb.value,
+    extras: extras.value ? '1' : '0',
+  }))
 function failure(cause: unknown, phase: 'load' | 'calculate'): Failure {
   const message = apiMessage(cause)
   if (cause instanceof ApiError) {
@@ -183,7 +228,7 @@ async function load(refresh = false) {
       firstEdit.value = undefined
       secondEdit.value = undefined
       returnLocation.value = undefined
-      relocationLocation.value = emptySite()
+      relocationLocation.value = undefined
       returnWindows.value = { 'solar-return': '370', 'lunar-return': '30' }
     }
     loadedOwner = owner
@@ -193,6 +238,15 @@ async function load(refresh = false) {
       if (revision !== loadingRevision || identity.value?.id !== owner) return
       if (!record?.advanced) throw new ApiError(404, 'reading_not_found', '找不到这份进阶星盘。')
       reading.value = record
+    } else if (basisId) {
+      if (!owner || identity.value?.is_guest) throw new ApiError(401, 'session_required', '请先登录。')
+      const record = await fetchReading(basisId)
+      if (revision !== loadingRevision || identity.value?.id !== owner) return
+      if (!advancedSourceMembers(record).length) throw new ApiError(404, 'reading_not_found', '找不到原盘快照。')
+      basis.value = record
+      if (record?.advanced?.settings.window_days && returnMethod.value) {
+        windowDays.value = String(record.advanced.settings.window_days)
+      }
     } else {
       await refreshBirthProfiles()
       if (revision !== loadingRevision || !owner || identity.value?.id !== owner) return
@@ -201,7 +255,7 @@ async function load(refresh = false) {
         firstEdit.value = draft.first
         secondEdit.value = draft.second
         returnLocation.value = draft.returnLocation
-        relocationLocation.value = draft.relocationLocation || emptySite()
+        relocationLocation.value = draft.relocationLocation
         returnWindows.value = draft.returnWindows
         node.value = draft.node
       }
@@ -220,6 +274,7 @@ watch(() => identity.value?.id, (current, previous) => {
     pending.value = false
     saving.value = false
     reading.value = undefined
+    basis.value = undefined
     calculatedKey.value = ''
     saveError.value = ''
     last = undefined
@@ -233,12 +288,14 @@ function selectGroup(next: typeof advancedGroups[number]) {
 }
 
 function inputQuery() {
-  return { method: method.value, id: selected.value || profile.value?.id, second: secondSelected.value || other.value?.id,
+  return { ...props.query, method: method.value, id: primary.value?.id, second: partner.value?.id || secondSelected.value,
     date: target.value, house: house.value, zodiac: zodiac.value, orb: orb.value, extras: extras.value ? '1' : '0', node: node.value }
 }
 
 function edit(slot: 'first' | 'second') {
-  void openChartProfileEditor(destination('charts', 'advanced', inputQuery()), slot, savedId => selectMember(slot, savedId))
+  const inputs = inputQuery()
+  if (slot === 'second') selected.value = inputs.id || ''
+  void openChartProfileEditor(destination('charts', 'advanced', inputs), slot, savedId => selectMember(slot, savedId))
 }
 
 function selectMember(slot: 'first' | 'second', id: string) {
@@ -263,13 +320,16 @@ async function showField(field: string) {
 }
 
 function copyBirthPlace() {
+  location.value = { ...firstBirth.value.site }
+}
+function resetLocation() {
   if (isReturn.value) returnLocation.value = undefined
-  else location.value = { ...firstBirth.value.site }
+  else relocationLocation.value = undefined
 }
 
 function swapMembers() {
-  if (!profile.value || !other.value) return
-  const [a, b] = [profile.value.id, other.value.id]
+  if (!primary.value || !partner.value) return
+  const [a, b] = [primary.value.id, partner.value.id]
   const [first, second] = [firstEdit.value, secondEdit.value]
   selected.value = b
   secondSelected.value = a
@@ -278,14 +338,18 @@ function swapMembers() {
 }
 
 async function calculate() {
-  if (blocked.value || !profile.value || pending.value || loading.value || loadFailure.value) return
+  if (blocked.value || !primary.value || pending.value || loading.value || loadFailure.value) return
   calculationFailure.value = undefined
-  const first = chartSite(firstBirth.value.site)
-  const second = isPair.value && other.value ? chartSite(secondBirth.value.site) : undefined
+  const first = basisId ? { profile_id: primary.value.id } : {
+    ...chartSite(firstBirth.value.site), ...chartBirthInput(profile.value!, firstBirth.value), profile_id: primary.value.id,
+  }
+  const second = isPair.value && partner.value
+    ? basisId ? { profile_id: partner.value.id }
+      : { ...chartSite(secondBirth.value.site), ...chartBirthInput(other.value!, secondBirth.value), profile_id: partner.value.id }
+    : undefined
   const targetSite = useLocation.value ? chartSite(location.value) : undefined
   const input = {
-    method: method.value, first: { ...first, ...chartBirthInput(profile.value, firstBirth.value), profile_id: profile.value.id },
-    second: second && other.value ? { ...second, ...chartBirthInput(other.value, secondBirth.value), profile_id: other.value.id } : undefined,
+    method: method.value, first, second, source_reading_id: basisId,
     target_date: useDate.value ? target.value : undefined,
     window_days: isReturn.value ? Number(windowDays.value) : undefined,
     location: targetSite ? { ...targetSite, timezone: location.value.timezone.trim() } : undefined,
@@ -308,6 +372,7 @@ async function calculate() {
     calculatedKey.value = requested
     origin.value = false
     selectedPlanet.value = ''
+    if (!entry.advanced.chart?.planets.some(body => body.id === focusedPlanet.value)) focusedPlanet.value = ''
     highlighted.value = undefined
     pane.value = 'chart'
     evidence.value = false
@@ -350,7 +415,7 @@ async function save() {
 function nextInput() {
   const data = output.value
   const route = advancedDestination(data?.method, data?.members[0]?.id, data?.members[1]?.id)
-  return { ...route, query: { ...route.query, date: data?.settings.target_date || undefined,
+  return { ...route, query: { ...route.query, from: 'advanced-record', basis: source, date: data?.settings.target_date || undefined,
     house: data?.settings.house_system, zodiac: data?.settings.zodiac, orb: data ? String(data.settings.orb) : undefined,
     extras: data?.settings.extras ? '1' : undefined, node: data?.settings.node_type } }
 }
@@ -404,7 +469,8 @@ const guide = computed(() => {
         </view>
         <view class="stack advanced-status">
           <view class="advanced-status-title"><AppIcon name="chart" /><text class="panel-head">{{ activeMethod.label }}</text></view>
-          <text v-if="profile" class="small">{{ profile.name }}{{ isPair && other ? ' × ' + other.name : '' }}{{ useDate ? ' · ' + target : '' }}</text>
+          <text v-if="primary" class="small">{{ primary.name }}{{ isPair && partner ? ' × ' + partner.name : '' }}{{ useDate ? ' · ' + target : '' }}</text>
+          <text v-if="basis" class="gold small">沿用原快照 · {{ basis.synastry ? '双人比较' : basis.natal ? '西洋本命盘' : '进阶盘' }}</text>
           <text v-if="inputLocation" class="muted small">{{ isReturn ? '返照地点 · ' : '重置地点 · ' }}{{ inputLocation }}</text>
           <template v-if="calculationFailure">
             <text class="gold" role="alert">{{ calculationFailure.message }}</text>
@@ -416,7 +482,9 @@ const guide = computed(() => {
           </template>
           <template v-else-if="blocked">
             <text role="status">待补资料 · {{ blocked.message }}</text>
-            <button class="btn primary" @tap="showField(blocked.field)">{{ blocked.field === 'add-first' ? '添加出生档案' : blocked.field === 'add-second' ? '添加成员 B' : blocked.field === 'advanced-location' ? '填写地点' : '补充排盘资料' }}</button>
+            <NavLink v-if="basisId && blocked.field.startsWith('advanced-') && ['advanced-first', 'advanced-second'].includes(blocked.field)"
+              class="btn" :to="advancedDestination(method, primary?.id, partner?.id)">用当前档案补齐后排盘</NavLink>
+            <button v-else class="btn primary" @tap="showField(blocked.field)">{{ blocked.field === 'add-first' ? '添加出生档案' : blocked.field === 'add-second' ? '添加成员 B' : blocked.field === 'advanced-location' ? '填写地点' : '补充排盘资料' }}</button>
           </template>
           <template v-else>
             <text role="status">{{ pending ? '正在计算…' : calculatedKey === draftKey ? '已生成盘面' : '可以计算盘面' }}</text>
@@ -433,26 +501,38 @@ const guide = computed(() => {
             <NavLink class="link" :to="comparisonTarget">双人比较盘</NavLink>
             <button class="link" @tap="rules = true">方法说明</button>
           </view>
-          <view v-if="savedProfiles.length" id="advanced-first" class="stack birthplace">
-            <BirthProfilePicker :model-value="profile?.id || ''" :items="savedProfiles" :label="isPair ? '成员 A' : '出生档案'" @update:model-value="selectMember('first', $event)" />
+          <view v-if="basis && primary" class="stack birthplace">
+            <text class="field-label">原快照出生资料</text>
+            <view v-for="(member, index) in (isPair && partner ? [frozenFirst, frozenSecond] : [frozenFirst])" :key="member?.id" class="stack">
+              <text class="gold">{{ isPair ? (index === 0 ? 'A · ' : 'B · ') : '' }}{{ member?.name }}</text>
+              <text class="muted small">{{ member?.chart.local_time ? advancedTime(member.chart.local_time) : (member?.chart.local_date || '') + ' · 时刻未知' }} · {{ member?.chart.place || member?.chart.timezone }}</text>
+            </view>
+            <button v-if="isPair && partner" class="link" @tap="swapMembers">互换 A / B</button>
+          </view>
+          <view v-else-if="savedProfiles.length" id="advanced-first" class="stack birthplace">
+            <BirthProfilePicker :model-value="profile?.id || ''" :items="savedProfiles" :label="isPair ? '成员 A' : '出生档案'" allow-add :show-manage="false" @add="edit('first')" @update:model-value="selectMember('first', $event)" />
             <text v-if="profile" class="muted small">{{ profile.date }}</text>
             <ChartBirthFields v-if="profile" :key="profile.id" v-model="firstBirth" :profile="profile" />
           </view>
-          <template v-if="profile">
-            <view v-if="isPair" id="advanced-second" class="stack birthplace">
-              <BirthProfilePicker v-if="alternatives.length" :model-value="other?.id || ''" :items="alternatives" label="成员 B" @update:model-value="selectMember('second', $event)" />
-              <button v-if="!other && alternatives.length" class="link" @tap="edit('second')">添加 B 的档案</button>
+          <template v-if="primary">
+            <view v-if="isPair && !basis" id="advanced-second" class="stack birthplace">
+              <BirthProfilePicker :model-value="other?.id || ''" :items="alternatives" label="成员 B" allow-add :show-manage="false"
+                @add="edit('second')" @update:model-value="selectMember('second', $event)" />
               <text v-if="other" class="muted small">{{ other.date }}</text>
               <ChartBirthFields v-if="other" :key="other.id" v-model="secondBirth" :profile="other" />
               <button v-if="other" class="link" @tap="swapMembers">互换 A / B</button>
             </view>
             <view v-if="useDate" id="advanced-date" class="stack">
               <DateField v-model="target" :label="isReturn ? '当地搜索起始日' : '目标日期（出生地）'" start="1901-01-01" end="2099-12-31" />
-              <view v-if="isReturn"><text class="field-label">搜索天数</text><input v-model="windowDays" class="field advanced-window" type="number" maxlength="3" /></view>
+              <view class="actions"><button class="link" @tap="targetOverride = undefined">恢复原目标日期</button></view>
+              <view v-if="isReturn"><text class="field-label">搜索天数</text><input v-model="windowDays" aria-label="搜索天数" class="field advanced-window" type="number" maxlength="3" /></view>
             </view>
             <view v-if="useLocation" id="advanced-location" class="stack birthplace">
-              <ChartPlaceField v-model="location" :label="isReturn ? '返照地点' : '重置地点'" />
-              <button class="link" :disabled="!chartSite(firstBirth.site)" @tap="copyBirthPlace">{{ isReturn ? '改用出生地点返照' : '用出生地点对照' }}</button>
+              <ChartPlaceField v-model="location" worldwide :label="isReturn ? '返照地点' : '重置地点'" />
+              <view class="actions">
+                <button class="link" :disabled="!chartSite(firstBirth.site)" @tap="copyBirthPlace">{{ isReturn ? '改用出生地点返照' : '用出生地点对照' }}</button>
+                <button class="link" @tap="resetLocation">恢复原地点</button>
+              </view>
             </view>
             <SelectField v-model="house" label="宫位制" :options="houseSystems" />
             <SelectField v-model="zodiac" label="黄道制" :options="[{ value: 'tropical', label: '回归黄道' }, { value: 'sidereal', label: '恒星黄道 · Lahiri' }]" />
@@ -487,7 +567,8 @@ const guide = computed(() => {
           </view>
           <view class="chips advanced-legend"><text class="gold">星体</text><text v-if="chart.cusps.length" class="muted">宫位线</text><text class="advanced-aspects">相位线</text></view>
           <AstroWheel class="advanced-wheel" :planets="chart.planets" :cusps="chart.cusps" :ascendant="chart.ascendant"
-            :aspects="chart.aspects" :highlight="highlighted" @planet="selectedPlanet = $event" />
+            :midheaven="chart.midheaven" :aspects="chart.aspects" :highlight="highlighted"
+            :selection="focusedPlanet ? { id: focusedPlanet } : undefined" @planet="inspectPlanet" />
           <text v-if="chart.ascendant != null && chart.midheaven != null" class="small">
             上升 {{ degreeText(chart.ascendant, 3) }} · 天顶 {{ degreeText(chart.midheaven, 3) }}
           </text>
@@ -496,12 +577,18 @@ const guide = computed(() => {
           <button class="link" :aria-expanded="pane === 'data'" @tap="pane = pane === 'data' ? 'chart' : 'data'">
             {{ pane === 'data' ? '收起星体数据' : '查看星体数据' }}
           </button>
-          <NatalDetails v-if="pane === 'data' || selectedPlanet" :chart="chart" :pane="pane === 'data' ? 'data' : 'evidence'"
-            :selection="selectedPlanet" :evidence-label="output.title + '依据'" @inspect="selectedPlanet = $event" @mark="highlighted = $event" />
+          <view v-if="pane === 'data'" id="advanced-parameter-tabs" class="chips" aria-label="进阶盘参数分类">
+            <button v-for="item in natalTables" :key="item.id" class="chip" :class="{ selected: table === item.id }"
+              :aria-pressed="table === item.id" @tap="selectTable(item.id)">{{ item.name }}</button>
+          </view>
+          <NatalDetails v-if="pane === 'data' || selectedPlanet" :chart="chart" :pane="pane === 'data' ? 'data' : 'evidence'" :table="table"
+            :selection="selectedPlanet" :focus="focusedPlanet" :context="output.title" :evidence-label="output.title + '依据'"
+            :empty-houses="output.method === 'composite' ? '短弧中点未形成有序的十二宫，本次只列可确定的四轴。' : undefined"
+            @inspect="inspectPlanet" @mark="highlighted = $event" />
         </view>
         <view class="actions">
           <button class="btn" :disabled="saving || reading?.saved" @tap="save">{{ reading?.saved ? '已保存' : '保存盘面' }}</button>
-          <NavLink v-if="source" class="link" :to="nextInput()">按当前档案新建</NavLink>
+          <NavLink v-if="source" class="link" :to="nextInput()">用原资料复算</NavLink>
           <template v-else>
             <button class="link advanced-edit-result" @tap="showField('advanced-fields')">调整排盘资料</button>
             <NavLink v-if="reading" class="link" :to="destination('account', 'result', { id: reading.id })">打开体验记录</NavLink>

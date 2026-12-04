@@ -1,10 +1,17 @@
 <script lang="ts">
-interface DirectoryState { search: string; filter: string; top: number; trigger?: string }
+type Shelf = 'tools' | 'roles' | 'reports'
+interface DirectoryState { search: string; filter: string; shelf: Shelf; topic: string; top: number; left: number; trigger?: string; anchor?: string }
 const directoryMemory = new Map<string, DirectoryState>()
 </script>
 
 <script setup lang="ts">
 import { computed, nextTick, onActivated, onMounted, ref, watch, type ComponentPublicInstance } from 'vue'
+import ScrollRegion from '../../components/ScrollRegion.vue'
+import ArtworkThumbnail from '../../components/ArtworkThumbnail.vue'
+import { refreshAgentRoles, remoteRoles } from '../../features/ai/remote'
+import { officialRoles } from '../../features/ai/state'
+import { concerns } from '../../features/catalog/concerns'
+import { recentTools, rememberTool } from '../../features/catalog/recentTools'
 import AppIcon from '../../components/AppIcon.vue'
 import NavLink from '../../components/NavLink.vue'
 import SectionHeading from '../../components/SectionHeading.vue'
@@ -19,29 +26,38 @@ import { useDailyTarot } from '../../features/divination/dailyTarot'
 import { readings } from '../../features/divination/records'
 import { matchingAvailable, refreshMatchingAvailability } from '../../features/social/availability'
 import { live } from '../../shared/api'
-import { silkTexture } from '../../shared/artwork'
+import { reportArtwork, rolePortrait, silkTexture } from '../../shared/artwork'
 import { restorePageViewport } from '../../shared/listViewport'
 import { destination, urlFor } from '../../shared/navigation'
 import { useReducedMotion } from '../../shared/reducedMotion'
 
 const props = defineProps<{
   view: string; title: string; collection?: ToolCollection; appearance?: number
-  readScroll?: () => number; initialSearch?: string
+  readScroll?: () => number; initialSearch?: string; initialShelf?: string
 }>()
 const shortcuts: Record<string, ToolCollection['id'][]> = {
   relationships: ['bazi', 'connections'],
   divination: ['tarot', 'divination'],
 }
-const key = computed(() => props.view + ':' + (props.collection?.id || ''))
+const directoryHome = computed(() => props.view === 'index' || props.view === 'directory')
+const key = computed(() => [props.view, props.collection?.id, props.initialShelf].join(':'))
+const shelves = [{ id: 'tools', title: '更多工具' }, { id: 'roles', title: 'AI 角色' }, { id: 'reports', title: '推荐报告' }] as const
 const stored = directoryMemory.get(key.value)
 const search = ref(props.initialSearch ?? stored?.search ?? '')
 const filter = ref(stored?.filter || '')
+const shelf = ref<Shelf>(stored?.shelf || (props.initialShelf === 'reports' ? 'reports' : 'tools'))
+const topic = ref(stored?.topic || '')
+let railLeft = stored?.left || 0
+const railRestore = ref(railLeft)
 const searchFocused = ref(false)
 const frame = ref<ComponentPublicInstance>()
 const reducedMotion = useReducedMotion()
 const { action: dailyAction } = useDailyTarot(!props.collection || props.collection.id === 'tarot')
 
 const words = computed(() => catalogWords(search.value))
+const toolsVisible = computed(() => !directoryHome.value || shelf.value === 'tools' || !!words.value.length)
+const availableRecent = computed(() => recentTools.value.filter(includeTool))
+const independentChat = destination('ai', 'new', { from: 'explore' })
 const activeCollection = computed(() => props.collection?.id || filter.value)
 const collections = computed(() => {
   const allowed = props.collection ? [props.collection.id] : shortcuts[props.view]
@@ -53,7 +69,7 @@ function includeTool(tool: Tool) {
   if (props.view === 'relationships' && !tool.relationship) return false
   if (tool.to.section === 'social' && ['matching', 'birthday'].includes(tool.to.view || '')) return matchingAvailable.value
   if (tool.to.section === 'social' && tool.to.view === 'invite') return live
-  if (toolStatus(tool) === '暂不开放') return activeCollection.value === 'astrology'
+  if (toolStatus(tool) === '暂不开放') return false
   return true
 }
 
@@ -66,12 +82,12 @@ const results = computed<{ id: string; title?: string; collection?: ToolCollecti
       id: item.id, title: props.collection ? undefined : item.title,
       collection: item, tools: matches.value.filter(tool => tool.collection === item.id),
     })).filter(item => item.tools.length))
-const matchingConcerns = computed(() => props.view === 'index' && !filter.value ? searchConcerns(words.value).map(item => item.id) : [])
+const matchingConcerns = computed(() => directoryHome.value && !filter.value ? searchConcerns(words.value).map(item => item.id) : [])
 const topicScope = computed(() => {
   const selected = activeCollection.value
   return selected === 'tarot' || selected === 'divination' ? selected : undefined
 })
-const showTopics = computed(() => Boolean(topicScope.value) || (!filter.value && ['index', 'divination'].includes(props.view)))
+const showTopics = computed(() => Boolean(topicScope.value) || (!filter.value && (directoryHome.value || props.view === 'divination')))
 const hasTopics = computed(() => showTopics.value && matchingTopics(search.value, topicScope.value).length > 0)
 const suggestions = ['跳槽', '生日', '今天']
 const counts = computed(() => Object.fromEntries(collections.value.map(category => [category.id, allMatches.value.filter(item => item.collection === category.id).length])))
@@ -84,21 +100,46 @@ const examples = [
   { category: 'eastern', label: '试读紫微子时例盘', to: destination('charts', 'ziwei', { sample: 'rat' }) },
 ]
 const activeExample = computed(() => !words.value.length && examples.find(item => item.category === activeCollection.value))
-const sampleTemplate = ref<ReportTemplate>()
+const templates = ref<ReportTemplate[]>([])
+const reportFailed = ref(false)
+const reportPending = ref(false)
 const reportDirectory = computed(() => activeCollection.value === 'reports')
-watch(reportDirectory, async (active, _old, onCleanup) => {
-  if (!active || !live || sampleTemplate.value) return
-  let current = true
-  onCleanup(() => { current = false })
+const sampleTemplate = computed(() => templates.value.find(item => item.id === 'love-style') || templates.value[0])
+const reportTopics = computed(() => concerns.filter(group => templates.value.some(item => item.topic === group.id)))
+const reportList = computed(() => templates.value.filter(item => !topic.value || item.topic === topic.value))
+async function refreshReports() {
+  if (!live || reportPending.value) return
+  reportPending.value = true
+  reportFailed.value = false
   try {
-    const templates = await loadReportTemplates()
-    if (!current) return
-    const examples = templates.filter(item => item.base_available && item.sample_summary)
-    sampleTemplate.value = examples.find(item => item.id === 'love-style') || examples[0]
+    templates.value = (await loadReportTemplates()).filter(item => item.base_available)
   } catch {
-    // The report center remains available with its own retry action.
-  }
+    reportFailed.value = true
+  } finally { reportPending.value = false }
+}
+watch(() => reportDirectory.value || shelf.value === 'reports', show => {
+  if (show && !templates.value.length) void refreshReports()
 }, { immediate: true })
+const rolesPending = ref(false)
+const rolesFailed = ref(false)
+const availableRoles = computed(() => officialRoles.filter(role => !live || remoteRoles.value[role.id]?.model_available))
+async function refreshRoles() {
+  if (!live || rolesPending.value) return
+  rolesPending.value = true
+  rolesFailed.value = false
+  try { await refreshAgentRoles() }
+  catch { rolesFailed.value = true }
+  finally { rolesPending.value = false }
+}
+watch(shelf, value => {
+  if (value === 'roles') void refreshRoles()
+}, { immediate: true })
+function reportLink(item: ReportTemplate) {
+  return destination('ai', 'preview', { id: item.id, topic: item.topic || undefined, from: 'explore-reports' })
+}
+function roleLink(id: string) {
+  return destination('ai', 'new', { role: id, from: 'explore' })
+}
 const reportSource = computed(() => {
   const template = sampleTemplate.value
   return template && readings.state.value.find(item => allowsReport(template, item))
@@ -107,6 +148,7 @@ const reportSource = computed(() => {
 function toolTarget(tool: Tool) {
   const to = tool.to
   const sign = preferences.state.value.sign
+  if (to.section === 'divination' && !to.query?.from) return destination('divination', to.view, { ...to.query, from: 'explore' })
   if (!sign) return to
   if (to.section === 'today' && to.view === 'fortune') return destination('today', 'fortune', { ...to.query, sign })
   if (to.section === 'explore' && ['zodiac', 'compatibility'].includes(to.view || '') && to.query?.lookup !== '1')
@@ -124,29 +166,32 @@ function rowAction(tool: Tool) {
   return tool.action || '打开工具'
 }
 
-function remember(trigger?: string) {
+function remember(trigger?: string, anchor?: string) {
   let top = props.readScroll?.() || 0
   // #ifdef H5
   top = window.scrollY
   // #endif
-  directoryMemory.set(key.value, { search: search.value, filter: filter.value, top, trigger })
+  // #ifdef H5
+  const rail = frame.value?.$el.querySelector('.directory-rail') as HTMLElement | null
+  railLeft = rail?.scrollLeft ?? railLeft
+  // #endif
+  directoryMemory.set(key.value, { search: search.value, filter: filter.value, shelf: shelf.value, topic: topic.value, top, left: railLeft, trigger, anchor })
 }
 
 function rememberDeparture(top?: number) {
-  const trigger = directoryMemory.get(key.value)?.trigger
-  if (top === undefined) remember(trigger)
-  else directoryMemory.set(key.value, { search: search.value, filter: filter.value, top, trigger })
+  const previous = directoryMemory.get(key.value)
+  if (previous?.trigger) return
+  remember()
+  if (top !== undefined) directoryMemory.get(key.value)!.top = top
 }
 defineExpose({ rememberDeparture })
 
 function rememberTap(event: Event) {
   // #ifdef H5
   const link = event.target instanceof Element ? event.target.closest('a[href^="#"]') : null
-  if (link) remember(link.getAttribute('href') || undefined)
+  if (link) remember(link.getAttribute('href') || undefined, link.id)
   // #endif
-  // #ifndef H5
-  remember()
-  // #endif
+
 }
 
 async function restore() {
@@ -157,14 +202,17 @@ async function restore() {
   requestAnimationFrame(() => requestAnimationFrame(() => {
     const root = (frame.value?.$el || frame.value) as HTMLElement | undefined
     if (!root?.isConnected) return
+    const rail = root.querySelector<HTMLElement>('.directory-rail')
+    if (rail) rail.scrollLeft = previous.left
     window.scrollTo(0, previous.top)
     if (previous.trigger) {
-      const link = Array.from(root?.querySelectorAll('a[href]') || []).find(item => item.getAttribute('href') === previous.trigger)
+      const link = (previous.anchor && root.querySelector('#' + CSS.escape(previous.anchor))) || Array.from(root.querySelectorAll('a[href]')).find(item => item.getAttribute('href') === previous.trigger)
       if (link instanceof HTMLElement) link.focus({ preventScroll: true })
     }
   }))
   // #endif
   // #ifndef H5
+  railRestore.value = previous.left
   await restorePageViewport(previous.top)
   // #endif
 }
@@ -173,9 +221,21 @@ watch([key, () => props.initialSearch], () => {
   const existing = directoryMemory.get(key.value)
   search.value = props.initialSearch ?? existing?.search ?? ''
   filter.value = existing?.filter || ''
+  shelf.value = existing?.shelf || (props.initialShelf === 'reports' ? 'reports' : 'tools')
+  topic.value = existing?.topic || ''
+  railRestore.value = railLeft = existing?.left || 0
   void restore()
 })
-watch([search, filter], () => remember())
+watch([search, filter, shelf, topic], () => remember())
+function selectShelf(id: Shelf) {
+  search.value = ''
+  shelf.value = id
+  railRestore.value = railLeft = 0
+}
+function openTool(tool: Tool, origin: string) {
+  remember('#' + urlFor(toolTarget(tool)), origin)
+  rememberTool(tool.to)
+}
 function appear() {
   void restore()
   void refreshMatchingAvailability()
@@ -213,7 +273,7 @@ function suggest(value: string) {
         <text v-if="collection" class="explore-description">{{ collection.description }}</text>
         <view class="explore-search" :class="{ 'is-focused': searchFocused }">
           <view class="explore-search-icon" aria-hidden="true" />
-          <input v-model="search" class="explore-search-input" placeholder="搜索跳槽、生日、农历等"
+          <input v-model="search" class="explore-search-input" placeholder="搜索抽牌、起卦、生日等"
             placeholder-style="color: #c8b9d3" maxlength="60" aria-label="搜索主题或功能" confirm-type="search"
             @focus="searchFocused = true" @blur="searchFocused = false" @confirm="showResults" />
           <button v-if="search" class="explore-clear" role="button" tabindex="0" aria-label="清空搜索"
@@ -221,20 +281,57 @@ function suggest(value: string) {
         </view>
       </view>
 
-      <view v-if="matchingConcerns.length" class="explore-concerns">
+      <template v-if="directoryHome">
+        <view v-if="availableRecent.length && !words.length && shelf === 'tools'" class="explore-recent">
+          <text class="section-title">最近使用</text>
+          <view class="chips"><NavLink v-for="(tool, index) in availableRecent" :key="urlFor(tool.to)" class="chip" :id="'recent-' + index" :to="toolTarget(tool)" @tap="openTool(tool, 'recent-' + index)">{{ tool.title }}</NavLink></view>
+        </view>
+        <view class="shelf-navigation">
+          <view class="chips"><button v-for="item in shelves" :key="item.id" class="chip" :class="{ selected: shelf === item.id && !words.length }"
+            :aria-pressed="shelf === item.id && !words.length" @tap="selectShelf(item.id)">{{ item.title }}</button></view>
+          <NavLink class="btn primary" :to="independentChat" @tap="remember('#' + urlFor(independentChat))"><AppIcon name="ai" />问一件事 · AI 对话</NavLink>
+        </view>
+      </template>
+
+      <view v-if="directoryHome && !toolsVisible && shelf === 'roles'" class="shelf-list">
+        <SectionHeading title="AI 角色" />
+        <button v-if="rolesFailed" class="btn" @tap="refreshRoles">重新读取 AI 角色</button>
+        <text v-else-if="!availableRoles.length" role="status" class="notice">{{ rolesPending ? '正在读取角色…' : '当前没有开放对话的角色。' }}</text>
+        <NavLink v-for="role in availableRoles" :key="role.id" class="panel shelf-row" :to="roleLink(role.id)" @tap="remember('#' + urlFor(roleLink(role.id)))">
+          <ArtworkThumbnail round :src="rolePortrait(role.id)"><AppIcon :glyph="role.glyph" /></ArtworkThumbnail>
+          <view class="shelf-copy"><text class="explore-tool-name">{{ role.name }}</text><text>{{ role.specialty }}</text></view>
+          <text class="explore-row-action">开始对话</text>
+        </NavLink>
+      </view>
+      <view v-if="directoryHome && !toolsVisible && shelf === 'reports'" class="shelf-list">
+        <SectionHeading title="推荐报告" />
+        <ScrollRegion axis="x" class="directory-rail" label="报告主题" :left="railRestore" @horizontal="railLeft = $event">
+          <view class="report-topic-items">
+            <button class="chip" :class="{ selected: !topic }" :aria-pressed="!topic" @tap="topic = ''">全部主题</button>
+            <button v-for="group in reportTopics" :key="group.id" class="chip" :class="{ selected: topic === group.id }"
+              :aria-pressed="topic === group.id" @tap="topic = group.id">{{ group.title }}</button>
+          </view>
+        </ScrollRegion>
+        <text v-if="reportPending && !templates.length" class="notice" role="status">正在读取报告目录…</text>
+        <button v-else-if="reportFailed" class="btn" @tap="refreshReports">重新读取报告目录</button>
+        <text v-else-if="!reportList.length" class="notice" role="status">当前没有开放的推荐报告。</text>
+        <NavLink v-for="item in reportList" :key="item.id" class="panel shelf-row" :id="'report-' + item.id" :to="reportLink(item)" @tap="remember('#' + urlFor(reportLink(item)), 'report-' + item.id)">
+          <ArtworkThumbnail :src="reportArtwork(item.topic) || '/static/topic-covers/report-folio.webp'"><AppIcon name="note" /></ArtworkThumbnail>
+          <view class="shelf-copy"><text class="explore-tool-name">{{ item.name }}</text><text>{{ item.sample_summary || item.description }}</text></view>
+          <text class="explore-row-action">看样例</text>
+        </NavLink>
+      </view>
+
+      <view v-if="toolsVisible && matchingConcerns.length" class="explore-concerns">
         <SectionHeading title="你想了解什么？" />
         <ConcernGrid :ids="matchingConcerns" compact />
       </view>
 
-      <view v-if="view === 'index' && !words.length" class="chips explore-shortcuts">
-        <NavLink class="chip" :to="destination('explore', 'relationships')">关系工具</NavLink>
-        <NavLink class="chip" :to="destination('explore', 'divination')">占卜工具</NavLink>
-      </view>
-
-      <view class="explore-results">
+      <view v-if="toolsVisible" class="explore-results">
         <view id="explore-results" class="page-scroll-anchor" aria-hidden="true" />
         <view class="explore-layout" :class="{ 'without-filters': collection || view === 'relationships' }">
-          <view v-if="!collection && view !== 'relationships'" class="explore-filters" aria-label="工具分类">
+          <ScrollRegion v-if="!collection && view !== 'relationships'" axis="both" class="explore-filters directory-rail" label="工具分类" :left="railRestore" @horizontal="railLeft = $event">
+            <view class="explore-filter-items">
             <button class="chip explore-filter" :class="{ selected: !filter }"
               :aria-pressed="!filter" role="button" tabindex="0" @tap="chooseCollection('')" @keydown.enter.prevent="chooseCollection('')">全部工具</button>
             <button v-for="group in collections" :key="group.id" class="chip explore-filter"
@@ -242,7 +339,8 @@ function suggest(value: string) {
               role="button" tabindex="0" @tap="chooseCollection(group.id)" @keydown.enter.prevent="chooseCollection(group.id)">
               <AppIcon :glyph="group.glyph" /><text>{{ group.title }}</text><text v-if="words.length" class="small">{{ counts[group.id] }}</text>
             </button>
-          </view>
+            </view>
+          </ScrollRegion>
           <view class="explore-body stack">
             <text v-if="!matchingAvailable && (view === 'relationships' || (collection?.id || filter) === 'connections')" class="notice">心动和同生日匹配当前暂停开放。</text>
             <NavLink v-if="activeExample" class="link" :to="activeExample.to"
@@ -261,14 +359,14 @@ function suggest(value: string) {
                   <NavLink v-if="result.collection" class="link" :to="collectionDestination(result.collection.id)">打开目录</NavLink>
                 </view>
                 <view class="explore-tool-grid">
-                  <NavLink v-for="tool in result.tools" :key="urlFor(tool.to)" class="explore-card-link" :to="toolTarget(tool)"
-                    @click="remember('#' + urlFor(toolTarget(tool)))" @tap="remember('#' + urlFor(toolTarget(tool)))">
+                  <NavLink v-for="(tool, index) in result.tools" :key="urlFor(tool.to)" class="explore-card-link" :id="'tool-' + result.id + '-' + index" :to="toolTarget(tool)"
+                    @tap="openTool(tool, 'tool-' + result.id + '-' + index)">
                     <view class="explore-tool" hover-class="explore-pressed">
                       <image class="explore-tool-texture" :src="silkTexture" mode="aspectFill" aria-hidden="true" />
                       <view class="explore-tool-icon"><AppIcon :glyph="tool.glyph" /></view>
                       <view class="explore-tool-copy">
                         <text class="explore-tool-name">{{ tool.title }}</text>
-                        <text v-if="tool.subtitle" class="explore-tool-subtitle">{{ tool.subtitle }}</text>
+                        <text v-if="tool.subtitle && tool.subtitle !== tool.description" class="explore-tool-subtitle">{{ tool.subtitle }}</text>
                         <text class="explore-tool-description">{{ tool.description }}</text>
                         <text class="explore-meta">{{ [toolStatus(tool), tool.needs || (!toolStatus(tool) ? '可直接体验' : '')].filter(Boolean).join(' · ') }}</text>
                       </view>
@@ -299,6 +397,14 @@ function suggest(value: string) {
   padding-bottom: 6px;
 }
 .explore-frame { position: relative; }
+.shelf-navigation,.explore-recent { display:grid; justify-items:start; gap:10px; margin:12px 0 18px; }
+.shelf-navigation .app-icon { width:24px; height:24px; margin-right:7px; }
+.shelf-list { display:grid; gap:10px; }
+.shelf-row { display:flex; align-items:center; gap:12px; background:#251a30ee; }
+.shelf-copy { display:grid; flex:1; gap:5px; min-width:0; font-size:var(--reader-label); overflow-wrap:anywhere; }
+.shelf-row .explore-row-action { flex:none; }
+.report-topic-items { display:flex; gap:6px; width:max-content; padding:3px 1px; }
+.report-topic-items .chip { flex:none; min-height:44px; }
 .explore-concerns { margin-bottom: 12px; }
 .explore-shortcuts { margin: 0 0 12px; }
 .explore-intro {
@@ -399,7 +505,7 @@ function suggest(value: string) {
   transition: transform 170ms ease, border-color 170ms ease, box-shadow 170ms ease;
   display: grid;
   grid-template-columns: 50px minmax(0, 1fr) auto;
-  align-items: center;
+  align-items: start;
   min-height: 105px;
   height: 100%;
   gap: 11px;
@@ -426,15 +532,15 @@ function suggest(value: string) {
   box-shadow: inset 0 1px #efd4a139, inset 0 -3px 6px #08050963, 0 5px 12px #10091470;
 }
 .explore-tool-icon .app-icon { width: 35px; height: 35px; }
-.explore-tool-copy { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.explore-tool-copy { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; overflow-wrap:anywhere; }
 .explore-tool-name {
   color: #fff0e6;
   font: 700 18px/1.27 var(--serif);
   text-shadow: 0 2px 7px #08050e;
 }
-.explore-tool-description { color: #e4d7ec; font-size: 13px; line-height: 1.45; text-shadow: 0 1px 6px #0b0712; }
+.explore-tool-description { color:#e4d7ec; max-width:42em; font-size:14px; line-height:1.55; text-shadow:0 1px 6px #0b0712; }
 .explore-tool-subtitle { color: #e4d7ec; font-size: 12px; }
-.explore-row-action { color: #f0d19a; font-weight: 650; font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
+.explore-row-action { align-self:center; color:#f0d19a; font-weight:650; font-size:13px; text-decoration:underline; text-underline-offset:3px; }
 .explore-report { background: #21172df5; }
 .explore-tool:active, .explore-pressed {
   transform: translateY(2px);
@@ -485,7 +591,7 @@ function suggest(value: string) {
   .explore-tool-icon { width: 34px; height: 36px; border-radius: 6px; }
   .explore-tool-icon .app-icon { width: 26px; height: 26px; }
   .explore-tool-name { font-size: 16px; }
-  .explore-tool-description { font-size: 12px; }
+  .explore-tool-description { font-size:13px; }
 }
 .explore-layout { display: grid; grid-template-columns: minmax(170px, 218px) minmax(0, 1fr); gap: 18px; align-items: start; }
 .explore-layout.without-filters { grid-template-columns: minmax(0, 1fr); }
@@ -494,7 +600,8 @@ function suggest(value: string) {
   display: grid; gap: 5px; max-height: calc(100vh - var(--shell-header-height) - 32px);
   overflow: auto; padding: 7px; border: 1px solid #bd956755; border-radius: 11px; background: #21162cee;
 }
-.explore-filter { min-height: 39px; padding: 4px 8px; display: flex; align-items: center; gap: 8px; text-align: left; justify-content: flex-start; }
+.explore-filter-items { display:grid; gap:5px; }
+.explore-filter { min-height:44px; padding:4px 8px; display:flex; align-items:center; gap:8px; text-align:left; justify-content:flex-start; }
 .explore-filter .app-icon { width: 23px; height: 23px; }
 .explore-filter.selected { background: #533a47; border-color: #dfb575; color: #fff1ca; }
 .explore-meta { color: #e8ca98; font-size: 12px; overflow-wrap: anywhere; }
@@ -502,8 +609,13 @@ function suggest(value: string) {
 .explore-body { min-width: 0; }
 @media (max-width: 767px) {
   .explore-layout { grid-template-columns: minmax(0, 1fr); gap: 10px; }
-  .explore-filters { position: static; display: flex; flex-wrap: nowrap; overflow-x: auto; padding: 4px; }
+  .explore-filters { position:static; display:block; max-height:none; padding:4px; }
+  .explore-filter-items { display:flex; width:max-content; flex-wrap:nowrap; }
   .explore-filter { flex: 0 0 auto; min-height: 44px; white-space: nowrap; }
   .explore-tool { min-height: 82px; }
 }
+
+.explore-directory { font-size:var(--reader-unit); }
+.explore-tool-name { font-size:var(--reader-unit); }
+.explore-tool-description, .explore-filter, .explore-search-input { font-size:var(--reader-label); }
 </style>

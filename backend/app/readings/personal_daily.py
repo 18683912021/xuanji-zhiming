@@ -7,6 +7,11 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, ValidationError, model_validator
 
+from app.core.db import utc_now
+from app.readings.fortune import daily_culture
+from app.readings.fortune_index import INDEX_VERSION, reference_index
+from app.core.beijing_time import BEIJING_TIME_ZONE
+
 from app.core.errors import ApiError
 from app.readings.astro import (
     ASPECTS,
@@ -39,7 +44,7 @@ EPOCH_JD = julian_day(EPOCH)
 
 class PersonalDayInput(BaseModel):
     day: date
-    timezone: Annotated[str, Field(max_length=64)] = "Asia/Shanghai"
+    timezone: Annotated[str, Field(max_length=64)] = BEIJING_TIME_ZONE
     event: Annotated[str, Field(max_length=90)] | None = None
 
     @model_validator(mode="after")
@@ -57,7 +62,7 @@ class PersonalDayEventInput(PersonalDayInput):
 
 
 def daily_source_revision(name: str, birth: dict, details: dict) -> str:
-    data = (VERSION, NATAL_VERSION, EDITORIAL_VERSION, name, birth, details)
+    data = (VERSION, NATAL_VERSION, EDITORIAL_VERSION, INDEX_VERSION, name, birth, details)
     return hashlib.sha256(json.dumps(data, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
@@ -70,7 +75,7 @@ def daily_event_snapshot(day: dict, event_id: str, name: str) -> dict:
             "day", "timezone", "day_start", "day_end", "orb_limit", "rules_version", "ephemeris_version",
         )},
         "name": name,
-        "event": event,
+        "event": event, "index": day.get("index"), "cultural": day.get("cultural"),
     }
 
 def day_bounds(day: date, timezone: str) -> tuple[datetime, datetime]:
@@ -116,7 +121,7 @@ def requested_event(event: str | None) -> tuple[str, str, str, datetime] | None:
 
 def daily_events(
     start: datetime, end: datetime, zone, natal: dict, event: str | None = None, *,
-    focus_only: bool = False,
+    focus_only: bool = False, limit: int | None = EVENT_LIMIT,
 ) -> tuple[list[dict], int]:
     day_start, day_end = julian_day(start), julian_day(end)
     # The small padding distinguishes a boundary at midnight from a clipped interval.
@@ -188,7 +193,7 @@ def daily_events(
                         order = (0, exact[0], margin) if exact else (1, margin, first)
                         found.append(((focused is None, *order, angle, facts["id"]), facts))
     found.sort(key=lambda item: item[0])
-    return [facts for _, facts in found[:EVENT_LIMIT]], len(found)
+    return [facts for _, facts in found[:limit]], len(found)
 
 
 @lru_cache(maxsize=128)
@@ -197,12 +202,15 @@ def build_personal_daily(day: date, timezone: str, natal_input: str, location_ba
     config = AstroInput.model_validate_json(natal_input)
     natal = build_astro(config)
     timed = natal["mode"] == "timed"
-    events, total = daily_events(start, end, validate_zone(timezone), natal, event) if timed else ([], 0)
+    all_events, total = daily_events(start, end, validate_zone(timezone), natal, event, limit=None) if timed else ([], 0)
+    events = all_events[:EVENT_LIMIT]
+    index = reference_index(all_events, natal, start=start.isoformat(), end=end.isoformat(),
+                            source="当天五种主要相位，含跨日影响", orb_limit=ORB)
     return {
         "day": day.isoformat(), "timezone": timezone, "day_start": start.isoformat(),
         "day_end": end.isoformat(), "orb_limit": ORB, "rules_version": VERSION,
         "ephemeris_version": NATAL_VERSION, "editorial_version": EDITORIAL_VERSION,
-        "editorial": interpret(events, timed),
+        "editorial": interpret(events, timed), "index": index,
         "facts": {"events": events, "total": total, "natal": natal,
                   "missing": [key for key, missing in (("time", not timed), ("location", location_basis is None))
                               if missing], "location_basis": location_basis},
@@ -211,7 +219,7 @@ def build_personal_daily(day: date, timezone: str, natal_input: str, location_ba
 
 def profile_natal_input(birth: dict, details: dict) -> tuple[AstroInput, str | None]:
     try:
-        natal_birth = BirthInput.model_validate(birth)
+        natal_birth = BirthInput.from_saved(birth)
     except ValidationError as error:
         raise ApiError(422, "update_birth_profile", "请检查档案中的出生日期、时刻和时区。") from error
     latitude, longitude = details.get("latitude"), details.get("longitude")
@@ -234,6 +242,12 @@ def profile_natal_input(birth: dict, details: dict) -> tuple[AstroInput, str | N
     return natal, location_basis
 
 
+def with_culture(result: dict) -> dict:
+    sun = next((body for body in result["facts"]["natal"]["planets"] if body["id"] == "sun"), None)
+    return {**result, "cultural": daily_culture(sun.get("sign") if sun else None,
+                                               date.fromisoformat(result["day"]), utc_now())}
+
+
 def profile_day(payload: PersonalDayInput, birth: dict, details: dict) -> dict:
     natal, location_basis = profile_natal_input(birth, details)
     try:
@@ -243,10 +257,10 @@ def profile_day(payload: PersonalDayInput, birth: dict, details: dict) -> dict:
             raise
         natal = natal.model_copy(update={"planets_only": True, "latitude": None, "longitude": None, "place_source": None})
         result = build_personal_daily(payload.day, payload.timezone, natal.model_dump_json(), location_basis, payload.event)
-    return {**result, "sample": False}
+    return {**with_culture(result), "sample": False}
 
 
 def example_day(payload: PersonalDayInput) -> dict:
     config = natal_example_input()
-    return {**build_personal_daily(payload.day, payload.timezone, config.model_dump_json(), "example", payload.event),
+    return {**with_culture(build_personal_daily(payload.day, payload.timezone, config.model_dump_json(), "example", payload.event)),
             "sample": True}

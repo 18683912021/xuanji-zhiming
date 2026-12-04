@@ -237,6 +237,22 @@ async def _presented_identity(
 OptionalIdentity = Annotated[tuple[LoginSession, Account] | None, Depends(optional_identity)]
 
 
+async def public_read_identity(
+    request: Request,
+    db: DbSession,
+    bearer: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
+) -> tuple[LoginSession, Account] | None:
+    try:
+        return await _presented_identity(request, db, bearer)
+    except ApiError as error:
+        if error.status != 401:
+            raise
+        return None
+
+
+PublicReadIdentity = Annotated[tuple[LoginSession, Account] | None, Depends(public_read_identity)]
+
+
 def identity(current: OptionalIdentity) -> tuple[LoginSession, Account]:
     if current is None:
         raise ApiError(401, "session_required", "请先建立访客会话或登录。")

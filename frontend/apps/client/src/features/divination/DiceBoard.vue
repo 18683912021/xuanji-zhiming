@@ -13,7 +13,8 @@ const face = computed(() => selected.value === undefined ? undefined : faces.val
 <template>
   <view class="dice-board" :class="{ tumbling: moving }">
     <view v-for="(side, index) in diceLabels" :key="side.die" class="die-column">
-      <button class="die-control" :class="'die-tone-' + index" role="button" :tabindex="!moving && faces[index] ? 0 : -1"
+      <button class="die-control" :class="['die-tone-' + index, { 'die-unavailable': moving || !faces[index] }]"
+        role="button" :tabindex="!moving && faces[index] ? 0 : -1"
         :disabled="moving || !faces[index]" :aria-haspopup="!moving && faces[index] ? 'dialog' : undefined" :aria-label="side.die + ' · ' + (moving ? '正在落定' : faces[index]?.label || '待揭晓')"
         @tap="selected = index" @keydown.enter.prevent="selected = index" @keydown.space.prevent="selected = index">
         <view class="die-place" aria-hidden="true">
@@ -46,7 +47,14 @@ const face = computed(() => selected.value === undefined ? undefined : faces.val
 }
 .die-tone-1 { --die-light:#e7bffa; --die-mid:#674482; --die-dark:#2c1d43; --lag:65ms; --roll:173deg; --drift:6px; }
 .die-tone-2 { --die-light:#b9e6db; --die-mid:#3c6a69; --die-dark:#172d3d; --lag:135ms; --roll:-132deg; --drift:10px; }
-.die-control:disabled { opacity: 1; }
+.die-control.die-unavailable {
+  opacity:1;
+  background:#20152b;
+  color:#eee1f1;
+  border-color:#b494bc80;
+  cursor:default;
+}
+.die-unavailable .die-label { color:#eee1f1; }
 .die-control:focus-visible, .die-control:not(:disabled):hover { border-color: var(--die-light); }
 .die-place { position:relative; width:clamp(42px,13vw,80px); aspect-ratio:1; margin:18px 0 4px; perspective:280px; }
 .die-shadow { position:absolute; inset:83% 3% -2%; border-radius:50%; background:radial-gradient(ellipse,#07040be0,transparent 73%); }

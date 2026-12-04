@@ -4,6 +4,10 @@ from sqlalchemy import pool
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from alembic import context
+from app import (
+    commerce_models,  # noqa: F401
+    content_ops,  # noqa: F401
+)
 from app.accounts import models as account_models  # noqa: F401
 from app.agent import models as agent_models  # noqa: F401
 from app.benefits import models as benefit_models  # noqa: F401

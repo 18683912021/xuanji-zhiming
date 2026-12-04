@@ -116,7 +116,10 @@ def annual_state(chart, palaces: list[dict], target: date, earliest: date) -> di
     }
 
 
-def build_ziwei(birth: BirthInput, gender: Gender, boundary: DayBoundary, leap_policy: LeapPolicy, target: date) -> dict:
+def build_ziwei(
+    birth: BirthInput, gender: Gender, boundary: DayBoundary, leap_policy: LeapPolicy, target: date,
+    *, time_precision: Literal["minute", "second"] | None = None,
+) -> dict:
     chart, inputs = initial_chart(birth, gender, boundary, leap_policy)
     raw = loads(chart.to_json())
     palaces = normalize_palaces(raw)
@@ -128,8 +131,14 @@ def build_ziwei(birth: BirthInput, gender: Gender, boundary: DayBoundary, leap_p
     soul = next(palace for palace in palaces if palace["soul"])
     body = next(palace for palace in palaces if palace["body"])
     decades = sorted(palaces, key=lambda palace: palace["decade"][0])
+    if time_precision is None:
+        time_precision = "second" if birth.birth_time and birth.birth_time.second else "minute"
+    earliest = date.fromisoformat(inputs["effective_date"])
+    if target.isoformat() == inputs["date"] and target < earliest:
+        target = earliest
     return {
-        "version": VERSION, "input": inputs, "lunar": raw["lunarDate"], "lunar_parts": lunar,
+        "version": VERSION, "input": {**inputs, "time_precision": time_precision},
+        "lunar": raw["lunarDate"], "lunar_parts": lunar,
         "palace_month": effective_month, "year_stem": stem, "year_branch": branch,
         "soul_palace": soul["index"], "body_palace": body["index"], "soul_star": raw["soul"], "body_star": raw["body"],
         "element": raw["fiveElementsClass"], "palaces": palaces, "decade_start_age": decades[0]["decade"][0],
@@ -141,5 +150,5 @@ def build_ziwei(birth: BirthInput, gender: Gender, boundary: DayBoundary, leap_p
         ],
         "rules": {"day_boundary": boundary, "leap_policy": leap_policy, "year_start": "农历正月初一",
                   "age": "虚岁", "school": "iztro 默认天盘", "clock": "出生地当地钟表时间"},
-        "period": annual_state(chart, palaces, target, date.fromisoformat(inputs["effective_date"])),
+        "period": annual_state(chart, palaces, target, earliest),
     }

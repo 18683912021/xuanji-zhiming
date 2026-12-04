@@ -8,26 +8,29 @@ import DetailDialog from '../../components/DetailDialog.vue'
 import NavLink from '../../components/NavLink.vue'
 import SelectField from '../../components/SelectField.vue'
 import { holdLoginDraft } from '../../features/account/authFlow'
-import { clockOccurrences, deviceTimezone } from '../../features/account/birth'
+import { clockOccurrences, BEIJING_TIME_ZONE } from '../../features/account/birth'
 import { aspectGlyphs, astroGlyphs, degreeText, type NatalBasis, type TransitAspect, type TransitEvent, type TransitResult } from '../../features/charts/astro'
 import { aspectReading, planetSubjects } from './astroKnowledge'
 import { fetchReading, loadReadingSummaries, performReading, updateReading, type Reading } from '../../features/divination/records'
 import { api, apiMessage, identity, live, requestId, requireVisitor, restoreIdentity } from '../../shared/api'
 import { destination, go, type Query } from '../../shared/navigation'
 import { supportedCalendarDate } from '../../features/calendar/calendar'
-import { astronomicalEventDate, dateInZone, fetchCalendarDetail, validZone, type CalendarDetail } from '../../features/calendar/astronomy'
+import { astronomicalEventDate, dateInZone, fetchCalendarDetail, validZone, zoneOptions, type CalendarDetail } from '../../features/calendar/astronomy'
 import { offsetDate } from '../../shared/storage'
 import AstroTermNotes from './AstroTermNotes.vue'
 import AstroWheel from './AstroWheel.vue'
 
 const props = defineProps<{ query: Query; mode: 'sky' | 'transit'; basis?: NatalBasis; profileName?: string }>()
 const emit = defineEmits<{ natal: [] }>()
-type Input = { natal_id?: string; natal_input?: object; sample_natal?: boolean; zodiac?: string;
+type Input = { source_transit_id?: string; natal_id?: string; natal_input?: object; sample_natal?: boolean; zodiac?: string;
   instant?: string; local?: string; timezone: string; fold?: number; days: number; orb?: number }
 type View = 'active' | 'upcoming' | 'positions'
 const isPersonal = props.mode === 'transit'
 const natalId = ref(isPersonal ? props.query.natal || '' : '')
-const timezone = ref(validZone(props.query.timezone) ? props.query.timezone : deviceTimezone())
+const archiveBasis = ref('')
+const timezone = ref(validZone(props.query.timezone) ? props.query.timezone : BEIJING_TIME_ZONE)
+const availableZones = computed(() => zoneOptions.some(option => option.value === timezone.value)
+  ? zoneOptions : [...zoneOptions, { value: timezone.value, label: timezone.value }])
 const linkedEvent = props.query.event || props.query.eventId
 const requestedDay = (isPersonal ? undefined : astronomicalEventDate(linkedEvent, timezone.value)) || props.query.date
 const presetDate = supportedCalendarDate(requestedDay) ? requestedDay : undefined
@@ -38,7 +41,7 @@ const zoom = ref(false)
 const natalSource = ref(false)
 const fold = ref('')
 const requestedOrb = Number(props.query.transitOrb)
-const orb = ref(requestedOrb >= 1 && requestedOrb <= 10 ? String(requestedOrb) : '3')
+const orb = ref(requestedOrb >= 0.25 && requestedOrb <= 6 ? String(requestedOrb) : '3')
 const futureDays = ref('3')
 const view = ref<View>('active')
 const options = ref<{ value: string; label: string }[]>([])
@@ -93,11 +96,11 @@ const selectedPlanet = computed(() => {
   return (choice.moving || !chart.value?.natal ? chart.value?.moving : chart.value.natal.planets)?.find(item => item.id === choice.id)
 })
 const usableBasis = computed(() => props.basis?.chart.mode !== 'date' && !!props.basis?.chart.utc)
-const canCalculate = computed(() => !isPersonal || !!natalId.value || usableBasis.value)
+const canCalculate = computed(() => !isPersonal || !!natalId.value || !!archiveBasis.value || usableBasis.value)
 const natalChoices = computed(() => [{
   value: '', label: props.basis?.label ? '当前本命 · ' + props.basis.label : '使用当前工作区本命盘',
 }, ...options.value])
-const sourceKey = computed(() => isPersonal ? natalId.value || JSON.stringify([
+const sourceKey = computed(() => isPersonal ? natalId.value || archiveBasis.value || JSON.stringify([
   props.basis?.input, props.basis?.sample, props.basis?.input ? undefined : props.basis?.id,
 ]) : '')
 const lastSource = ref('')
@@ -152,17 +155,23 @@ function accept(result: TransitResult, input?: Input) {
 
 async function calculate(instant?: string, days = 0, keepMark = false) {
   if (!live || !canCalculate.value) return
+  const limit = Number(orb.value)
+  if (isPersonal && (!orb.value.trim() || !Number.isFinite(limit) || limit < 0.25 || limit > 6)) {
+    error.value = '相位容许度须在 0.25° 至 6° 之间。'
+    return
+  }
   const revision = ++generation
   pending.value = true
   error.value = ''
   if (!keepMark) mark.value = undefined
   wheelSelection.value = undefined
-  const basis = isPersonal && !natalId.value ? props.basis : undefined
+  const basis = isPersonal && !natalId.value && !archiveBasis.value ? props.basis : undefined
   const id = natalId.value || basis?.id
   const source = sourceKey.value
   const selectedLabel = id && !basis ? options.value.find(item => item.value === id)?.label : basis?.label
   const submittedFold = fold.value
   const value: Input = {
+    source_transit_id: archiveBasis.value || undefined,
     natal_id: id || undefined,
     natal_input: id || basis?.sample ? undefined : basis?.input,
     sample_natal: !id && basis?.sample ? true : undefined,
@@ -171,7 +180,7 @@ async function calculate(instant?: string, days = 0, keepMark = false) {
     local: instant ? undefined : date.value + 'T' + time.value + ':00',
     timezone: timezone.value.trim(),
     fold: fold.value === '' || instant ? undefined : Number(fold.value),
-    days, orb: Number(orb.value),
+    days, orb: limit,
   }
   try {
     const owner = await requireVisitor()
@@ -206,6 +215,7 @@ watch(() => identity.value?.id, (next, before) => {
   generation++
   pending.value = false
   natalId.value = ''
+  archiveBasis.value = ''
   options.value = []
   chart.value = undefined
   submitted.value = undefined
@@ -232,6 +242,7 @@ onMounted(async () => {
       const item = await fetchReading(props.query.snapshot)
       if (!item?.transit) { error.value = '找不到这份行运快照。'; return }
       natalId.value = item.transit.natal_id || ''
+      archiveBasis.value = !natalId.value && item.transit.natal ? item.id : ''
       accept(item.transit)
       lastSource.value = sourceKey.value
       chartSourceLabel.value = item.transit.natal?.place || item.transit.natal?.local_date || '本命盘快照'
@@ -246,6 +257,7 @@ watch(usableBasis, () => {
 })
 
 function selectNatal(value: string) {
+  archiveBasis.value = ''
   natalId.value = value
   view.value = value ? 'active' : 'positions'
   const instant = chart.value?.utc || (presetDate ? undefined : new Date().toISOString())
@@ -254,7 +266,7 @@ function selectNatal(value: string) {
 
 function step(days: number) {
   const next = offsetDate(chart.value?.local.slice(0, 10) || date.value, days)
-  if (!supportedCalendarDate(next)) return
+  if (!supportedCalendarDate(next)) { error.value = '行运查询范围为 1901 至 2099 年。'; return }
   date.value = next
   fold.value = ''
   void calculate(undefined, view.value === 'upcoming' ? Number(futureDays.value) : 0)
@@ -365,16 +377,16 @@ const guide = computed(() => {
         <button v-if="isPersonal && !canCalculate" class="link" @tap="emit('natal')">打开本命</button>
         <SelectField v-if="!isPersonal" v-model="zodiac" label="黄道制" :options="zodiacOptions" />
         <view class="cols-2">
-          <DateField v-model="date" label="当地日期" start="1901-01-01" end="2099-12-31" />
-          <DateField v-model="time" label="当地时间" mode="time" />
+          <DateField :model-value="date" label="当地日期" start="1901-01-01" end="2099-12-31" @update:model-value="date = $event; fold = ''" />
+          <DateField :model-value="time" label="当地时间" mode="time" @update:model-value="time = $event; fold = ''" />
         </view>
         <view class="cols-2">
-          <view><text class="field-label">显示时区（IANA）</text><input v-model="timezone" class="field transit-zone" maxlength="64" placeholder="Asia/Shanghai" /></view>
-          <view v-if="isPersonal"><text class="field-label">相位容许度（°）</text><input v-model="orb" class="field" type="digit" /></view>
+          <SelectField :model-value="timezone" label="观测时区" :options="availableZones" @update:model-value="timezone = $event; fold = ''" />
+          <SelectField v-if="timezone !== BEIJING_TIME_ZONE && timezone !== 'UTC'" v-model="fold" label="当地时刻出现两次时" :options="clockOccurrences" />
+          <view v-if="isPersonal"><text class="field-label">相位容许度（°）</text><input v-model="orb" aria-label="相位容许度" class="field" type="digit" /></view>
         </view>
-        <SelectField v-model="fold" label="夏令时回拨（时刻重复时）" :options="clockOccurrences" />
         <view class="actions">
-          <button class="btn primary" :disabled="pending || !canCalculate" @tap="calculate()">查看所选时刻</button>
+          <button class="btn primary" :disabled="pending || !canCalculate" @tap="calculate()">按当地时刻计算</button>
           <button v-if="chart && timezone.trim() !== chart.timezone" class="btn" :disabled="pending" @tap="calculate(chart.utc, chart.days)">按新时区显示同一瞬间</button>
         </view>
       </view>
@@ -488,11 +500,11 @@ const guide = computed(() => {
 .transit-lead .link { justify-self:start; }
 .transit-row .gold { white-space:nowrap; }
 .transit-timeline { gap:5px; }
-@media (max-width: 767px) {
+@media (max-width: 899px) {
   .transit-layout { grid-template-columns:minmax(0,1fr); }
   .transit-visual { order:1; }
   .wheel-first .transit-visual { order:-1; }
   .transit-list { max-height:none; }
 }
-@media (max-width: 767px) { .transit-list { max-height: none; overflow: visible; } }
+@media (max-width: 899px), (max-height: 580px) { .transit-list { max-height:none; overflow:visible; } }
 </style>

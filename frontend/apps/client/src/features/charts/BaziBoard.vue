@@ -1,10 +1,16 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { baziClockConvention, baziElements, pillarKeys, type BaziReading } from './bazi'
 
-const props = defineProps<{ reading: BaziReading; compact?: boolean }>()
+const props = defineProps<{ reading: BaziReading; compact?: boolean; summary?: boolean; pillar?: number }>()
 const firstCandidate = pillarKeys.findIndex((key) => props.reading.candidates?.[key]?.length)
-const selected = ref(firstCandidate < 0 ? 2 : firstCandidate)
+const emit = defineEmits<{ select: [number] }>()
+const selected = ref(props.pillar ?? (firstCandidate < 0 ? 2 : firstCandidate))
+watch(() => props.pillar, v => { if (v !== undefined) selected.value = v })
+function selectPillar(index: number) {
+  selected.value = index
+  emit('select', index)
+}
 const focus = computed(() => props.reading.pillars[selected.value])
 const options = computed(() => props.reading.candidates?.[pillarKeys[selected.value]!])
 const focusRows = computed(() => {
@@ -62,20 +68,20 @@ const tones = ['#a6c1a3', '#e0a29c', '#d9af90', '#ebca86', '#aab8e4']
         v-for="(item, index) in reading.pillars"
         :key="item.label"
         class="pillar"
-        :class="{ 'is-selected': selected === index, 'is-undetermined': !item.sound }"
+        :class="{ 'is-selected': selected === index, 'day-pillar': index === 2, 'is-undetermined': !item.sound }"
         role="button"
         tabindex="0"
         :aria-pressed="selected === index"
-        @tap="selected = index"
-        @keydown.enter.prevent="selected = index"
+        @tap="selectPillar(index)"
+        @keydown.enter.prevent="selectPillar(index)"
       >
-        <text class="pillar-label">{{ item.label }}</text>
+        <text class="pillar-label">{{ item.label }}{{ index === 2 ? ' · 日主' : '' }}</text>
         <text class="pillar-ganzhi">{{ item.sound ? item.text : (index === 3 && !reading.birthTime ? '不详' : '待定') }}</text>
         <text class="pillar-elements">{{ item.sound ? item.elements : '待补资料' }}</text>
       </button>
     </view>
 
-    <view v-if="focus" class="pillar-detail">
+    <view v-if="!summary && focus" class="pillar-detail">
       <text class="detail-title">{{ focus.label }}明细</text>
       <view v-if="focusRows.length" class="detail-grid">
         <view v-for="[label, value] in focusRows" :key="label" class="detail-cell">
@@ -89,7 +95,7 @@ const tones = ['#a6c1a3', '#e0a29c', '#d9af90', '#ebca86', '#aab8e4']
       </text>
     </view>
 
-    <view v-if="reading.elements" class="five-elements">
+    <view v-if="!summary && reading.elements" class="five-elements">
       <view class="elements-heading"><text class="detail-title">五行明字分布</text><text class="board-note">已计 {{ knownCount }} 字</text></view>
       <view class="element-grid">
         <view v-for="(element, index) in baziElements" :key="element" class="element" :style="{ color: highContrast ? undefined : tones[index] }">
@@ -102,7 +108,7 @@ const tones = ['#a6c1a3', '#e0a29c', '#d9af90', '#ebca86', '#aab8e4']
       <text class="board-note">每个已确定的天干、地支各计一字，待定柱和藏干不计入。占比按已计字数计算，逐项取整后合计可能不为 100%。旺衰结合月令等条件判断。</text>
     </view>
 
-    <view class="chart-basis">
+    <view v-if="!summary" class="chart-basis">
       <button class="basis-toggle" role="button" tabindex="0" :aria-expanded="showBasis"
         @tap="showBasis = !showBasis" @keydown.enter.prevent="showBasis = !showBasis">
         <text>查看排盘依据</text><text aria-hidden="true">{{ showBasis ? '−' : '＋' }}</text>
@@ -134,6 +140,7 @@ const tones = ['#a6c1a3', '#e0a29c', '#d9af90', '#ebca86', '#aab8e4']
 .high-contrast .pillar, .high-contrast .element { color: var(--text); background: var(--reading-contrast); }
 .high-contrast .element { padding: 3px; }
 .high-contrast .pillar-label, .high-contrast .pillar-ganzhi, .high-contrast .pillar-elements, .high-contrast .board-note { color: var(--text); text-shadow: none; }
+.pillar.day-pillar { border-color: var(--gilt-edge); }
 .high-contrast .pillar.is-selected { background: var(--reading-contrast); color: var(--text); outline: 2px solid currentColor; outline-offset: -3px; }
 .high-contrast .pillar.is-undetermined { border-style: dashed; }
 .compact-board .board-summary { justify-content: flex-start; }

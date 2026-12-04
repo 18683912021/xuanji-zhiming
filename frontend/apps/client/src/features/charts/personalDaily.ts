@@ -1,3 +1,4 @@
+import type { FortuneCulture, FortuneReferenceIndex } from '../calendar/fortuneReference'
 import { computed, shallowRef, watch, type Ref } from 'vue'
 import type { BirthProfile } from '../account/state'
 import { ApiError, api, apiMessage, identity, live } from '../../shared/api'
@@ -13,6 +14,8 @@ export interface DailyAspect extends AstroAspect {
 export interface PersonalDaily {
   day: string; timezone: string; sample: boolean; day_start: string; day_end: string
   orb_limit: number; rules_version: string; ephemeris_version: string; editorial_version: string
+  index?: FortuneReferenceIndex
+  cultural?: FortuneCulture
   source_revision?: string
   editorial: { theme: string; focus: string; note: string | null }
   facts: {

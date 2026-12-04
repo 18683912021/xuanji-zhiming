@@ -3,9 +3,11 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vu
 import NavLink from '../../components/NavLink.vue'
 import PersonalityResult from '../../features/divination/PersonalityResult.vue'
 import PersonalityTypeDetail from '../../features/divination/PersonalityTypeDetail.vue'
-import { concernOrigin } from '../../features/catalog/concerns'
+import BirthProfilePicker from '../../features/account/BirthProfilePicker.vue'
+import { account, refreshBirthProfiles, savedProfiles } from '../../features/account/state'
+import { openChartProfileEditor } from '../../features/account/profileFlow'
 import { fetchPersonalityCatalog, personalityCatalog, personalityDraft, previewPersonality, type Choice } from '../../features/divination/personality'
-import { createReading, performReading } from '../../features/divination/records'
+import { createReading, loadReadingSummaries, performReading, readings } from '../../features/divination/records'
 import { ApiError, apiMessage, identity, live, requestId, requireVisitor, restoreIdentity } from '../../shared/api'
 import { confirmAction, destination, go, type Query } from '../../shared/navigation'
 import { localStore } from '../../shared/storage'
@@ -14,6 +16,11 @@ const props = defineProps<{ query: Query }>()
 const requestedType = props.query.type?.trim().toUpperCase() || ''
 const initialType = /^[EI][SN][TF][JP]$/.test(requestedType) && personalityCatalog.types[requestedType] ? requestedType : ''
 const atlas = props.query.mode === 'atlas' || Boolean(initialType)
+const intro = ref(true)
+const lastRemote = ref('')
+const lastId = computed(() => attempt.value?.readingId || lastRemote.value || readings.state.value.find(item => item.kind === 'mbti')?.id)
+const member = computed(() => live ? Boolean(identity.value && !identity.value.is_guest) : Boolean(account.state.value))
+const selectedProfile = computed(() => savedProfiles.value.find(item => item.id === attempt.value?.profileId))
 const showExample = ref(false)
 const inspected = ref(initialType)
 const axisFilter = ref<Record<string, string>>({})
@@ -30,9 +37,16 @@ const rows = computed(() => new Map(bank.value.questions.map(item => [item.id, i
 const order = computed(() => attempt.value?.order || bank.value.questions.map(item => item.id))
 const step = computed(() => attempt.value?.step || 0)
 const current = computed(() => rows.value.get(order.value[step.value] || ''))
-const available = computed(() => attempt.value?.version === bank.value.version && !!current.value)
+const available = computed(() => attempt.value?.version === bank.value.version && !!current.value
+  && order.value.length === rows.value.size && new Set(order.value).size === rows.value.size
+  && order.value.every(id => rows.value.has(id)))
 const selected = computed(() => current.value && attempt.value?.answers[current.value.id])
 const unanswered = computed(() => order.value.filter(id => ![0, 1].includes(attempt.value?.answers[id] ?? -1)))
+const resumeIndex = computed(() => unanswered.value.length ? order.value.indexOf(unanswered.value[0]!) : step.value)
+const resumeLabel = computed(() => {
+  if (attempt.value?.phase === 'result') return '查看本次结果'
+  return unanswered.value.length ? '继续第 ' + (resumeIndex.value + 1) + ' 题' : '核对本次答卷'
+})
 const result = computed(() => attempt.value && previewPersonality(bank.value, attempt.value))
 const sampleResult = computed(() => {
   const questions = personalityCatalog.questions
@@ -48,7 +62,8 @@ const sampleResult = computed(() => {
   })
 })
 const history = destination('account', 'records', { kind: 'mbti' })
-const resultTarget = (id: string) => destination('account', 'result', { id, ...concernOrigin(props.query) })
+const origin = { from: props.query.from, topic: props.query.topic }
+const resultTarget = (id: string) => destination('account', 'result', { id, from: 'mbti', origin: origin.from, topic: origin.topic })
 let loadNumber = 0
 let active = true
 onBeforeUnmount(() => { active = false; loadNumber++ })
@@ -61,10 +76,36 @@ function start(catalog = latestBank.value) {
   showExample.value = false
   bank.value = catalog
   error.value = ''
-  write({
+  if (write({
     version: bank.value.version, order: bank.value.questions.map(item => item.id), answers: {},
     key: requestId(), phase: 'questions', step: 0, updatedAt: '',
-  })
+  })) intro.value = false
+}
+function resume() {
+  const draft = attempt.value
+  if (!draft || !available.value) return
+  intro.value = false
+  if (draft.phase === 'result' && result.value) return
+  if (unanswered.value.length) jump(resumeIndex.value)
+  else review()
+}
+function pickProfile(id: string) {
+  const draft = attempt.value
+  if (draft && !draft.readingId && draft.profileId !== (id || undefined))
+    write({ ...draft, profileId: id || undefined, key: requestId() })
+}
+function addProfile() {
+  void openChartProfileEditor(destination('divination', 'mbti', { ...origin, id: attempt.value?.profileId }),
+    'first', id => { pickProfile(id); void refreshBirthProfiles().catch(cause => { error.value = apiMessage(cause) }) })
+}
+async function loadHistory() {
+  const owner = identity.value?.id
+  lastRemote.value = ''
+  if (!live || !owner) return
+  try {
+    const page = await loadReadingSummaries({ kind: 'mbti', limit: 1 })
+    if (active && identity.value?.id === owner) lastRemote.value = page.items[0]?.id || ''
+  } catch { /* Local history and the full history page remain available. */ }
 }
 function restart() {
   if (attempt.value && !attempt.value.readingId && !pending.value) {
@@ -139,12 +180,20 @@ onMounted(async () => {
   if (!active) return
   if (props.query.restart === '1') {
     start()
-    await go(destination('divination', 'mbti'), 'replace')
+    await go(destination('divination', 'mbti', { ...origin, resume: '1' }), 'replace')
   } else if (props.query.start === '1' && (!attempt.value || attempt.value.readingId)) start()
+  else if (props.query.resume === '1' || props.query.start === '1') {
+    if (props.query.id && member.value) pickProfile(props.query.id)
+    resume()
+  }
+  if (member.value) void refreshBirthProfiles().catch(cause => { error.value = apiMessage(cause) })
+  void loadHistory()
   ready.value = true
 })
 watch(() => identity.value?.id, (owner, previous) => {
-  if (ready.value && !atlas && previous && owner !== previous) void loadBank()
+  if (!ready.value || atlas || owner === previous) return
+  void loadHistory()
+  if (previous) { intro.value = true; void loadBank() }
 })
 
 async function save() {
@@ -164,15 +213,16 @@ async function save() {
       submittedOwner = visitor.id
       if (!owner && !write(draft)) return
       record = await performReading('mbti', {
-        version: draft.version, order: draft.order, answers: draft.answers,
+        version: draft.version, order: draft.order, answers: draft.answers, profile_id: draft.profileId,
       }, draft.key, undefined, undefined, visitor.id)
     } else {
       record = createReading({
         kind: 'mbti', title: '四维性格测验', summary: '本次偏好 · ' + preview.pattern,
-        personality: preview, topic: '', sections: [], source: destination('divination', 'mbti'),
+        personality: { ...preview, profileName: selectedProfile.value?.name, profileRelation: selectedProfile.value?.relation }, topic: '', sections: [], source: destination('divination', 'mbti'),
       }, true, draft.version)
     }
     if (!record || (live && submittedOwner !== identity.value?.id)) return
+    lastRemote.value = record.id
     write({ ...draft, readingId: record.id })
     if (active) void go(resultTarget(record.id))
   } catch (cause) { error.value = apiMessage(cause) }
@@ -215,11 +265,14 @@ async function save() {
       </view>
       <text v-if="error" class="notice error" role="alert">{{ error }}</text>
       <text v-if="!ready" class="muted" role="status">正在读取答题进度…</text>
-      <template v-else-if="!attempt">
+      <template v-else-if="!attempt || (intro && (available || attempt.readingId))">
         <text class="panel-head">{{ latestBank.questions.length }} 道情境题 · 约 2–4 分钟</text>
-        <text>选出更符合平时做法的一项。可随时回来继续。</text>
+        <text>从精力、信息、判断和行动四方面观察日常偏好。选出更符合平时做法的一项，可随时回来继续。</text>
+        <text v-if="attempt && !attempt.readingId" class="gold small">本机已答 {{ order.length - unanswered.length }} / {{ order.length }} 题</text>
         <view class="actions">
-          <button class="btn primary preference-start" role="button" tabindex="0" @tap="start()" @keydown.enter.prevent="start()">开始测验</button>
+          <button v-if="attempt && !attempt.readingId" class="btn primary preference-resume" @tap="resume">{{ resumeLabel }}</button>
+          <button v-else class="btn primary preference-start" role="button" tabindex="0" @tap="start()" @keydown.enter.prevent="start()">{{ attempt?.readingId ? '重新测验' : '开始测验' }}</button>
+          <NavLink v-if="lastId" class="btn preference-last" :to="resultTarget(lastId)">看上次结果</NavLink>
           <button class="btn preference-example" :aria-expanded="showExample" role="button" tabindex="0"
             @tap="showExample = !showExample" @keydown.enter.prevent="showExample = !showExample">{{ showExample ? '收起示例' : '查看示例结果' }}</button>
           <NavLink class="btn" :to="destination('divination','mbti',{mode:'atlas'})">16 型图鉴</NavLink>
@@ -246,7 +299,7 @@ async function save() {
           <button v-for="(option, index) in current.options" :key="current.id + index" class="preference-option"
             :class="{ selected: selected === index }" role="button" tabindex="0" :aria-pressed="selected === index"
             @tap="choose(index as Choice)" @keydown.enter.prevent="choose(index as Choice)" @keydown.space.prevent="choose(index as Choice)">
-            <text class="choice-marker">{{ selected === index ? '●' : '○' }}</text><text>{{ option }}</text>
+            <text class="choice-marker">{{ selected === index ? '✓' : '○' }}</text><text>{{ option }}</text>
           </button>
         </view>
         <view class="stack preference-question-footer">
@@ -279,6 +332,9 @@ async function save() {
 
       <template v-else-if="result">
         <PersonalityResult :value="result" />
+        <BirthProfilePicker v-if="member && !attempt.readingId" label="作答档案（选填）" clearable allow-add compact
+          :show-manage="false" :items="savedProfiles" :model-value="attempt.profileId || ''" :disabled="pending"
+          @update:model-value="pickProfile" @add="addProfile" />
         <view class="actions">
           <button class="btn primary preference-save" :disabled="pending" @tap="save">{{ pending ? '正在保存…' : attempt.readingId ? '打开已保存记录' : '保存测验结果' }}</button>
           <button v-if="!attempt.readingId" class="btn" :disabled="pending" @tap="review">返回核对</button>
@@ -298,7 +354,7 @@ async function save() {
 .preference-progress { background: #ffffff17; height: 6px; overflow: hidden; border-radius: 20px; }
 .preference-meter { height: 100%; background: #e9bd85; }
 .preference-option, .type-cell { color: inherit; background: #ffffff08; border: 1px solid #957d9f91; border-radius: 10px; margin: 0; min-height: 48px; line-height: 1.45; font-size: 15px; }
-.preference-option { display: flex; text-align: left; align-items: center; gap: 10px; padding: 12px; width: 100%; }
+.preference-option { display:flex; text-align:left; align-items:flex-start; gap:10px; padding:12px; width:100%; white-space:normal; overflow-wrap:anywhere; }
 .preference-option::after, .type-cell::after { border: 0; }
 /* #ifdef H5 */
 .preference-option text, .type-cell text { pointer-events: none; }

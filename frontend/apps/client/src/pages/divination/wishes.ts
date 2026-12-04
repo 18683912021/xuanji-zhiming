@@ -36,8 +36,14 @@ export interface WishInput {
   slot_id: string | null
   visibility_preference: 'private' | 'review_later'
 }
+export const publicationLabels = { pending: '待审核', published: '已公开', withdrawn: '已撤回', removed: '审核未通过或已隐藏' }
+export type PublicationStatus = keyof typeof publicationLabels
+export interface WishPublication { id: string; excerpt: string; status: PublicationStatus }
+export interface PublicWish { id: string; excerpt: string; created_at: string; blessing_count: number; blessed: boolean; owner: boolean }
 export interface Wish extends WishInput {
   wall_excerpt?: string | null
+  wall_publication?: WishPublication | null
+  blessing_count?: number
   id: string
   slot: WishSlot | null
   created_at: string
@@ -49,6 +55,7 @@ interface LegacyWish { id: string; body: string; star: Star; light: Color; own: 
 export const legacyWishes = localStore<LegacyWish[]>('wishes', [])
 const offlineWishes = localStore<Wish[]>('wishes-private', [])
 export const wishDraft = accountStore<WishDraft | null>('private-wish-draft', null)
+export const wishWallDrafts = accountStore<Record<string, { text: string; submission?: { id: string; text: string } }>>('wish-wall-drafts', {})
 const pending = accountStore<{ id: string; input: WishInput } | null>('pending-wish-save', null)
 export const pendingWish = pending.state
 export const writePendingWish = pending.write
@@ -70,6 +77,8 @@ export async function listWishes(offset = 0, day = '') {
     : offlineWishes.state.value.filter(item => !day || item.timing.day === day).slice(offset, offset + limit)
   return { items: items.map(withDefaults), more: items.length === limit }
 }
+
+export const getOwnWish = (id: string) => api<Wish>('/me/wishes/' + encodeURIComponent(id))
 
 export async function saveWish(input: WishInput, id: string, editing: boolean, slot: WishSlot | null) {
   if (live) return api<Wish>('/me/wishes/' + id, { method: editing ? 'PUT' : 'POST', body: input })
@@ -116,10 +125,16 @@ export async function joinPrayer(): Promise<Prayer> {
   return value
 }
 
-export function publicWishes(offset = 0) {
-  return live ? api<string[]>('/wish-wall?offset=' + offset) : Promise.resolve<string[]>([])
+const publicWall = '/wish-wall/entries'
+export function publicWishes(cursor?: PublicWish, anchor?: string) {
+  const query = cursor ? '?before_at=' + encodeURIComponent(cursor.created_at) + '&before_id=' + cursor.id
+    : anchor ? '?anchor=' + encodeURIComponent(anchor) : ''
+  return api<PublicWish[]>(publicWall + query)
 }
-export function setWishPublication(id: string, excerpt?: string) {
-  return api<Wish>('/me/wishes/' + id + '/wall', excerpt === undefined ? { method: 'DELETE' }
-    : { method: 'PUT', body: { excerpt, consent: true } })
+export const getPublicWish = (id: string) => api<PublicWish>(publicWall + '/' + encodeURIComponent(id))
+export const blessWish = (id: string) => api<PublicWish>(publicWall + '/' + encodeURIComponent(id) + '/blessing', { method: 'PUT' })
+export const blockWisher = (id: string) => api(publicWall + '/' + encodeURIComponent(id) + '/block', { method: 'PUT' })
+export function setWishPublication(id: string, submission?: { id: string; text: string }) {
+  return api<Wish>('/me/wishes/' + id + '/wall', submission === undefined ? { method: 'DELETE' }
+    : { method: 'PUT', body: { excerpt: submission.text, submission_id: submission.id, consent: true } })
 }

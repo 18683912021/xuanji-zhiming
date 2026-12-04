@@ -1,21 +1,30 @@
 from datetime import UTC, date, datetime, time
 from hashlib import sha256
 from typing import Annotated, Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
-from sqlalchemy import select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.dialects.mysql import insert
 
-from app.accounts.auth import Member
-from app.accounts.models import PrivateWish, WishPrayer
+from app.accounts.auth import Member, PublicReadIdentity
+from app.accounts.models import PrivateWish, WishPrayer, WishWallBlessing, WishWallEntry
+from app.community.access import lock_accounts, pair_block, viewer_id
+from app.community.models import CommunityProfile
+from app.community.publications import (
+    ACTIVE_PUBLICATION_STATES,
+    PublicationStatus,
+    before_row,
+    no_store,
+)
 from app.core.db import DbSession, utc_now
 from app.core.errors import ApiError
 from app.readings.almanac import validate_date
 from app.readings.bazi import local_candidates, validate_zone
 from app.readings.calendar import astronomical_month, end_of_month
+from app.social.access import apply_block
 
 router = APIRouter(prefix="/me/wishes", tags=["私人许愿"])
 wall_router = APIRouter(prefix="/wish-wall", tags=["愿望墙"])
@@ -67,8 +76,25 @@ class WishSlot(BaseModel):
     source: dict
 
 
+class WishPublicationOut(BaseModel):
+    id: UUID
+    excerpt: str
+    status: PublicationStatus
+
+
+class WallEntryOut(BaseModel):
+    id: UUID
+    excerpt: str
+    created_at: datetime
+    blessing_count: int
+    blessed: bool
+    owner: bool
+
+
 class WishOut(WishInput):
     wall_excerpt: str | None = None
+    wall_publication: WishPublicationOut | None = None
+    blessing_count: int = 0
     id: UUID
     slot: WishSlot | None
     created_at: datetime
@@ -168,8 +194,34 @@ def wish_data(payload: WishInput, existing: PrivateWish | None = None) -> dict:
     return {**details, "slot": reference}
 
 
-def project(row: PrivateWish) -> WishOut:
-    return WishOut(wall_excerpt=row.wall_excerpt, id=row.id, created_at=row.created_at, updated_at=row.updated_at, **row.details)
+def blessing_count():
+    return select(func.count()).where(WishWallBlessing.entry_id == WishWallEntry.id).scalar_subquery()
+
+
+async def publications_for(db: DbSession, account: UUID, ids: list[UUID]):
+    if not ids:
+        return {}
+    entries = (await db.execute(
+        select(WishWallEntry, blessing_count()).where(WishWallEntry.account_id == account, WishWallEntry.wish_id.in_(ids))
+        .order_by(WishWallEntry.created_at.desc(), WishWallEntry.id.desc())
+    )).all()
+    latest = {}
+    for entry, count in entries:
+        latest.setdefault(entry.wish_id, (entry, count))
+    return latest
+
+
+def project(row: PrivateWish, publication=None) -> WishOut:
+    item, count = publication or (None, 0)
+    return WishOut(
+        wall_excerpt=item.excerpt if item and item.status == "published" else None,
+        wall_publication=WishPublicationOut(id=item.id, excerpt=item.excerpt, status=item.status) if item else None,
+        blessing_count=count, id=row.id, created_at=row.created_at, updated_at=row.updated_at, **row.details,
+    )
+
+
+async def wish_out(db: DbSession, row: PrivateWish) -> WishOut:
+    return project(row, (await publications_for(db, row.account_id, [row.id])).get(row.id))
 
 
 async def owned_wish(db: DbSession, account: Member, wish_id: UUID, *, lock=False) -> PrivateWish:
@@ -190,12 +242,14 @@ async def list_wishes(
         validate_date(day)
         query = query.where(PrivateWish.details["timing"]["day"].as_string() == day.isoformat())
     rows = await db.scalars(query.order_by(PrivateWish.updated_at.desc(), PrivateWish.id).limit(limit).offset(offset))
-    return [project(row) for row in rows]
+    rows = rows.all()
+    publications = await publications_for(db, account.id, [row.id for row in rows])
+    return [project(row, publications.get(row.id)) for row in rows]
 
 
 @router.get("/{wish_id}")
 async def get_wish(wish_id: UUID, db: DbSession, account: Member) -> WishOut:
-    return project(await owned_wish(db, account, wish_id))
+    return await wish_out(db, await owned_wish(db, account, wish_id))
 
 
 @router.post("/{wish_id}", status_code=201)
@@ -213,7 +267,7 @@ async def create_wish(wish_id: UUID, payload: WishInput, db: DbSession, account:
     if row.creation_hash != fingerprint:
         raise ApiError(409, "wish_request_conflict", "此次保存编号已用于另一份愿望。")
     await db.commit()
-    return project(row)
+    return await wish_out(db, row)
 
 
 @router.put("/{wish_id}")
@@ -224,7 +278,7 @@ async def edit_wish(wish_id: UUID, payload: WishInput, db: DbSession, account: M
         row.details = updated
         row.updated_at = utc_now()
     await db.commit()
-    return project(row)
+    return await wish_out(db, row)
 
 
 @router.put("/{wish_id}/progress")
@@ -234,11 +288,12 @@ async def update_progress(wish_id: UUID, payload: WishProgress, db: DbSession, a
         row.details = {**row.details, "progress": payload.progress}
         row.updated_at = utc_now()
     await db.commit()
-    return project(row)
+    return await wish_out(db, row)
 
 
 @router.delete("/{wish_id}", status_code=204)
 async def delete_wish(wish_id: UUID, db: DbSession, account: Member):
+    await lock_accounts(db, account.id)
     await db.delete(await owned_wish(db, account, wish_id, lock=True))
     await db.commit()
 
@@ -246,30 +301,127 @@ class WallPublication(BaseModel):
     model_config = ConfigDict(extra="forbid")
     excerpt: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
     consent: Literal[True]
+    submission_id: UUID | None = None
+
+
+def wall_query(viewer: UUID | None):
+    suspended = exists().where(CommunityProfile.account_id == WishWallEntry.account_id, CommunityProfile.suspended.is_(True))
+    query = select(WishWallEntry, blessing_count(), exists().where(
+        WishWallBlessing.entry_id == WishWallEntry.id, WishWallBlessing.account_id == viewer,
+    )).where(WishWallEntry.status == "published", ~suspended)
+    return query.where(~pair_block(viewer, WishWallEntry.account_id)) if viewer else query
+
+
+def wall_sort(query):
+    return query.order_by(WishWallEntry.created_at.desc(), WishWallEntry.id.desc())
+
+
+def public_entry(row, viewer: UUID | None) -> WallEntryOut:
+    item, count, blessed = row
+    return WallEntryOut(id=item.id, excerpt=item.excerpt, created_at=item.created_at, blessing_count=count,
+                        blessed=blessed, owner=item.account_id == viewer)
+
+
+async def visible_entry(db: DbSession, entry_id: UUID, viewer: UUID | None, *, lock=False):
+    query = wall_query(viewer).where(WishWallEntry.id == entry_id)
+    row = (await db.execute(query.with_for_update() if lock else query)).one_or_none()
+    if row is None:
+        raise ApiError(404, "wish_wall_unavailable", "这条公开愿望已不可访问。")
+    return row
 
 
 @wall_router.get("")
-async def wish_wall(db: DbSession, offset: Annotated[int, Query(ge=0, le=10000)] = 0) -> list[str]:
-    excerpts = await db.scalars(select(PrivateWish.wall_excerpt).where(
-        PrivateWish.wall_at.is_not(None), PrivateWish.wall_excerpt.is_not(None),
-    ).order_by(PrivateWish.wall_at.desc(), PrivateWish.id.desc(), PrivateWish.account_id.desc()).offset(offset).limit(20))
-    return list(excerpts)
+async def wish_wall(db: DbSession, current: PublicReadIdentity, response: Response,
+                    offset: Annotated[int, Query(ge=0, le=10000)] = 0) -> list[str]:
+    no_store(response)
+    return [item.excerpt for item in await db.scalars(wall_sort(wall_query(viewer_id(current))).offset(offset).limit(20))]
+
+
+@wall_router.get("/entries")
+async def wall_entries(
+    db: DbSession, current: PublicReadIdentity, response: Response, before_at: datetime | None = None,
+    before_id: UUID | None = None, anchor: UUID | None = None,
+) -> list[WallEntryOut]:
+    no_store(response)
+    viewer = viewer_id(current)
+    query = wall_query(viewer)
+    origin = await db.scalar(query.where(WishWallEntry.id == anchor)) if anchor and before_at is None and before_id is None else None
+    boundary = before_row(WishWallEntry, origin.created_at, origin.id) if origin else before_row(WishWallEntry, before_at, before_id)
+    rows = await db.execute(wall_sort(query.where(or_(WishWallEntry.id == origin.id, boundary) if origin else boundary)).limit(20))
+    return [public_entry(row, viewer) for row in rows]
+
+
+@wall_router.get("/entries/{entry_id}")
+async def get_wall_entry(entry_id: UUID, db: DbSession, current: PublicReadIdentity, response: Response) -> WallEntryOut:
+    no_store(response)
+    viewer = viewer_id(current)
+    return public_entry(await visible_entry(db, entry_id, viewer), viewer)
+
+
+@wall_router.put("/entries/{entry_id}/blessing")
+async def bless_wall_entry(entry_id: UUID, db: DbSession, account: Member, response: Response) -> WallEntryOut:
+    no_store(response)
+    item, _, _ = await visible_entry(db, entry_id, account.id)
+    await lock_accounts(db, account.id, item.account_id)
+    item, _, _ = await visible_entry(db, entry_id, account.id, lock=True)
+    if item.account_id == account.id:
+        raise ApiError(422, "wish_wall_self_blessing", "只能为其他人的公开愿望送祝福。")
+    stmt = insert(WishWallBlessing).values(entry_id=entry_id, account_id=account.id)
+    await db.execute(stmt.on_duplicate_key_update(entry_id=WishWallBlessing.entry_id))
+    result = public_entry(await visible_entry(db, entry_id, account.id), account.id)
+    await db.commit()
+    return result
+
+
+@wall_router.put("/entries/{entry_id}/block", status_code=204)
+async def block_wall_author(entry_id: UUID, db: DbSession, account: Member):
+    item = await db.get(WishWallEntry, entry_id)
+    if not item or item.account_id == account.id:
+        raise ApiError(404, "wish_wall_unavailable", "这条公开愿望已不可访问。")
+    await lock_accounts(db, account.id, item.account_id)
+    await visible_entry(db, entry_id, account.id, lock=True)
+    await apply_block(db, account.id, item.account_id, anonymous=True)
+    await db.commit()
+
+
+async def latest_publication(db: DbSession, row: PrivateWish):
+    return await db.scalar(select(WishWallEntry).where(WishWallEntry.account_id == row.account_id, WishWallEntry.wish_id == row.id)
+                           .order_by(WishWallEntry.created_at.desc(), WishWallEntry.id.desc()).limit(1).with_for_update())
 
 
 @router.put("/{wish_id}/wall")
 async def publish_excerpt(wish_id: UUID, payload: WallPublication, db: DbSession, account: Member) -> WishOut:
+    await lock_accounts(db, account.id)
     row = await owned_wish(db, account, wish_id, lock=True)
-    if row.wall_excerpt != payload.excerpt:
-        row.wall_excerpt = payload.excerpt
-        row.wall_at = utc_now()
+    previous = await latest_publication(db, row)
+    if payload.submission_id is not None:
+        replay = await db.get(WishWallEntry, payload.submission_id)
+        if replay is not None:
+            if (replay.account_id, replay.wish_id, replay.excerpt) != (row.account_id, row.id, payload.excerpt):
+                raise ApiError(409, "wish_wall_request_conflict", "此提交编号已用于另一条摘句。")
+            return await wish_out(db, row)
+    if previous and previous.status in ACTIVE_PUBLICATION_STATES:
+        if previous.excerpt != payload.excerpt:
+            raise ApiError(409, "wish_wall_active", "请先撤回当前摘句，再提交另一句。")
+        return await wish_out(db, row)
+    identifier = payload.submission_id or uuid4()
+    stmt = insert(WishWallEntry).values(
+        id=identifier, account_id=row.account_id, wish_id=row.id, status="pending", excerpt=payload.excerpt,
+    )
+    await db.execute(stmt.on_duplicate_key_update(id=WishWallEntry.id))
+    applied = await db.get(WishWallEntry, identifier)
+    if not applied or (applied.account_id, applied.wish_id, applied.excerpt) != (row.account_id, row.id, payload.excerpt):
+        raise ApiError(409, "wish_wall_request_conflict", "此提交编号已用于另一条摘句。")
     await db.commit()
-    return project(row)
+    return await wish_out(db, row)
 
 
 @router.delete("/{wish_id}/wall")
 async def withdraw_excerpt(wish_id: UUID, db: DbSession, account: Member) -> WishOut:
+    await lock_accounts(db, account.id)
     row = await owned_wish(db, account, wish_id, lock=True)
-    row.wall_excerpt = None
-    row.wall_at = None
+    previous = await latest_publication(db, row)
+    if previous and previous.status in ACTIVE_PUBLICATION_STATES:
+        previous.status, previous.updated_at = "withdrawn", utc_now()
     await db.commit()
-    return project(row)
+    return await wish_out(db, row)

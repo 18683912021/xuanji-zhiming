@@ -21,6 +21,7 @@ const props = defineProps<{
   action?: string
 }>()
 const showTopics = ref(false)
+const openPosition = ref<number>()
 const smallAction = computed(() => props.criterion && props.choices
   ? `给「${props.choices[0]}」和「${props.choices[1]}」各安排一次同样时长的小尝试。用「${props.criterion}」分别记下一条实际观察，再比较两边。`
   : props.action)
@@ -64,10 +65,16 @@ const together = computed(() => {
     <view v-if="together && !hasDeepReading" class="tarot-thread"><text class="thread-title">把三张牌连起来读</text><text>{{ together }}</text></view>
     <view v-if="smallAction && !dailyText && !hasDeepReading" class="card-basis"><text class="basis-label">可试的小行动</text><text>{{ smallAction }}</text></view>
     <view v-for="card in rows" :key="card.position" class="tarot-entry" :class="{ compact }">
-      <button v-if="!compact" class="reading-art" :aria-label="'查看' + card.label + '的牌面与依据'" @tap="inspected = card"><TarotCardArt :index="card.index" :reversed="card.reversed" :local-deck="localDeck" decorative /></button>
+      <button v-if="!compact" class="reading-art" hover-class="reading-art-pressed" aria-haspopup="dialog"
+        :aria-label="'查看' + card.label + '的牌面与依据'"
+        @tap="inspected = card" @keydown.enter.prevent="inspected = card" @keydown.space.prevent="inspected = card">
+        <TarotCardArt :index="card.index" :reversed="card.reversed" :local-deck="localDeck" decorative />
+      </button>
       <view class="reading-copy">
         <text class="role-name">{{ card.label }}</text><text class="card-title">{{ card.name }} · {{ card.orientation }}</text>
-        <text>{{ dailyText?.insight || card.meaning }}</text>
+        <button v-if="rows.length > 1" class="basis-button" :aria-expanded="openPosition === card.number"
+          @tap="openPosition = openPosition === card.number ? undefined : card.number">{{ openPosition === card.number ? '收起' : '展开' }}{{ card.label }}解读</button>
+        <text v-if="rows.length === 1 || openPosition === card.number">{{ dailyText?.insight || card.meaning }}</text>
         <view v-if="dailyText" class="card-basis">
           <text class="basis-label">今日小行动</text><text>{{ dailyText.action }}</text>
         </view>
@@ -94,7 +101,11 @@ const together = computed(() => {
 .tarot-thread,.card-basis{padding:14px 16px;border-left:2px solid #bb985f;background:#271b3459;line-height:1.7}
 .thread-title,.card-title{font:600 20px/1.4 var(--serif);color:#f5dfb7}
 .tarot-entry{display:grid;grid-template-columns:62px minmax(0,1fr);gap:12px 16px;padding:15px 0;border-top:1px solid #b89b643c;align-items:start}
-.tarot-entry.compact{grid-template-columns:1fr;text-align:left}.basis-label{color:#ecd29f;font-weight:600}.reading-art{width:100%;aspect-ratio:2/3}.reading-copy{line-height:1.65}.role-name{font-size:13px;color:#d3bedb}
+.tarot-entry.compact{grid-template-columns:1fr;text-align:left}.basis-label{color:#ecd29f;font-weight:600}.reading-copy{line-height:1.65;overflow-wrap:anywhere}.role-name{font-size:13px;color:#d3bedb}
+.tarot-entry .reading-art { display:block; width:100%; aspect-ratio:2/3; margin:0; padding:0; border:0; border-radius:5px; line-height:1; background:#100b1c; }
+.reading-art::after { border:0; }
+.reading-art-pressed,.reading-art:active { box-shadow:0 0 0 2px #d6b66c; filter:brightness(.86); }
+.reading-art:focus-visible { outline:2px solid #e0be84; outline-offset:3px; }
 .basis-button{margin:0;justify-self:start;padding:4px 12px;border:1px solid #a88b565c;border-radius:16px;background:transparent;color:#edcd91;font-size:13px;line-height:1.6}
 .card-basis{grid-column:1/-1}.card-basis .link{justify-self:start}
 </style>

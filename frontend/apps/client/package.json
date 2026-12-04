@@ -2,6 +2,14 @@
   "name": "@xuanji/client",
   "private": true,
   "version": "0.1.0",
+  "uni-app": {
+    "scripts": {
+      "h5-four-tabs": { "env": { "UNI_PLATFORM": "h5" }, "define": { "XUANJI_FOUR_TABS": true } },
+      "mp-four-tabs": { "env": { "UNI_PLATFORM": "mp-weixin" }, "define": { "XUANJI_FOUR_TABS": true } },
+      "h5-legacy-tabs": { "env": { "UNI_PLATFORM": "h5" }, "define": { "XUANJI_LEGACY_TABS": true } },
+      "mp-legacy-tabs": { "env": { "UNI_PLATFORM": "mp-weixin" }, "define": { "XUANJI_LEGACY_TABS": true } }
+    }
+  },
   "scripts": {
     "dev": "uni -p h5 --host 127.0.0.1",
     "dev:mp-weixin": "uni -p mp-weixin",

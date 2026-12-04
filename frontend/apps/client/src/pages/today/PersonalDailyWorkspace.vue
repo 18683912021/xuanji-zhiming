@@ -1,7 +1,13 @@
 <script setup lang="ts">
+import FortuneIndex from '../../features/calendar/FortuneIndex.vue'
+import FortuneDateRail from '../../features/calendar/FortuneDateRail.vue'
+import FortuneCulture from '../../features/calendar/FortuneCulture.vue'
+import { birthTimezoneLabel } from '../../features/account/birth'
+
 import InterpretationPanel from '../../features/divination/InterpretationPanel.vue'
 import { dailyReading } from '../../features/calendar/todayInterpretation'
 import { computed, onMounted, ref, watch } from 'vue'
+import { recordHomeStage } from '../../features/catalog/contentOps'
 import AppIcon from '../../components/AppIcon.vue'
 // #ifdef H5
 import SceneImage from '../../components/SceneImage.vue'
@@ -25,13 +31,16 @@ import { periods, personalPeriodTarget } from '../../features/charts/personalPer
 import exampleData from '../../features/charts/personalDailyExample.json'
 import { ApiError, apiMessage, identity, live, requestId, restoreIdentity } from '../../shared/api'
 import { destination, go, type Query } from '../../shared/navigation'
-import { displayDate, offsetDate } from '../../shared/storage'
+import { displayDate } from '../../shared/storage'
 import { signById } from '../../features/catalog/zodiac'
 
 const props = defineProps<{ query: Query }>()
 const timezone = ref(props.query.timezone || todayClock.value.timezone)
 const date = ref(supportedCalendarDate(props.query.date) ? props.query.date : zonedDay(new Date(), timezone.value))
-const zoneDraft = ref(timezone.value)
+const followingToday = ref(!props.query.date && !props.query.snapshot && !props.query.event)
+watch(() => todayClock.value.day, () => {
+  if (followingToday.value) date.value = zonedDay(new Date(), timezone.value)
+})
 const selected = ref(props.query.id || props.query.profile || '')
 const sample = ref(props.query.sample === '1')
 const checking = ref(live)
@@ -44,6 +53,11 @@ const { result, pending, issue, retry } = usePersonalDaily(date, timezone, profi
 const fixedExample = exampleData as unknown as PersonalDaily
 const offlineExample = computed(() => enabled.value && !profile.value && !!issue.value && !result.value)
 const shown = computed(() => result.value || (offlineExample.value ? fixedExample : undefined))
+watch([shown, issue], ([payload, error]) => {
+  if (props.query.from !== 'home') return
+  if (error) recordHomeStage('today', 'failure')
+  if (payload) recordHomeStage('today', 'result')
+}, { flush: 'post', immediate: true })
 const first = computed(() => shown.value?.facts.events[0])
 const selection = ref<DailyAspect>()
 const sharing = ref(false)
@@ -55,10 +69,9 @@ const natalOpen = ref(false)
 const fullEvidence = ref(false)
 const settingsOpen = ref(false)
 const isSample = computed(() => !profile.value)
-const dateRail = computed(() => [-1, 0, 1].map(step => ({ step, day: offsetDate(date.value, step) })))
 const target = computed(() => {
-  const target = personalDayTarget(date.value, timezone.value, profile.value?.id)
-  return { ...target, query: { ...target.query, event: props.query.event } }
+  const target = personalDayTarget(date.value, timezone.value, profile.value?.id, isSample.value)
+  return { ...target, query: { ...target.query, from: props.query.from, event: props.query.event } }
 })
 const context = computed(() => ({ date: date.value, timezone: timezone.value, id: profile.value?.id }))
 const sourceTarget = computed(() => destination('charts', 'astro', {
@@ -90,7 +103,9 @@ watch([date, timezone, profile], () => { selection.value = undefined; natalOpen.
 watch(selection, () => { shareIssue.value = '' })
 
 function chooseDate(value: string) {
-  if (supportedCalendarDate(value)) date.value = value
+  if (!supportedCalendarDate(value)) return
+  followingToday.value = false
+  date.value = value
 }
 
 function useProfile(id: string) {
@@ -152,7 +167,7 @@ async function askAboutEvent() {
             <text class="panel-head">{{ profile?.name || (inaccessible ? '档案不可用' : checking ? '个人每日' : '伦敦例盘') }} · {{ displayDate(shown?.day || date) }}</text>
           </view>
         </view>
-        <text class="muted small">{{ shown?.timezone || timezone }}</text>
+
         <view v-if="inaccessible && !checking" class="stack">
           <text class="notice">原链接的档案无法读取。可重新选择档案，或先查看公开示例。</text>
           <button v-if="defaultProfile" class="btn" @tap="useProfile(defaultProfile.id)">使用默认档案</button>
@@ -167,7 +182,9 @@ async function askAboutEvent() {
         </view>
         <template v-if="shown">
           <text class="daily-theme">{{ shown.editorial.theme }}</text>
-          <text class="muted">{{ shown.editorial.focus }}</text>
+          <text>{{ shown.editorial.focus }}</text>
+          <FortuneIndex v-if="shown.index" :index="shown.index" />
+          <FortuneCulture v-if="shown.cultural" :items="shown.cultural" />
           <InterpretationPanel v-if="guide" :document="guide" button-only label="深入读当天的个人行运" />
           <button v-if="first" class="daily-lead" @tap="selection = first">
             <text class="gold">{{ aspectTitle(first) }}</text>
@@ -187,33 +204,24 @@ async function askAboutEvent() {
         <view class="daily-periods" aria-label="行运周期">
           <text class="chip selected" aria-current="true">日</text>
           <NavLink v-for="period in periods.slice(1)" :key="period.value" class="chip"
-            :to="personalPeriodTarget(period.value, date, timezone, profile?.id, isSample)">{{ period.label }}</NavLink>
+            :to="personalPeriodTarget(period.value, date, timezone, profile?.id, isSample, query.from)">{{ period.label }}</NavLink>
         </view>
-        <view class="daily-dates" aria-label="日期轨道">
-          <button v-for="item in dateRail" :key="item.step" class="chip" :class="{ selected: !item.step }"
-            :aria-pressed="!item.step" :disabled="!supportedCalendarDate(item.day)" @tap="chooseDate(item.day)">
-            {{ item.step < 0 ? '‹ ' : '' }}{{ item.day.slice(5).replace('-', '/') }}{{ item.step > 0 ? ' ›' : '' }}
-          </button>
-        </view>
+        <FortuneDateRail :date="date" unit="day" @select="chooseDate" />
         <DateField :model-value="date" label="自选日期" start="1901-01-01" @update:model-value="chooseDate" />
         <view class="actions">
           <button v-if="!profile && !checking" class="btn" @tap="editProfile()">添加出生档案</button>
-          <button class="link" :aria-expanded="settingsOpen" @tap="settingsOpen = !settingsOpen">{{ settingsOpen ? '收起档案与时区' : '档案与时区' }}</button>
+          <button class="link" :aria-expanded="settingsOpen" @tap="settingsOpen = !settingsOpen">{{ settingsOpen ? '收起出生档案' : '出生档案' }}</button>
         </view>
         <view v-if="settingsOpen" class="stack daily-settings">
           <BirthProfilePicker v-if="savedProfiles.length" :items="savedProfiles" :model-value="profile?.id || ''"
             clearable empty-label="公开示例 · 伦敦" :show-manage="false" compact @update:model-value="useProfile" />
-          <view class="daily-zone">
-            <view><text class="field-label">分析时区</text><input v-model="zoneDraft" class="field" aria-label="分析时区" maxlength="64" placeholder="Asia/Shanghai" /></view>
-            <button class="btn" :disabled="!zoneDraft.trim() || zoneDraft.trim() === timezone" @tap="timezone = zoneDraft.trim()">应用</button>
-          </view>
         </view>
       </view>
     </view>
 
     <view v-if="shown" class="panel stack daily-panel daily-timeline">
       <view class="daily-heading"><AppIcon name="today" class="daily-icon" /><text class="panel-head">当天相位</text></view>
-      <text class="muted small">日界按 {{ shown.timezone }} · 容许度 {{ shown.orb_limit }}°</text>
+      <text class="muted small">日界按 {{ birthTimezoneLabel(shown.timezone) }} · 容许度 {{ shown.orb_limit }}°</text>
       <template v-if="shown.facts.events.length">
         <button v-for="item in shown.facts.events" :key="item.id" class="daily-event" @tap="selection = item">
           <text>{{ aspectTitle(item) }}</text>
@@ -276,8 +284,6 @@ async function askAboutEvent() {
 .daily-panel { min-width: 0; border-color: #c49a685c; background: radial-gradient(ellipse at 12% 0%, #5439527a, transparent 64%), #22172f; }
 .daily-heading { display: flex; justify-content: flex-start; align-items: center; gap: 9px; }
 .daily-icon { width: 31px; height: 31px; flex: none; }
-.daily-dates { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
-.daily-dates .chip { padding: 3px; white-space: nowrap; }
 .daily-periods { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; text-align: center; }
 .daily-settings { padding-top: 8px; border-top: 1px solid #ba946452; }
 .daily-zone { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 6px; }

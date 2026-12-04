@@ -6,6 +6,7 @@ import AppSwitch from '../../components/AppSwitch.vue'
 import NavLink from '../../components/NavLink.vue'
 import { ApiError, api, apiMessage, identity, live, restoreIdentity } from '../../shared/api'
 import { back, confirmAction, destination, go, toast, urlFor, type Query } from '../../shared/navigation'
+import { beijingDay, beijingStamp } from '../../shared/beijingTime'
 import { displayDate } from '../../shared/storage'
 import { hydrateReport } from '../ai/reports'
 import { reports } from '../ai/state'
@@ -38,7 +39,11 @@ const managedShares = computed(() => {
   const order = ['active', 'expired', 'revoked']
   return [...shares.state.value].sort((a, b) => order.indexOf(stateOf(a)) - order.indexOf(stateOf(b)) || b.createdAt.localeCompare(a.createdAt))
 })
-const projectedExpiry = computed(() => displayDate(new Date(Date.now() + 7 * 86400_000).toISOString().slice(0, 10)))
+const shareGroups = computed(() => [
+  { title: '有效链接', links: managedShares.value.filter(item => stateOf(item) === 'active') },
+  { title: '历史链接', links: managedShares.value.filter(item => stateOf(item) !== 'active') },
+].filter(group => group.links.length))
+const projectedExpiry = computed(() => displayDate(beijingDay(new Date(Date.now() + 7 * 86400_000))))
 const source = computed(() => {
   if (birthday.value) return { birthday: true, event_id: props.query.id }
   if (report.value?.online) return { report_id: report.value.id }
@@ -120,7 +125,7 @@ watch(() => identity.value?.id, (next, previous) => {
 })
 
 async function publish() {
-  if (publishing.value || preparing.value) return
+  if (publishing.value || preparing.value || (live && member.value && !preview.value)) return
   if (live && !member.value) {
     void go(destination('login', undefined, { ...props.query, nextView: 'share-preview' }))
     return
@@ -206,7 +211,7 @@ function shareUrl(share: SharedItem) {
           <text class="muted small">发布后有效 7 天，预计 {{ projectedExpiry }} 到期，可随时撤回。</text>
           <text v-if="live && member && !source && !error" class="muted small">这份内容还没有可公开的在线记录。</text>
           <text v-if="error" role="alert" class="error">{{ error }}</text>
-          <button class="btn primary" :disabled="publishing || (live && !!member && !preview)" @tap="publish">
+          <button class="btn primary" :disabled="publishing || (live && member && !preview)" @tap="publish">
             {{ publishing ? '正在生成…' : !live ? '生成本机预览' : member ? '确认并生成分享链接' : '登录后生成分享' }}
           </button>
           <CopyButton v-if="reading?.kind === 'book' && shareFields.summary" :value="shareFields.summary" label="复制公开句子" />
@@ -226,15 +231,18 @@ function shareUrl(share: SharedItem) {
       <button v-if="error" class="btn" @tap="refresh">重新读取</button>
       <NavLink v-if="live && !member" class="btn" :to="destination('login', undefined, { nextView: 'shares' })">登录后管理链接</NavLink>
       <text v-else-if="!shares.state.value.length" class="muted">目前没有有效分享。</text>
-      <view v-for="item in managedShares" :key="item.id" class="row">
-        <NavLink v-if="stateOf(item) === 'active'" :to="destination('account', 'share', { id: item.id })">
-          <text class="block">{{ item.title }}</text>
-          <text class="muted small">{{ item.online ? '有效至 ' + displayDate(item.expiresAt || '') : '本机预览' }}</text>
-        </NavLink>
-        <view v-else class="stack"><text>{{ item.title }}</text><text class="muted small">{{ linkStates[stateOf(item)] }} · {{ displayDate(item.expiresAt || '') }}</text></view>
-        <view v-if="stateOf(item) === 'active'" class="actions">
-          <CopyButton v-if="item.online && linkBase" :value="shareUrl(item)" label="复制链接" />
-          <button class="link" @tap="revoke(item)">撤回</button>
+      <view v-for="group in shareGroups" :key="group.title" class="stack share-group">
+        <text class="panel-head">{{ group.title }}</text>
+        <view v-for="item in group.links" :key="item.id" class="row">
+          <NavLink v-if="stateOf(item) === 'active'" :to="destination('account', 'share', { id: item.id })">
+            <text class="block">{{ item.title }}</text>
+            <text class="muted small">{{ item.online ? '有效至 ' + displayDate(beijingStamp(item.expiresAt || '', true)) : '本机预览' }}</text>
+          </NavLink>
+          <view v-else class="stack"><text>{{ item.title }}</text><text class="muted small">{{ linkStates[stateOf(item)] }} · {{ displayDate(beijingStamp(item.expiresAt || '', true)) }}</text></view>
+          <view v-if="stateOf(item) === 'active'" class="actions">
+            <CopyButton v-if="item.online && linkBase" :value="shareUrl(item)" label="复制链接" />
+            <button class="link" @tap="revoke(item)">撤回</button>
+          </view>
         </view>
       </view>
     </view>
@@ -243,7 +251,7 @@ function shareUrl(share: SharedItem) {
       <text class="muted small">对外摘要</text>
       <text class="panel-head share-heading">{{ publicShare.title }}</text>
       <text v-if="publicShare.summary">{{ publicShare.summary }}</text>
-      <text class="muted small">{{ publicShare.online ? '有效至 ' + displayDate(publicShare.expiresAt || '') : '本机预览' }}</text>
+      <text class="muted small">{{ publicShare.online ? '有效至 ' + displayDate(beijingStamp(publicShare.expiresAt || '', true)) : '本机预览' }}</text>
       <text v-if="error" class="error">{{ error }}</text>
       <view class="actions">
         <CopyButton v-if="publicShare.online && linkBase" :value="shareUrl(publicShare)" variant="btn" label="复制分享链接" />
@@ -254,7 +262,7 @@ function shareUrl(share: SharedItem) {
         <NavLink class="btn" :to="destination('home')" mode="reLaunch">回到首页</NavLink>
       </view>
     </view>
-    <view v-else class="panel stack">
+    <view v-else class="panel stack task-notice">
       <text class="panel-head">分享暂不可用</text>
       <text>{{ error || '这份摘要当前不可用。' }}</text>
       <button v-if="retryShare" class="btn primary" @tap="refresh">重新读取</button>
@@ -268,6 +276,7 @@ function shareUrl(share: SharedItem) {
 .share-mark { width: 42px; height: 42px; }
 .share-heading { color: #f6dda8; font-size: 26px; text-shadow: 0 2px 6px #160d22; }
 .share-workspace { align-items: start; }
+.share-group + .share-group { padding-top: 14px; border-top: 1px solid var(--gilt-edge); }
 .share-card .panel-head { line-height: 1.4; }
 .next-step, .back-step { display: none; }
 @media (max-width: 760px) {

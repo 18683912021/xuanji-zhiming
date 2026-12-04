@@ -8,11 +8,13 @@ import { destination, go, toast, type Query } from '../../shared/navigation'
 import AuthField from './AuthField.vue'
 import AuthLayout from './AuthLayout.vue'
 import { emailPattern, finishAuth, guestReading, minPasswordLength, refreshAccountData, usernamePattern } from './authFlow'
+import { profileTaskLabel, returnFromProfileEditor } from './profileFlow'
 import { login } from './state'
 
 const props = defineProps<{ mode: 'login' | 'register'; query: Query }>()
 const registering = computed(() => props.mode === 'register')
 const title = computed(() => registering.value ? '创建账号' : '账号登录')
+const profileTask = computed(() => profileTaskLabel(props.query))
 const identifier = ref('')
 const nickname = ref('')
 const password = ref('')
@@ -118,7 +120,8 @@ async function submit(withWechat = false) {
 
 <template>
   <AuthLayout :title="live ? title : '体验登录'"
-    :description="live ? (registering ? '创建后即可用用户名登录，邮箱可稍后绑定。' : '登录后继续查看你的档案、测算和对话。') : '体验数据保存在当前设备。'">
+    :description="profileTask ? '登录后继续' + profileTask + '，使用自己的出生档案。' : live ? (registering ? '创建后即可用用户名登录，邮箱可稍后绑定。' : '登录后继续查看你的档案、测算和对话。') : '体验数据保存在当前设备。'">
+    <button v-if="profileTask" class="auth-text-link" :disabled="pending" @tap="returnFromProfileEditor(query)">{{ query.returnSample ? '返回公开示例' : '返回' + profileTask }}</button>
     <view v-if="live && member && (registering || !switching)" class="credential-form">
       <text class="auth-advice">已登录 {{ member.display_name }}{{ member.username ? ' · ' + member.username : '' }}</text>
       <button class="auth-submit" @tap="finishAuth(query)">继续使用当前账号</button>

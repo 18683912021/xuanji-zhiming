@@ -11,15 +11,15 @@ from sqlalchemy.dialects.mysql import insert
 
 from app.accounts.auth import Member
 from app.accounts.models import Account
-from app.community.access import profile_card
+from app.community.access import profile_card, visible_profile
 from app.community.match_access import mutual_peers
 from app.community.match_models import MatchingPreference
-from app.community.models import CommunityProfile, CommunityRelation, CommunityReport
+from app.community.models import CommunityPost, CommunityProfile, CommunityRelation, CommunityReport
 from app.core.db import DbSession, utc_now
 from app.core.errors import ApiError
 from app.readings.models import Reading, ReadingShare
 from app.social.access import (
-    apply_block,
+    apply_block, block_target,
     lock_participants,
     pair_blocked,
     pair_ids,
@@ -37,6 +37,7 @@ Limit = Annotated[int, Query(ge=1, le=50)]
 class RoomInput(BaseModel):
     username: Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[a-zA-Z][a-zA-Z0-9_]{2,23}$")] | None = None
     peer_id: UUID | None = None
+    via: Literal["matching"] | None = None
 
     @model_validator(mode="after")
     def exactly_one(self):
@@ -188,11 +189,13 @@ async def open_room(payload: RoomInput, request: Request, db: DbSession, account
     await require_pair_available(db, account.id, peer)
     first, second = pair_ids(account.id, peer)
     item = await db.scalar(select(ChatRoom).where(ChatRoom.first_id == first, ChatRoom.second_id == second).with_for_update())
+    match_required = payload.via == "matching" or (item is None and await db.scalar(
+        select(MatchingPreference.account_id).where(MatchingPreference.account_id.in_((account.id, peer))).limit(1)
+    ) is not None)
+    if match_required and not await permitted_match(request, db, account.id, peer):
+        raise ApiError(403, "matching_contact_consent_required", "双方互相喜欢并保持匹配开启后可发起私聊。")
     if item is None:
-        matching_contact = await db.get(MatchingPreference, peer) is not None
-        if matching_contact and not await permitted_match(request, db, account.id, peer):
-            raise ApiError(403, "matching_contact_consent_required", "双方互相喜欢并保持匹配开启后可发起私聊。")
-        item = ChatRoom(first_id=first, second_id=second, matching_only=matching_contact)
+        item = ChatRoom(first_id=first, second_id=second, matching_only=match_required)
         db.add(item)
         await db.flush()
     paused = item.matching_only and not await permitted_match(request, db, account.id, peer)
@@ -204,12 +207,17 @@ async def open_room(payload: RoomInput, request: Request, db: DbSession, account
 @router.get("/rooms")
 async def rooms(
     request: Request, db: DbSession, account: Member, response: Response, limit: Limit = 20, unread: bool = False,
-    before_at: AwareDatetime | None = None, before_id: UUID | None = None,
+    before_at: AwareDatetime | None = None, before_id: UUID | None = None, anchor: UUID | None = None,
 ) -> dict:
     response.headers["Cache-Control"] = "private, no-store"
     query = select(ChatRoom).where(member_rooms(account.id), ChatRoom.tail > 0)
     if unread:
         query = query.where(unread_room(account.id))
+    origin = await db.scalar(query.where(ChatRoom.id == anchor)) if anchor and not (before_at or before_id) else None
+    if origin:
+        query = query.where(or_(ChatRoom.updated_at < origin.updated_at, and_(
+            ChatRoom.updated_at == origin.updated_at, ChatRoom.id <= origin.id,
+        )))
     query = paginate_statement(query, ChatRoom, ChatRoom.updated_at, before_at, before_id)
     rows = (await db.scalars(query.limit(limit + 1))).all()
     selected = rows[:limit]
@@ -337,12 +345,17 @@ async def read_card(room_id: UUID, message_id: UUID, request: Request, db: DbSes
 
 
 @router.get("/blocks")
-async def blocks(db: DbSession, account: Member) -> list[dict]:
+async def blocks(db: DbSession, account: Member, response: Response) -> list[dict]:
+    response.headers["Cache-Control"] = "private, no-store"
     rows = (await db.scalars(select(CommunityRelation).where(
         CommunityRelation.kind == "block", CommunityRelation.actor_id == account.id,
     ).order_by(CommunityRelation.created_at.desc()))).all()
-    labels = await peer_labels(db, (item.target_id for item in rows))
-    return [{**labels[row.target_id], "created_at": row.created_at} for row in rows]
+    labels = await peer_labels(db, (item.target_id for item in rows if not item.block_alias))
+    return [
+        {**({"id": row.block_alias, "name": "匿名星友", "avatar": None} if row.block_alias else labels[row.target_id]),
+         "created_at": row.created_at}
+        for row in rows
+    ]
 
 
 @router.put("/blocks/{peer}")
@@ -355,6 +368,7 @@ async def block_user(peer: UUID, db: DbSession, account: Member) -> dict:
 
 @router.delete("/blocks/{peer}", status_code=204)
 async def unblock_user(peer: UUID, db: DbSession, account: Member):
+    peer = await block_target(db, account.id, peer)
     await lock_participants(db, account.id, peer)
     await db.execute(delete(CommunityRelation).where(
         CommunityRelation.kind == "block", CommunityRelation.actor_id == account.id, CommunityRelation.target_id == peer,
@@ -415,24 +429,63 @@ async def notifications(payload: NotificationInput, db: DbSession, account: Memb
     return {"enabled": payload.enabled}
 
 
+async def notice_context(db: DbSession, owner: UUID, rows: list[InboxEvent]) -> dict:
+    actors = {row.actor_id for row in rows if row.actor_id}
+    profiles = {row.account_id: row for row in await db.scalars(select(CommunityProfile).where(
+        CommunityProfile.account_id.in_(actors), visible_profile(owner),
+    ))} if actors else {}
+    following = set(await db.scalars(select(CommunityRelation.target_id).where(
+        CommunityRelation.actor_id == owner, CommunityRelation.target_id.in_(profiles.keys()), CommunityRelation.kind == "follow",
+    ))) if profiles else set()
+    posts = {row.target_id for row in rows if row.target_kind == "community_post"}
+    public_posts = {post.id: post for post in await db.scalars(select(CommunityPost).join(
+        CommunityProfile, CommunityProfile.account_id == CommunityPost.account_id,
+    ).where(CommunityPost.id.in_(posts), CommunityPost.account_id == owner,
+            CommunityPost.status == "published", visible_profile(owner)))} if posts else {}
+
+    projected = {}
+    for row in rows:
+        actor = profiles.get(row.actor_id)
+        context = {"actor": public_person(row.actor_id, actor)} if actor else {}
+        if row.target_kind == "community_profile":
+            context.update(target_available=bool(actor), following=row.actor_id in following)
+        if row.target_kind == "community_post":
+            post = public_posts.get(row.target_id)
+            context["target_available"] = bool(post)
+            if post:
+                context["preview"] = " ".join(post.body.split())[:72]
+        projected[row.id] = context
+    return projected
+
+
 @router.get("/notices")
 async def notices(
     category: NoticeCategory, db: DbSession, account: Member, response: Response, unread: bool = False, limit: Limit = 20,
-    before_at: AwareDatetime | None = None, before_id: UUID | None = None,
+    before_at: AwareDatetime | None = None, before_id: UUID | None = None, anchor: UUID | None = None,
+    interaction_kind: Literal["follow", "post"] | None = None, include_context: bool = False,
 ) -> dict:
     response.headers["Cache-Control"] = "private, no-store"
     query = select(InboxEvent).where(
         *visible_notices(account.id, await hidden_actors(db, account.id)), InboxEvent.category == category,
     )
+    if category == "interaction" and interaction_kind:
+        query = query.where(InboxEvent.target_kind == ("community_profile" if interaction_kind == "follow" else "community_post"))
     if unread:
         query = query.where(InboxEvent.read_at.is_(None))
+    origin = await db.scalar(query.where(InboxEvent.id == anchor)) if anchor and not (before_at or before_id) else None
+    if origin:
+        query = query.where(or_(InboxEvent.created_at < origin.created_at, and_(
+            InboxEvent.created_at == origin.created_at, InboxEvent.id <= origin.id,
+        )))
     query = paginate_statement(query, InboxEvent, InboxEvent.created_at, before_at, before_id)
     rows = (await db.scalars(query.limit(limit + 1))).all()
+    shown = rows[:limit]
+    contexts = await notice_context(db, account.id, shown) if include_context and category == "interaction" else {}
     return {
         "items": [
             {"id": row.id, "title": row.title, "summary": row.summary, "target_kind": row.target_kind,
-             "target_id": row.target_id, "unread": row.read_at is None, "created_at": row.created_at}
-            for row in rows[:limit]
+             "target_id": row.target_id, "unread": row.read_at is None, "created_at": row.created_at, **contexts.get(row.id, {})}
+            for row in shown
         ],
         "next": cursor(rows, limit, "created_at"),
     }

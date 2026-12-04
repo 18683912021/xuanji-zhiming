@@ -7,6 +7,7 @@ from pydantic import ValidationError
 from app.readings import rules
 from app.readings.bazi import BirthInput, build_bazi, compare_pillars
 from app.readings.rules import calendar_day, cast_liuyao, draw_tarot, hexagram, spreads
+from app.readings.snapshots import make_snapshot
 
 
 @pytest.mark.parametrize("spread_id", list(spreads))
@@ -223,7 +224,7 @@ def test_bazi_apparent_time_preserves_the_local_date_line_convention():
 
 
 def test_bazi_historical_dst_keeps_fixed_solar_term_time_reference():
-    birth = BirthInput(year=1990, month=8, day=8, birth_time="03:00")
+    birth = BirthInput(year=1990, month=8, day=8, birth_time="03:00", timezone="Asia/Shanghai")
     summer = build_bazi(birth)
     equivalent = build_bazi(
         BirthInput(year=1990, month=8, day=7, birth_time="18:00", timezone="Etc/UTC")
@@ -443,3 +444,16 @@ def test_study_changes_year_at_the_exact_term_and_counts_four_distinct_members()
     assert len({tuple(p["ids"]) for p in pairs}) == 6
     assert sum(p["partial"] for p in pairs) == 3
     assert all(p["partial"] == ("3" in p["ids"]) for p in pairs)
+
+
+@pytest.mark.parametrize(("method", "source"), [
+    (None, "手动选牌"), ("manual", "手动选牌"), ("quick", "快速抽牌"), ("mixed", "手选后快速补齐"),
+])
+def test_tarot_snapshot_preserves_selection_method(method, source):
+    request = {"spread_id": "timeline", "positions": [12, 21, 36]}
+    if method is not None:
+        request["selection_method"] = method
+    result = draw_tarot("timeline", request["positions"], seed=b"b13-snapshot")
+    snapshot = make_snapshot("tarot", request, result, "tarot-3")
+    assert snapshot["input_source"] == source
+    assert snapshot["configuration"]["positions"] == request["positions"]

@@ -2,6 +2,7 @@ import hmac
 from collections.abc import Callable
 from datetime import date, datetime, time, timedelta
 from hashlib import sha256
+from types import SimpleNamespace
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
@@ -22,13 +23,15 @@ from starlette.concurrency import run_in_threadpool
 
 from app.accounts.auth import AccountOut, Actor, Member, account_out
 from app.accounts.models import Account, BirthProfile
+from app.content_ops import Client, current_placement
+from app.core.beijing_time import BEIJING_TIME_ZONE, BEIJING_ZONE, beijing_day
 from app.core.db import DbSession, utc_now
 from app.core.errors import ApiError
 from app.core.participation import eligible_accounts
 from app.readings import dream as dream_rules
 from app.readings import interpretation, personality, rules
 from app.readings.advanced_astro import VERSION as ADVANCED_ASTRO_VERSION
-from app.readings.advanced_astro import AdvancedInput, build_advanced
+from app.readings.advanced_astro import AdvancedInput, ChartMember, build_advanced
 from app.readings.astro import NATAL_VERSION as ASTRO_VERSION
 from app.readings.astro import (
     AstroInput,
@@ -63,7 +66,7 @@ from app.readings.personal_daily import (
 )
 from app.readings.snapshots import ReadingSnapshot, make_snapshot
 from app.readings.synastry import VERSION as SYNASTRY_VERSION
-from app.readings.synastry import SynastryInput, build_synastry
+from app.readings.synastry import SynastryInput, SynastryMember, build_synastry
 from app.readings.ziwei import VERSION as ZIWEI_VERSION
 from app.readings.ziwei import ZiweiInput, annual_state, build_ziwei, first_day, initial_chart
 
@@ -140,6 +143,8 @@ class ReadingSummary(BaseModel):
     saved: bool
     date: str | None
     study_chapter: str | None
+    input_source: str | None
+    profile_name: str | None
     rules_version: str
     created_at: datetime
 
@@ -161,6 +166,7 @@ class TarotInput(BaseModel):
     topic: Literal["love", "career", "relationships", "choices", "self", "daily"] | None = None
     spread_id: TarotSpread = "single"
     question: Question = ""
+    selection_method: Literal["manual", "quick", "mixed"] | None = None
     positions: TarotPositions | None = None
     draw_id: UUID | None = None
     choices: tuple[TarotChoice, TarotChoice] | None = None
@@ -230,7 +236,7 @@ class LiuyaoInput(BaseModel):
 
     @model_validator(mode="after")
     def validate_cast(self) -> "LiuyaoInput":
-        zone = validate_zone(self.timezone or "Asia/Shanghai")
+        zone = validate_zone(self.timezone or BEIJING_TIME_ZONE)
         if self.cast_at and not 1901 <= self.cast_at.astimezone(zone).year <= 2099:
             raise ValueError("六爻盘面时间支持 1901 至 2099 年。")
         if self.method == "manual" and self.lines is None:
@@ -367,10 +373,21 @@ def personality_catalog(version: Annotated[str, Query(max_length=32)] = personal
 
 @router.post("/mbti")
 async def submit_personality(
-    payload: personality.PersonalityInput, key: RequestKey, db: DbSession, account: Actor,
+    payload: personality.PersonalitySubmission, key: RequestKey, db: DbSession, account: Actor,
 ) -> ReadingOut:
+    source = payload.model_dump(mode="json", exclude_none=True)
+    context = {}
+    if payload.profile_id is not None:
+        existing = await db.scalar(select(Reading).where(
+            Reading.account_id == account.id, Reading.kind == "mbti", Reading.idempotency_key == key,
+        ))
+        if existing is not None:
+            return check_replay(existing, source)
+        profile = await daily_profile(payload.profile_id, db, account)
+        context = {"profile_id": str(profile.id), "profile_name": profile.name,
+                   "profile_relation": (profile.details or {}).get("relation") or "本人"}
     return await save_reading(
-        db, account, "mbti", key, payload.model_dump(), payload.version, lambda: personality.score(payload), saved=True,
+        db, account, "mbti", key, source, payload.version, lambda: personality.score(payload), saved=True, context=context,
     )
 
 
@@ -378,6 +395,9 @@ async def submit_personality(
 async def apply_personality_profile(reading_id: UUID, db: DbSession, account: Member) -> AccountOut:
     item = await owned_reading(db, account, reading_id)
     pattern = item.result.get("pattern") if item.kind == "mbti" else None
+    relation = ((item.snapshot or {}).get("configuration") or {}).get("profile_relation")
+    if relation and relation != "本人":
+        raise ApiError(422, "personality_profile_subject", "只能将本人答卷写入自己的个人资料。")
     if pattern is None or "X" in pattern:
         raise ApiError(422, "personality_type_undetermined", "请选择一份四维均已确定的测验结果。")
     profile = await db.scalar(
@@ -407,23 +427,38 @@ def sun_sign(payload: SunSignInput) -> dict:
 async def fortune(
     sign: Sign,
     response: Response,
+    db: DbSession,
     day: date | None = None,
-    timezone: Annotated[str, Query(max_length=64)] = "Asia/Shanghai",
+    timezone: Annotated[str, Query(max_length=64)] = BEIJING_TIME_ZONE,
     period: FortunePeriod = "today",
     revision: Annotated[int | None, Query(ge=1, le=999999)] = None,
+    content_revision: Annotated[int | None, Query(ge=1)] = None,
+    platform: Client = 'h5',
 ) -> dict:
     try:
         zone = validate_zone(timezone)
     except ValueError as error:
         raise ApiError(422, "invalid_timezone", "请输入有效的 IANA 时区。") from error
     response.headers["Cache-Control"] = "no-store"
-    return fortune_for(sign, rules.zodiac(sign), rules.CATALOG_VERSION, period, day=day, timezone=zone, now=utc_now(), revision=revision)
+    data = fortune_for(sign, rules.zodiac(sign), rules.CATALOG_VERSION, period, day=day, timezone=zone, now=utc_now(), revision=revision)
+    if revision is not None and content_revision is None:
+        return data
+    key = f"{sign}.{data['cycle']}.{data['start_date']}"
+    edition = await current_placement(db, 'fortune', key, platform, revision=content_revision)
+    if edition is None:
+        return data
+    fields = edition.payload
+    existing_sections = [section for section in data['sections'] if section['id'] != 'general']
+    return {**data, 'availability': 'published', 'content_kind': 'period_editorial', 'source': fields['source'],
+            'content_revision': edition.id, 'content_version': f"{data['start_date']}-editorial-{edition.id}",
+            'published_at': edition.effective_at, 'summary': fields['text'] or fields['title'], 'action': fields['title'],
+            'sections': [{'id': 'general', 'title': '综合', 'content': fields['text'] or fields['title']}, *existing_sections]}
 
 
 @catalog_router.get("/calendar/day")
 def calendar(
     day: date | None = None,
-    timezone: Annotated[str, Query(max_length=64)] = "Asia/Shanghai",
+    timezone: Annotated[str, Query(max_length=64)] = BEIJING_TIME_ZONE,
     timeline: bool = False,
 ) -> dict:
     local_day = local_date(timezone)
@@ -437,7 +472,7 @@ def calendar(
 def astronomical_calendar_month(
     year: Annotated[int, Query(ge=1901, le=2099)],
     month: Annotated[int, Query(ge=1, le=12)],
-    timezone: Annotated[str, Query(max_length=64)] = "Asia/Shanghai",
+    timezone: Annotated[str, Query(max_length=64)] = BEIJING_TIME_ZONE,
     timeline: bool = False,
 ) -> dict:
     try:
@@ -450,7 +485,7 @@ def astronomical_calendar_month(
 @catalog_router.get("/calendar/terms")
 def astronomical_calendar_terms(
     year: Annotated[int, Query(ge=1901, le=2099)],
-    timezone: Annotated[str, Query(max_length=64)] = "Asia/Shanghai",
+    timezone: Annotated[str, Query(max_length=64)] = BEIJING_TIME_ZONE,
 ) -> dict:
     try:
         zone = validate_zone(timezone)
@@ -517,10 +552,11 @@ class DailyParticipation(BaseModel):
 @router.get("/daily-tarot/participation")
 async def daily_participation(
     request: Request, response: Response, db: DbSession,
-    timezone: Annotated[str, Query(max_length=64)] = "Asia/Shanghai",
+    timezone: Annotated[str, Query(max_length=64)] = BEIJING_TIME_ZONE,
 ) -> DailyParticipation | None:
-    zone = reading_timezone(timezone)
-    day = utc_now().astimezone(zone).date()
+    reading_timezone(timezone)
+    zone = BEIJING_ZONE
+    day = beijing_day(utc_now())
     start = datetime.combine(day, time.min, zone)
     end = datetime.combine(day + timedelta(days=1), time.min, zone)
     settings = request.app.state.settings
@@ -533,19 +569,18 @@ async def daily_participation(
     )
     if total < settings.participation_min_accounts:
         return None
-    return DailyParticipation(day=day, timezone=timezone, accounts=total)
+    return DailyParticipation(day=day, timezone=BEIJING_TIME_ZONE, accounts=total)
 
 
 @router.get("/daily-tarot")
 async def current_daily_tarot(
     response: Response, db: DbSession, account: Actor,
-    timezone: Annotated[str, Query(max_length=64)] = "Asia/Shanghai", day: date | None = None,
+    timezone: Annotated[str, Query(max_length=64)] = BEIJING_TIME_ZONE, day: date | None = None,
 ) -> ReadingOut | None:
-    today = local_date(timezone)
+    reading_timezone(timezone)
+    today = beijing_day(utc_now())
     target = (day or today).isoformat()
     response.headers["Cache-Control"] = "private, no-store"
-    if day and day > today:
-        return None
     reading = await db.scalar(
         select(Reading).where(
             Reading.account_id == account.id, Reading.kind == "daily", Reading.idempotency_key == target
@@ -556,10 +591,11 @@ async def current_daily_tarot(
 
 @router.post("/daily-tarot")
 async def daily_tarot(
-    db: DbSession, account: Actor, timezone: Annotated[str, Query(max_length=64)] = "Asia/Shanghai",
+    db: DbSession, account: Actor, timezone: Annotated[str, Query(max_length=64)] = BEIJING_TIME_ZONE,
     day: date | None = None,
 ) -> ReadingOut:
-    today = local_date(timezone)
+    reading_timezone(timezone)
+    today = beijing_day(utc_now())
     target = (day or today).isoformat()
 
     def calculate():
@@ -576,7 +612,7 @@ async def daily_tarot(
         {"date": target},
         rules.tarot_catalog["version"],
         calculate,
-        context={"timezone": timezone},
+        context={"timezone": BEIJING_TIME_ZONE},
     )
 
 
@@ -604,7 +640,7 @@ async def liuyao(
         source,
         LIUYAO_VERSION,
         lambda: build_liuyao(
-            payload.lines, payload.cast_at or utc_now(), validate_zone(payload.timezone or "Asia/Shanghai"),
+            payload.lines, payload.cast_at or utc_now(), validate_zone(payload.timezone or BEIJING_TIME_ZONE),
             day_boundary=payload.day_boundary or "midnight", topic=payload.topic or "general",
             coins=[list(group) if group is not None else None for group in payload.coins] if payload.coins else None,
         ),
@@ -656,7 +692,7 @@ async def bazi(payload: BaziInput, key: RequestKey, db: DbSession, account: Acto
         )
         if profile is None:
             raise ApiError(404, "profile_not_found", "出生档案不存在。")
-        birth = BirthInput.model_validate(profile.birth)
+        birth = BirthInput.from_saved(profile.birth)
         city = city or profile.details.get("city")
         gender = gender or {"男": "male", "女": "female"}.get(profile.details.get("gender"))
         minute_precision = minute_precision or profile.details.get("time_precision") == "minute"
@@ -713,7 +749,7 @@ async def bazi_pair(
 
     def snapshot(profile_id: UUID, longitude: float | None) -> dict:
         profile = profiles[profile_id]
-        birth = BirthInput.model_validate(profile.birth)
+        birth = BirthInput.from_saved(profile.birth)
         precision = profile.details.get("time_precision")
         if precision is None:
             # Older profiles stored a clock value without recording its precision.
@@ -745,14 +781,30 @@ async def bazi_pair(
     return await save_reading(db, account, "match-bazi", key, source, "bazi-pair-1", calculate)
 
 
+async def synastry_snapshot_input(db: DbSession, account: Account, member: SynastryMember) -> SynastryMember:
+    if member.natal_snapshot_id is None:
+        return member
+    natal = await owned_reading(db, account, member.natal_snapshot_id)
+    configuration = (natal.snapshot or {}).get("configuration", {})
+    if natal.kind != "astro" or configuration.get("profile_id") != str(member.profile_id) or not configuration.get("birth"):
+        raise ApiError(422, "pair_natal_mismatch", "本命快照需要与所选成员档案一致。请改用当前档案或更换快照。")
+    saved_fields = ("birth", "latitude", "longitude", "place", "place_source")
+    precision = configuration.get("time_precision")
+    return SynastryMember.model_validate({
+        "profile_id": member.profile_id,
+        "natal_snapshot_id": member.natal_snapshot_id,
+        "time_precision": precision if precision in ("minute", "second") else None,
+        **{field: configuration[field] for field in saved_fields if field in configuration},
+    })
+
+
 @router.post("/match-astro")
 async def match_astro(payload: SynastryInput, key: RequestKey, db: DbSession, account: Member) -> ReadingOut:
     source = payload.model_dump(mode="json")
-    for member in (source["first"], source["second"], source.get("location")):
-        if member:
-            for field in ("birth", "time_precision", "place_source"):
-                if member.get(field) is None:
-                    member.pop(field, None)
+    for member in (source["first"], source["second"]):
+        for field in ("birth", "time_precision", "place_source", "natal_snapshot_id"):
+            if member.get(field) is None:
+                member.pop(field, None)
     existing = await db.scalar(select(Reading).where(
         Reading.account_id == account.id, Reading.kind == "match-astro", Reading.idempotency_key == key,
     ))
@@ -764,9 +816,12 @@ async def match_astro(payload: SynastryInput, key: RequestKey, db: DbSession, ac
     ))}
     if len(profiles) != 2:
         raise ApiError(404, "profile_not_found", "一份或多份出生档案不存在。")
+    first = await synastry_snapshot_input(db, account, payload.first)
+    second = await synastry_snapshot_input(db, account, payload.second)
+    resolved = payload.model_copy(update={"first": first, "second": second})
     return await save_reading(
         db, account, "match-astro", key, source, SYNASTRY_VERSION,
-        lambda: build_synastry(profiles[members[0]], profiles[members[1]], payload),
+        lambda: build_synastry(profiles[members[0]], profiles[members[1]], resolved),
     )
 
 
@@ -803,11 +858,52 @@ async def astro(payload: AstroInput, key: RequestKey, db: DbSession, account: Ac
     )
 
 
+def frozen_advanced_members(reading: Reading) -> dict:
+    if reading.kind == "astro":
+        configuration = (reading.snapshot or {}).get("configuration", {})
+        if not configuration.get("profile_id") or not configuration.get("birth"):
+            return {}
+        return {configuration["profile_id"]: {
+            "name": configuration.get("profile_name") or reading.result.get("place") or "本命档案",
+            "birth": configuration["birth"], "place": configuration, "chart": reading.result,
+        }}
+    if reading.kind in ("match-astro", "advanced-astro"):
+        return {member["id"]: {
+            **member, "place": (member.get("location") or member["chart"]),
+        } for member in reading.result.get("members", [])}
+    return {}
+
+
+async def resolve_advanced_source(db: DbSession, account: Account, payload: AdvancedInput, ids: list[UUID]):
+    assert payload.source_reading_id is not None
+    stored = await owned_reading(db, account, payload.source_reading_id)
+    if stored.kind not in ("astro", "match-astro", "advanced-astro"):
+        raise ApiError(422, "advanced_wrong_source", "请选择本命、双人比较或进阶盘快照。")
+    frozen = frozen_advanced_members(stored)
+    members = []
+    profiles = []
+    for member_id in ids:
+        original = frozen.get(str(member_id))
+        if original is None:
+            raise ApiError(422, "advanced_source_member_missing", "所选成员不在原快照中，请返回来源选择。")
+        place = original["place"]
+        precision = original["chart"].get("time_precision")
+        members.append(ChartMember(
+            profile_id=member_id, birth=original["birth"],
+            latitude=place.get("latitude"), longitude=place.get("longitude"), place=place.get("place") or "",
+            place_source=place.get("place_source"), time_precision=precision if precision in ("minute", "second") else None,
+        ))
+        profiles.append(SimpleNamespace(id=member_id, name=original["name"], details={}))
+    return payload.model_copy(update={"first": members[0], "second": members[1] if len(members) > 1 else None}), profiles
+
+
 @router.post("/advanced-astro")
 async def advanced_astro(
     payload: AdvancedInput, key: RequestKey, db: DbSession, account: Member,
 ) -> ReadingOut:
     source = payload.model_dump(mode="json")
+    if payload.source_reading_id is None:
+        source.pop("source_reading_id")
     for member in (source["first"], source["second"], source.get("location")):
         if member:
             for field in ("birth", "time_precision", "place_source"):
@@ -822,20 +918,24 @@ async def advanced_astro(
     ids = [payload.first.profile_id]
     if payload.second:
         ids.append(payload.second.profile_id)
-    profiles = {item.id: item for item in await db.scalars(select(BirthProfile).where(
-        BirthProfile.account_id == account.id, BirthProfile.id.in_(ids),
-    ))}
-    if len(profiles) != len(ids):
-        raise ApiError(404, "profile_not_found", "一份或多份出生档案不存在。")
+    if payload.source_reading_id:
+        resolved, ordered = await resolve_advanced_source(db, account, payload, ids)
+    else:
+        profiles = {item.id: item for item in await db.scalars(select(BirthProfile).where(
+            BirthProfile.account_id == account.id, BirthProfile.id.in_(ids),
+        ))}
+        if len(profiles) != len(ids):
+            raise ApiError(404, "profile_not_found", "一份或多份出生档案不存在。")
+        resolved, ordered = payload, [profiles[profile_id] for profile_id in ids]
     return await save_reading(
         db, account, "advanced-astro", key, source, ADVANCED_ASTRO_VERSION,
-        lambda: build_advanced(payload, [profiles[profile_id] for profile_id in ids]),
+        lambda: build_advanced(resolved, ordered),
     )
 
 
 @catalog_router.get("/astro/places")
-def astro_places(q: Annotated[str, Query(max_length=80)] = "") -> dict:
-    return {"version": PLACE_CATALOG_VERSION, "items": search_places(q)}
+def astro_places(q: Annotated[str, Query(max_length=80)] = "", domestic: bool = False) -> dict:
+    return {"version": PLACE_CATALOG_VERSION, "items": search_places(q, domestic)}
 
 
 @catalog_router.get("/astro/example")
@@ -955,6 +1055,11 @@ async def natal_reference(payload: TransitInput, db: DbSession, account: Account
 
 
 async def transit_natal(payload: TransitInput, db: DbSession, account: Account):
+    if payload.source_transit_id:
+        source = await owned_reading(db, account, payload.source_transit_id)
+        if source.kind != "astro-transit" or not source.result.get("natal"):
+            raise ApiError(422, "natal_reference_required", "请选择一份带本命的行运快照。")
+        return source.result["natal"], source.result.get("natal_version")
     if payload.natal_input is not None:
         await check_astro_profile(payload.natal_input, db, account)
     reference = await natal_reference(payload, db, account)
@@ -973,7 +1078,7 @@ async def preview_transit(payload: TransitInput, db: DbSession, account: Actor) 
 @router.post("/astro-transit")
 async def transit(payload: TransitInput, key: RequestKey, db: DbSession, account: Actor) -> ReadingOut:
     source = payload.model_dump(mode="json")
-    for option in ("natal_input", "sample_natal", "zodiac"):
+    for option in ("natal_input", "sample_natal", "zodiac", "source_transit_id"):
         if option not in payload.model_fields_set:
             source.pop(option)
     natal, version = await transit_natal(payload, db, account)
@@ -990,16 +1095,23 @@ async def ziwei(payload: ZiweiInput, key: RequestKey, db: DbSession, account: Me
     ))
     if profile is None:
         raise ApiError(404, "profile_not_found", "这份出生档案不存在。")
+    birth = BirthInput.from_saved(profile.birth)
+    if birth.birth_time is None or profile.details.get("approximate_time"):
+        raise ApiError(422, "ziwei_birth_hour_required", "补充到分钟或秒后才能确定紫微十二宫。")
     gender = payload.gender or {"男": "male", "女": "female"}.get(profile.details.get("gender"))
     if gender not in ("male", "female"):
         raise ApiError(422, "ziwei_gender_required", "请选择排盘用男命或女命，以确定大限走向。")
-    birth = BirthInput.model_validate(profile.birth)
     source = {**payload.model_dump(mode="json"), "birth": birth.model_dump(mode="json"),
               "gender": gender, "profile_name": profile.name}
     target = local_date(birth.timezone)
+    precision = profile.details.get("time_precision")
+    if precision not in ("minute", "second"):
+        precision = "second" if birth.birth_time.second else "minute"
     return await save_reading(
         db, account, "ziwei", key, source, ZIWEI_VERSION,
-        lambda: {**build_ziwei(birth, gender, payload.day_boundary, payload.leap_policy, target), "profile_name": profile.name},
+        lambda: build_ziwei(
+            birth, gender, payload.day_boundary, payload.leap_policy, target, time_precision=precision,
+        ) | {"profile_name": profile.name},
     )
 
 
@@ -1016,7 +1128,7 @@ async def ziwei_periods(
     if year is not None and day is not None:
         raise ApiError(422, "ziwei_multiple_dates", "请选择流年或具体日期。")
     source = reading.request_data
-    birth = BirthInput.model_validate(source["birth"])
+    birth = BirthInput.from_saved(source["birth"])
     chart, inputs = initial_chart(birth, source["gender"], source["day_boundary"], source["leap_policy"])
     earliest = date.fromisoformat(inputs["effective_date"])
     if year is not None:
@@ -1024,7 +1136,7 @@ async def ziwei_periods(
         if target <= earliest < first_day(year + 1):
             target = earliest
     else:
-        target = day or local_date(birth.timezone)
+        target = day or max(local_date(birth.timezone), earliest)
     return annual_state(chart, reading.result["palaces"], target, earliest)
 
 
@@ -1092,9 +1204,10 @@ async def reading_summaries(
     account: Actor,
     kind: ReadingKind | None = None,
     study_chapter: Literal["relations"] | None = None,
+    profile_id: UUID | None = None,
     saved: bool | None = None,
     day: date | None = None,
-    timezone: Annotated[str, Query(max_length=64)] = "Asia/Shanghai",
+    timezone: Annotated[str, Query(max_length=64)] = BEIJING_TIME_ZONE,
     search: Annotated[str, Query(max_length=120)] = "",
     limit: Annotated[int, Query(ge=1, le=100)] = 30,
     offset: Annotated[int, Query(ge=0, le=10000)] = 0,
@@ -1127,10 +1240,17 @@ async def reading_summaries(
     summary = case((Reading.kind == "match-astro", func.concat_ws(
         " · ", func.nullif(summary, ""), Reading.result["topic", "label"].as_string()
     )), else_=summary)
-    daily_date = Reading.request_data["date"].as_string()
+    result_date = func.coalesce(
+        Reading.request_data["date"].as_string(),
+        case((Reading.kind == "astro-daily", Reading.request_data["day"].as_string()), else_=None),
+    )
+    input_source = Reading.snapshot["input_source"].as_string()
+    config = Reading.snapshot["configuration"]
+    profile_name = func.coalesce(config["profile_name"].as_string(), config["subject", "name"].as_string())
     query = select(
         Reading.id, Reading.kind, title.label("title"), summary.label("summary"),
-        Reading.saved, daily_date.label("date"), Reading.result["chapter"].as_string().label("study_chapter"),
+        Reading.saved, result_date.label("date"), Reading.result["chapter"].as_string().label("study_chapter"),
+        input_source.label("input_source"), profile_name.label("profile_name"),
         Reading.rules_version, Reading.created_at,
     ).where(Reading.account_id == account.id)
     if kind is not None:
@@ -1139,6 +1259,17 @@ async def reading_summaries(
         query = query.where(Reading.kind == "bazi-study", Reading.result["chapter"].as_string() == study_chapter)
     if saved is not None:
         query = query.where(Reading.saved == saved)
+    if profile_id is not None:
+        pid = str(profile_id)
+        query = query.where(or_(
+            config["profile_id"].as_string() == pid,
+            config["subject", "profile_id"].as_string() == pid,
+            Reading.request_data["profile_id"].as_string() == pid,
+            func.json_search(Reading.request_data, "one", pid, None, "$.members[*].profile_id",
+                             "$.members[*]", "$.first.profile_id", "$.second.profile_id").is_not(None),
+            func.json_search(Reading.result, "one", pid, None, "$.members[*].profile_id",
+                             "$.first.profile_id", "$.second.profile_id").is_not(None),
+        ))
     if day is not None:
         try:
             zone = validate_zone(timezone)
@@ -1147,13 +1278,13 @@ async def reading_summaries(
         except (ValueError, OverflowError) as error:
             raise ApiError(422, "invalid_date_filter", "请选择有效日期与时区。") from error
         query = query.where(or_(
-            and_(Reading.kind == "daily", daily_date == day.isoformat()),
-            and_(Reading.kind != "daily", Reading.created_at >= start, Reading.created_at < end),
+            result_date == day.isoformat(),
+            and_(result_date.is_(None), Reading.created_at >= start, Reading.created_at < end),
         ))
     if terms := search.strip():
         query = query.where(or_(*(
             field.contains(terms, autoescape=True) for field in (
-                title, summary, Reading.request_data["question"].as_string(),
+                title, summary, profile_name, input_source, Reading.request_data["question"].as_string(),
                 func.json_unquote(func.json_extract(Reading.result, "$.members[*].name")),
                 Reading.result["birth_city"].as_string(),
             )
@@ -1188,7 +1319,7 @@ async def interpret_reading(reading_id: UUID, payload: InterpretationInput, db: 
                else item.request_data.get("situation") or {})
     key = interpretation.fingerprint(dict(owner=str(account.id), reading=str(item.id), rules=item.rules_version,
         snapshot=(item.snapshot or {}).get("schema_version"), topic=item.request_data.get("topic"),
-        version=interpretation.VERSION, context=context))
+        version=interpretation.content_version(item.kind), context=context))
     saved = await db.get(ReadingInterpretation, (item.id, key))
     if saved:
         return saved.document

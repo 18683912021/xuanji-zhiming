@@ -168,6 +168,17 @@ def reading_snapshot(reading, dream_context: dict | None = None) -> tuple[dict, 
         fact("/timezone", "当日分析时区", result["timezone"])
         fact("/day_start", "当日起点（UTC）", result["day_start"])
         fact("/day_end", "次日起点（UTC）", result["day_end"])
+    elif kind == "astro-period":
+        clean = select(result, ("date", "period", "start", "end", "timezone", "ephemeris_version", "summary", "action"))
+        for key, label in (("period", "行运周期"), ("start", "周期开始"), ("end", "周期结束"), ("timezone", "观察时区")):
+            fact("/" + key, label, clean.get(key))
+        clean["events"] = [
+            select(event, ("transit_name", "natal_name", "name", "date", "exact_at", "angle", "day_marks"))
+            for event in (result.get("events") or [])[:12]
+        ]
+        listed(clean["events"], "/events", lambda event: " · ".join(
+            event.get(key, "") for key in ("transit_name", "name", "natal_name") if event.get(key)
+        ))
     elif kind == "astro-transit":
         clean = select(result, ("zodiac", "orb", "local", "window_end", "timezone", "moving", "natal_version"))
         if result.get("natal"):

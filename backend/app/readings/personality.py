@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 from typing import Annotated
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StringConstraints
 
@@ -21,6 +22,10 @@ class PersonalityInput(BaseModel):
     version: Annotated[str, StringConstraints(min_length=1, max_length=32)]
     order: Annotated[list[QuestionId], Field(min_length=1, max_length=100)]
     answers: Annotated[dict[QuestionId, Answer], Field(min_length=1, max_length=100)]
+
+
+class PersonalitySubmission(PersonalityInput):
+    profile_id: UUID | None = None
 
 
 def score(payload: PersonalityInput) -> dict:

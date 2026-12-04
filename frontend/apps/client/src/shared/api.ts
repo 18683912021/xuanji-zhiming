@@ -59,7 +59,7 @@ export function requestId(): string {
 }
 
 type Method = 'GET' | 'POST' | 'PUT' | 'DELETE'
-interface RequestOptions { method?: Method; body?: object; key?: string }
+interface RequestOptions { method?: Method; body?: object; key?: string; anonymous?: boolean }
 
 function endpoint(path: string) {
   // #ifdef MP-WEIXIN
@@ -77,7 +77,7 @@ function headers(options: RequestOptions, stream = false) {
   if (options.key) result['Idempotency-Key'] = options.key
   // #ifdef MP-WEIXIN
   const token = readStorage(tokenKey, '')
-  if (token) result.Authorization = 'Bearer ' + token
+  if (token && !options.anonymous) result.Authorization = 'Bearer ' + token
   // #endif
   return result
 }
@@ -104,7 +104,7 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
     const timer = setTimeout(() => controller.abort(), 15000)
     try {
       const res = await fetch(url, {
-        method: options.method || 'GET', headers: headers(options), credentials: 'include',
+        method: options.method || 'GET', headers: headers(options), credentials: options.anonymous ? 'omit' : 'include',
         body: options.body && JSON.stringify(options.body), signal: controller.signal,
       })
       if (res.status === 204) return undefined as T

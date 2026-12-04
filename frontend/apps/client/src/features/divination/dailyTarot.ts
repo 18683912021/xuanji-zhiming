@@ -1,14 +1,11 @@
 import { computed, shallowRef, watch } from 'vue'
 import { apiMessage, identity, live, restoreIdentity } from '../../shared/api'
-import { todayActivation, todayClock, todayMoment, zonedDay } from '../calendar/todayClock'
-import { localStore } from '../../shared/storage'
+import { todayActivation, todayClock } from '../calendar/todayClock'
 import { readings, refreshDailyTarot } from './records'
 
 const inFlight = new Map<string, ReturnType<typeof refreshDailyTarot>>()
-export const dailyTarotZone = localStore('daily-tarot-timezone', '')
-const timezone = computed(() => dailyTarotZone.state.value || todayClock.value.timezone)
-export const dailyTarotDay = computed(() => timezone.value === todayClock.value.timezone
-  ? todayClock.value.day : zonedDay(new Date(todayMoment.value), timezone.value))
+const timezone = computed(() => todayClock.value.timezone)
+export const dailyTarotDay = computed(() => todayClock.value.day)
 
 function fetchOnce(owner: string, day: string, timezone: string) {
   const key = [owner, day, timezone].join('|')

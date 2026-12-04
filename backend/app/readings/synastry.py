@@ -41,6 +41,7 @@ TOPICS = {
 
 class SynastryMember(BaseModel):
     profile_id: UUID
+    natal_snapshot_id: UUID | None = None
     latitude: Annotated[float, Field(gt=-90, lt=90, allow_inf_nan=False)] | None = None
     longitude: Annotated[float, Field(ge=-180, le=180, allow_inf_nan=False)] | None = None
     place: Annotated[str, StringConstraints(strip_whitespace=True, max_length=80)] = ""
@@ -74,12 +75,13 @@ class SynastryInput(BaseModel):
 
 
 def build_member(slot: str, member: SynastryMember, profile: BirthProfile, options: SynastryInput) -> dict:
-    birth = member.birth or BirthInput.model_validate(profile.birth)
+    birth = member.birth or BirthInput.from_saved(profile.birth)
     precision = birth_precision(birth, member.time_precision if member.birth else profile.details.get("time_precision"))
-    try:
-        validate_place(member.place_source, member.latitude, member.longitude, birth.timezone)
-    except ValueError as error:
-        raise ApiError(422, "invalid_chart_place", str(error)) from error
+    if not member.natal_snapshot_id:
+        try:
+            validate_place(member.place_source, member.latitude, member.longitude, birth.timezone)
+        except ValueError as error:
+            raise ApiError(422, "invalid_chart_place", str(error)) from error
     location = (
         {"latitude": member.latitude, "longitude": member.longitude, "place": member.place or profile.details.get("city", ""),
          **({"place_source": member.place_source} if member.place_source else {})}
@@ -90,7 +92,10 @@ def build_member(slot: str, member: SynastryMember, profile: BirthProfile, optio
     chart = None
     if birth.birth_time is None or location is not None:
         try:
-            chart = build_astro(AstroInput(birth=birth, time_precision=precision, **common, **(location or {})))
+            coordinates = {key: value for key, value in (location or {}).items() if key != "place_source"}
+            chart = build_astro(AstroInput(birth=birth, time_precision=precision, **common, **coordinates))
+            if member.place_source:
+                chart["place_source"] = member.place_source.model_dump()
         except ApiError as error:
             if error.code not in ("high_latitude_house_system", "invalid_house_geometry"):
                 raise
@@ -115,6 +120,7 @@ def build_member(slot: str, member: SynastryMember, profile: BirthProfile, optio
         missing_houses = "出生时间不详，已按所选时区的出生日期计算星体范围。"
     return {
         "slot": slot, "id": str(profile.id), "name": profile.name, "birth": birth.model_dump(mode="json"),
+        **({"natal_snapshot_id": str(member.natal_snapshot_id)} if member.natal_snapshot_id else {}),
         "location": ({
             **location,
             **({"place_source": member.place_source.model_dump()} if member.place_source else {}),

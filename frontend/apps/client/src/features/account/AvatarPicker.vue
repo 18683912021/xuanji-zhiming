@@ -10,7 +10,7 @@ import { selectAvatarPhoto, type AvatarPhoto } from './avatarPhoto'
 import { avatarOwner, chooseAvatar, currentAvatar, refreshAvatar } from './avatarState'
 import { legacyPortraits, portraitById, portraits } from './portraits'
 
-const props = defineProps<{ appearance?: number; active?: boolean; compact?: boolean }>()
+const props = defineProps<{ appearance?: number; active?: boolean; compact?: boolean; identityCard?: boolean }>()
 const emit = defineEmits<{ saved: [avatar: string] }>()
 const open = ref(false)
 const picking = ref(false)
@@ -93,9 +93,9 @@ async function save() {
 </script>
 
 <template>
-  <button class="avatar-entry" aria-label="选择账号头像" @tap="show">
+  <button class="avatar-entry" :class="{ 'identity-avatar': identityCard }" aria-label="更换头像" @tap="show">
     <CommunityAvatar :avatar="avatarOwner ? currentAvatar.avatar : undefined" :large="!compact" />
-    <text>{{ avatarOwner ? '更换头像' : '浏览系统头像' }}</text>
+    <text v-if="!identityCard">{{ avatarOwner ? '更换头像' : '浏览系统头像' }}</text>
   </button>
   <DetailDialog v-if="open" title="选择头像" @close="open = false">
     <view class="avatar-dialog stack">
@@ -135,6 +135,7 @@ async function save() {
 </template>
 
 <style scoped>
+.identity-avatar :deep(.community-avatar) { width:60px; height:60px; }
 .avatar-entry { display:inline-flex; align-items:center; justify-self:start; gap:12px; background:transparent; color:var(--gold); padding:2px; }
 .upload-choice { display:grid; justify-items:start; gap:5px; }
 .avatar-preview,.avatar-paging { display:flex; align-items:center; justify-content:center; gap:16px; }

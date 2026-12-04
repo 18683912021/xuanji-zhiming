@@ -21,12 +21,7 @@ export const scenes = {
   mansion: studioScene('mansion', '/pages/charts/static'),
   room: studioScene('room', '/static/mp-weixin'),
   paper: studioScene('paper', '/static/mp-weixin'),
-  today: {
-    desktop: '/static/h5/natal/dome.webp',
-    mobile: '/static/h5/natal/dome-mobile.webp',
-    miniProgram: '/pages/today/static/sky-dome.webp',
-    mobileMaxWidth: 767,
-  },
+  today: studioScene('today-dawn', '/pages/today/static'),
   dream: {
     desktop: '/static/h5/dream/desktop.webp',
     mobile: '/static/h5/dream/mobile.webp',

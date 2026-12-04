@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { onHide, onLoad, onShow } from '@dcloudio/uni-app'
+import { onHide, onLoad, onShow, onPageScroll } from '@dcloudio/uni-app'
 // #ifdef MP-WEIXIN
 import { onShareAppMessage } from '@dcloudio/uni-app'
 // #endif
@@ -8,7 +8,7 @@ import AppShell from '../../components/AppShell.vue'
 import NavLink from '../../components/NavLink.vue'
 import BenefitsWorkspace from './BenefitsWorkspace.vue'
 import { silkTexture } from '../../shared/artwork'
-import { catalogViews, checkoutContext, demoAllowed, demoViews, paymentReturn, useShopAccess } from '../../features/commerce/shop'
+import { catalogContext, catalogViews, checkoutContext, demoAllowed, demoViews, paymentReturn, readOrderFilter, shopBack, useShopAccess } from '../../features/commerce/shop'
 import { benefitContext, benefitReturn, returnToBenefitTask } from '../../features/commerce/benefitFlow'
 import { identity, restoreIdentity } from '../../shared/api'
 import { restorePageViewport, usePageViewport } from '../../shared/listViewport'
@@ -43,13 +43,17 @@ const benefitsViews = ['member', 'wallet', 'referral'] as const
 const requested = computed(() => query.value.view || 'index')
 const requestedDemo = computed(() => demoViews.some(item => item === requested.value))
 const requestedCatalog = computed(() => catalogViews.some(item => item === requested.value))
+const activityCatalog = computed(() => requestedCatalog.value && query.value.from === 'activity')
+const internalProduct = computed(() => requested.value === 'product' && query.value.entry === 'demo')
 const gated = computed(() =>
   [...benefitsViews, ...catalogViews, ...demoViews].some(item => item === requested.value),
 )
 const view = computed<View>(() => {
   const target = requested.value
+  if (activityCatalog.value) return 'payment'
   if (benefitsViews.some(item => item === target) && access.value.benefits) return target as View
-  if (catalogViews.some(item => item === target) && access.value.catalog) return target as View
+  if (internalProduct.value && demo.value) return 'product'
+  if (catalogViews.some(item => item === target) && !internalProduct.value && access.value.catalog) return target as View
   if (demoViews.some(item => item === target) && demo.value) return target as View
   return target === 'index' ? 'index' : 'payment'
 })
@@ -58,6 +62,26 @@ const parentViews: Partial<Record<View, View>> = {
   product: 'shop', referral: 'wallet', 'demo-addresses': 'demo', 'demo-address': 'demo-addresses',
   'demo-checkout': 'demo', 'demo-orders': 'demo', 'demo-order': 'demo-orders',
 }
+const shopsWithDock = ['product', 'demo-checkout', 'demo-addresses', 'demo-address', 'demo-order']
+const checkoutReturn = computed(() => checkoutContext(query.value))
+const orderOrigin = computed(() => query.value.from === 'account' ? 'account' : undefined)
+const shopReturn = computed(() => {
+  const context = catalogContext(query.value)
+  if (view.value === 'product') return { label: '返回样品列表', to: destination('commerce', internalProduct.value ? 'demo' : 'shop', context) }
+  if (view.value === 'demo-checkout' && query.value.id) return {
+    label: '返回商品详情',
+    to: destination('commerce', 'product', { ...context, id: query.value.id, draft: query.value.draft }),
+  }
+  if (view.value === 'demo-addresses' && checkoutReturn.value.checkout) return {
+    label: '返回原结算草稿',
+    to: destination('commerce', 'demo-checkout', { ...context, id: checkoutReturn.value.item, draft: checkoutReturn.value.checkout }),
+  }
+  if (view.value === 'demo-order') return {
+    label: '返回订单列表', to: destination('commerce', 'demo-orders', { state: readOrderFilter(query.value.state), from: orderOrigin.value }),
+  }
+  if (['shop', 'demo', 'demo-orders'].includes(view.value) && orderOrigin.value) return { label: '返回我的', to: destination('account', 'index') }
+  if (view.value === 'payment' && gated.value) return { label: '返回体验权益', to: destination('commerce', 'index') }
+})
 const origin = computed(() => benefitReturn(query.value))
 const paymentFrom = computed(() => {
   if (view.value !== 'payment') return
@@ -67,17 +91,27 @@ const paymentFrom = computed(() => {
 })
 const returnLabel = computed(() => view.value === 'payment' && paymentFrom.value
   ? '返回' + titles[paymentFrom.value.view as View]
-  : origin.value?.label || '返回' + (view.value === 'index' ? '我的' : titles[parentViews[view.value] || 'index']))
-const returnTo = computed(() => paymentFrom.value || origin.value?.target || (view.value === 'index'
+  : origin.value?.label || shopReturn.value?.label || '返回' + (view.value === 'index' ? '我的' : titles[parentViews[view.value] || 'index']))
+const returnTo = computed(() => paymentFrom.value || origin.value?.target || shopReturn.value?.to || (view.value === 'index'
   ? destination('account') : destination('commerce', parentViews[view.value], {
     ...checkoutContext(query.value), filter: view.value === 'product' && query.value.filter === 'saved' ? 'saved' : undefined,
   })))
 const showBenefits = computed(() => access.value.benefits && (view.value === 'index' || benefitsViews.some(item => item === view.value)))
 const context = computed(() => benefitContext(query.value))
+const pinned = computed(() => (showBenefits.value && !failed.value
+  && (view.value === 'member' || view.value === 'wallet' || !!origin.value))
+  || shopsWithDock.includes(view.value))
+function headerAction() {
+  if (view.value === 'demo-address' && shopPage.value) return shopPage.value.requestBack()
+  if (shopReturn.value || (view.value === 'payment' && paymentFrom.value?.section === 'commerce' && !origin.value))
+    return shopBack(returnTo.value)
+  return returnToBenefitTask(returnTo.value)
+}
 const paymentLink = computed(() => destination('commerce', 'payment', { ...context.value, returnShop: view.value }))
-usePageViewport(top => {
-  if (['shop', 'demo-orders'].includes(view.value)) listPosition = { owner: identity.value?.id, view: view.value, top }
+const { trackScroll } = usePageViewport(top => {
+  if (['shop', 'demo', 'product', 'demo-orders'].includes(view.value)) listPosition = { owner: identity.value?.id, view: view.value, top }
 })
+onPageScroll(trackScroll)
 
 async function refreshPage() {
   const currentBenefits = benefitsPage.value
@@ -113,7 +147,7 @@ onShareAppMessage(() => {
 
 <template>
   <AppShell section="commerce" :back-label="returnLabel" :back-to="returnTo" :title="titles[view]" :detail="view !== 'index' || !!origin"
-    :back-action="view === 'demo-address' && shopPage ? shopPage.requestBack : undefined">
+    :pinned-actions="pinned" :back-action="origin || paymentFrom || shopReturn || (view === 'demo-address' && shopPage) ? headerAction : undefined">
     <template v-if="showBenefits" #backdrop><view class="benefits-mist">
       <image :src="silkTexture" class="benefits-silk" mode="aspectFill" aria-hidden="true" />
     </view></template>
@@ -154,18 +188,19 @@ onShareAppMessage(() => {
         <NavLink class="link commerce-payment" :to="paymentLink">支付说明</NavLink>
       </template>
       <template v-else-if="showShop">
-        <view v-if="pending && requestedDemo" class="panel" role="status">正在检查演示权限…</view>
-        <ShopWorkspace v-show="!pending || !requestedDemo" ref="shopPage"
-          :key="[view, query.id, query.draft, identity?.id].join(':')" :view="view" :query="query" :active="showing && !pending"
+        <view v-if="pending && (requestedDemo || internalProduct)" class="panel" role="status">正在检查演示权限…</view>
+        <ShopWorkspace v-show="!pending || !(requestedDemo || internalProduct)" ref="shopPage"
+          :key="[view, query.id, query.draft, identity?.id].join(':')" :view="view" :query="query" :demo="demo" :active="showing && !pending"
           @access-changed="refresh" />
       </template>
-      <view v-else class="panel stack">
+      <view v-else class="panel stack task-notice">
         <text class="panel-head">{{ failed && gated ? '暂时无法核对开放状态'
-          : requestedCatalog ? '珍宝阁目录暂未开放' : requestedDemo ? '此账号没有内部演示权限' : '当前可使用免费体验' }}</text>
+          : activityCatalog ? '当前没有开放的商城活动'
+            : requestedDemo || internalProduct ? '此账号没有内部演示权限' : requestedCatalog ? '珍宝阁目录暂未开放' : '当前可使用免费体验' }}</text>
         <text>支付暂未开放。{{ access.benefits ? '可查看体验额度和当前活动。' : '' }}{{ access.catalog ? '珍宝阁可浏览样品和收藏规格。' : '' }}</text>
         <view class="actions">
           <button v-if="failed && gated" class="btn primary" @tap="refreshPage">重新检查</button>
-          <button v-if="paymentFrom || origin" class="btn" @tap="returnToBenefitTask(returnTo)">{{ returnLabel }}</button>
+          <button v-if="paymentFrom || origin || shopReturn" class="btn" @tap="headerAction">{{ returnLabel }}</button>
           <NavLink v-if="access.benefits" class="btn" :to="destination('commerce', 'member', context)">查看体验权益</NavLink>
           <NavLink v-if="access.catalog" class="btn" :to="destination('commerce', 'shop')">浏览珍宝阁</NavLink>
           <NavLink v-if="!access.benefits && !access.catalog" class="btn" :to="destination('explore')">浏览免费体验</NavLink>

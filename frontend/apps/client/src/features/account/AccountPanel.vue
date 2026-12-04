@@ -2,10 +2,15 @@
 import { computed, ref, watch } from 'vue'
 import AppSwitch from '../../components/AppSwitch.vue'
 import NavLink from '../../components/NavLink.vue'
-import DateField from '../../components/DateField.vue'
+import { usePageAnchor } from '../../shared/listViewport'
+import ActionDock from '../../components/ActionDock.vue'
+import BirthDateTimeField from './BirthDateTimeField.vue'
 import SelectField from '../../components/SelectField.vue'
 import ToolCard from '../../components/ToolCard.vue'
 import AvatarPicker from './AvatarPicker.vue'
+import SceneImage from '../../components/SceneImage.vue'
+import { loadReportHistory } from '../ai/reports'
+import { reports, type Report } from '../ai/state'
 import AppIcon from '../../components/AppIcon.vue'
 import LunarBirthField from './LunarBirthField.vue'
 import ChartPlaceField from '../charts/ChartPlaceField.vue'
@@ -13,12 +18,15 @@ import { chartBirth, chartSite, type ChartSite } from '../charts/chartBirth'
 import { profileGender } from './state'
 import { account, clearDemoAccount, defaultProfile, deleteBirthProfile, fetchBirthProfile, logoutAccount, makeDefaultBirthProfile, preferences, profiles, refreshBirthProfiles, saveBirthProfile, updateAccount, type BirthProfile } from './state'
 import { api, ApiError, apiMessage, authStatus, identity as signedIdentity, live, restoreIdentity } from '../../shared/api'
-import { BEIJING_TIME_ZONE, birthPurpose, birthTimezoneLabel, clockOccurrences } from './birth'
-import { calculateBazi, lunarDateToSolar, solarDateToLunar } from '../charts/bazi'
+import { BEIJING_TIME_ZONE, birthPurpose, birthTimezoneLabel, clockOccurrences, profileTimeLabel } from './birth'
+import { calculateBazi, lunarDateToSolar, lunarMonthsIn, solarDateToLunar } from '../charts/bazi'
 import { studyQuery } from '../charts/study'
-import { profileReturnFields, returnFromProfileEditor } from './profileFlow'
+import { accountProfileOrigin, profileReturnFields, profileTaskLabel, returnFromProfileEditor, returnToAccountProfiles } from './profileFlow'
 import { back, confirmAction, destination, go, toast, type Query } from '../../shared/navigation'
 import { dateKey } from '../../shared/storage'
+import ScrollRegion from '../../components/ScrollRegion.vue'
+import AccountHelp from './AccountHelp.vue'
+import { focusAccountLink } from './returnFocus'
 import FeedbackPanel from './FeedbackPanel.vue'
 import { demoAllowed, useShopAccess } from '../commerce/shop'
 import { continuableDrafts } from '../divination/draft'
@@ -46,7 +54,8 @@ watch(() => props.view, async (view) => {
 const edit = ref(account.state.value ? { ...account.state.value } : null)
 const cardSaving = ref(false)
 const actionsOpen = ref('')
-const moreBirth = ref(false)
+const moreBirth = ref(props.query.profileField === 'place')
+const taskLabel = computed(() => profileTaskLabel(props.query))
 const draft = computed(() => continuableDrafts()[0])
 const lastReading = computed(() => readings.state.value[0])
 watch([() => props.view, () => signedIdentity.value?.id], ([view, id]) => {
@@ -90,7 +99,7 @@ const profile = ref<BirthProfile>(
     : {
         id: '',
         name: '',
-        relation: '本人',
+        relation: props.query.returnSlot === 'second' ? '其他' : '本人',
         gender: '暂不填写',
         date: '',
         time: '',
@@ -101,6 +110,25 @@ const profile = ref<BirthProfile>(
       },
 )
 const error = ref('')
+const issueField = ref('')
+const scrollToField = usePageAnchor()
+function fieldError(field: string, message: string) {
+  issueField.value = field
+  error.value = message
+  scrollToField('#birth-' + field, 84)
+}
+watch([entry, profilesLoading], ([item, loading]) => {
+  if (loading || !item || props.view !== 'profile-edit') return
+  if (props.query.profileField === 'clock' || props.query.profileField === 'place') {
+    scrollToField('#birth-' + props.query.profileField, 84)
+  }
+}, { immediate: true, flush: 'post' })
+const relationshipOptions = computed(() => {
+  const known = ['本人', '伴侣', '家人', '朋友']
+  const current = profile.value.relation
+  if (current && current !== '其他' && !known.includes(current)) known.push(current)
+  return options([...known, '其他'])
+})
 const approximate = ref(Boolean(profile.value.approximateTime))
 const site = ref(chartBirth(profile.value).site)
 function changeSite(value: ChartSite) {
@@ -115,9 +143,16 @@ function lunarForm(value?: BirthProfile['lunarBirth']) {
   return { year: String(year), month: String(value.leap ? -month! : month), day: String(day) }
 }
 const lunar = ref(lunarForm(profile.value.lunarBirth))
+const lunarIssue = computed(() => {
+  const { year, month, day } = lunar.value
+  if (!year || !month) return ''
+  const selected = lunarMonthsIn(Number(year)).find(item => String(item.getMonth()) === month)
+  if (!selected) return '这一年没有所选农历月，请重新选月。'
+  return day && Number(day) > selected.getDayCount() ? '所选农历月没有这一天，请重新选日。' : ''
+})
 const lunarEntry = computed(() => {
   const { year, month, day } = lunar.value
-  if (!year || !month || !day) return
+  if (!year || !month || !day || lunarIssue.value) return
   return { date: [year, String(Math.abs(Number(month))).padStart(2, '0'), day.padStart(2, '0')].join('-'), leap: Number(month) < 0 }
 })
 function useCalendar(next: 'solar' | 'lunar') {
@@ -136,7 +171,7 @@ function useCalendar(next: 'solar' | 'lunar') {
 }
 function changeBirthTime(time: string) {
   if (approximate.value) profile.value.approximateTime = time
-  else profile.value.time = time
+  else profile.value.time = time && birthSecond.value ? time + ':' + birthSecond.value : time
   profile.value.occurrence = ''
 }
 function changePrecision(isApproximate: boolean) {
@@ -175,38 +210,82 @@ watch(entry, (value) => {
   lunar.value = lunarForm(value.lunarBirth)
 })
 watch([() => profile.value.date, () => profile.value.time], () => { needsBirthOccurrence.value = false })
+const recentRemote = ref<Report>()
+const latestReport = computed(() => {
+  if (!account.state.value) return
+  const local = reports.state.value.find(item => !item.online)
+  const remote = recentRemote.value
+  if (!remote) return local
+  return local && (local.createdTime || local.createdAt) > (remote.createdTime || remote.createdAt) ? local : remote
+})
+const reportsLoading = ref(false)
+const reportsError = ref(false)
+watch([() => signedIdentity.value?.id, () => props.appearance, () => props.entering], async ([owner], _before, onCleanup) => {
+  if (props.view !== 'index' || !props.entering || !owner || signedIdentity.value?.is_guest) return
+  let current = true
+  onCleanup(() => { current = false })
+  reportsLoading.value = true
+  reportsError.value = false
+  try {
+    const recent = await loadReportHistory('', '', 0, 1)
+    if (current && signedIdentity.value?.id === owner) recentRemote.value = recent[0]
+  }
+  catch { if (current) reportsError.value = true }
+  finally { if (current) reportsLoading.value = false }
+}, { immediate: true })
 const menu = [
-  ['档案管理', '保存多人出生资料，设置默认档案', '☯', destination('account', 'profiles')],
-  ['体验记录', '查看测算、笔记和来源', '▤', destination('account', 'records')],
-  ['我的收藏', '回看图鉴、日期与运势', '☆', destination('account', 'favorites')],
-  ['私人日记', '按日期写下观察', '▱', destination('account', 'journal')],
-  ['特别日期', '管理私人事件、生日和倒数', '☼', destination('account', 'events')],
-  ['历史对话', '新建、续聊和管理会话', '✧', destination('ai', 'history')],
-  ['分享管理', '查看和撤回已有分享', '☼', destination('account', 'shares')],
-  ['设置与隐私', '账号和通知管理', '⚙', destination('account', 'settings')],
+  ['档案管理', '出生资料与默认档案', destination('account', 'profiles')],
+  ['我的愿望', '查阅私人信笺和公开摘句状态', destination('divination', 'wishes', { tab: 'mine', from: 'mine' })],
+  ['体验记录', '查看测算结果、依据和保存的笔记', destination('account', 'records')],
+  ['报告记录', '回看正文或浏览样章', destination('ai', 'my-reports')],
+  ['真人与社区消息', '查看私聊、关注、互动和邀请', destination('social', 'messages', { from: 'mine' })],
+  ['AI 对话历史', '继续与 AI 角色的会话', destination('ai', 'history')],
+  ['我的收藏', '回看收藏的结果、图鉴、日历与运势', destination('account', 'favorites')],
+  ['私人日记', '按日期查看日记与关联体验', destination('account', 'journal')],
+  ['特别日期', '管理私人事件、生日和倒数', destination('account', 'events')],
+  ['分享管理', '查看和撤回已有分享', destination('account', 'shares')],
+  ['客服与反馈', '提交问题或查看处理进度', destination('account', 'support', { from: 'mine' })],
+  ['设置与隐私', '账号、公开范围与使用偏好', destination('account', 'settings')],
 ] as const
+const covers = [
+  { name: '紫宸夜', scene: 'paper' },
+  { name: '星仪', scene: 'home' },
+  { name: '星图', scene: 'explore' },
+] as const
+const coverFor = (name?: string) => covers.find(item => item.name === name)?.scene || 'paper'
+const coverPicker = ref(false)
+const focusOnReturn = ref('')
+function rememberHelp(id: string) { focusOnReturn.value = id }
+watch(() => props.appearance, () => { if (focusOnReturn.value) void focusAccountLink(focusOnReturn.value) })
+
 
 function options(values: string[]) {
   return values.map((value) => ({ value, label: value }))
 }
 async function saveProfile() {
+  issueField.value = ''
   error.value = ''
   if (profilePending.value || (props.query.id && !entry.value)) return
+  if (calendar.value === 'lunar' && lunarIssue.value) {
+    scrollToField('#birth-date', 84)
+    return
+  }
   const original = calendar.value === 'lunar' ? lunarEntry.value : undefined
   const date = calendar.value === 'solar' ? profile.value.date : original && lunarDateToSolar(original.date, original.leap)
   if (!profile.value.name.trim() || !date) {
-    error.value = '请填写档案名称与出生日期。'
+    if (!profile.value.name.trim()) fieldError('name', '请填写档案名称。')
+    else fieldError('date', '请选择出生日期。')
     return
   }
   if (date > dateKey()) {
-    error.value = '出生日期不能晚于今天。'
+    fieldError('date', '出生日期不能晚于今天。')
     return
   }
   const point = chartSite(site.value)
   const originalSite = chartBirth(profile.value).site
   const unchangedSite = JSON.stringify(originalSite) === JSON.stringify(site.value)
   if (!unchangedSite && (site.value.latitude || site.value.longitude) && !point) {
-    error.value = '请核对出生地经纬度和时区。'
+    error.value = '请核对出生地经纬度。'
     return
   }
   profile.value.timezone = site.value.timezone.trim() || BEIJING_TIME_ZONE
@@ -237,7 +316,8 @@ async function saveProfile() {
       const { chapter, year, topic, scene, members: previous } = studyQuery(props.query)
       const members = chapter === 'relations' ? [...new Set([...(previous || '').split(/[,~]/).filter(Boolean), item.id])] : [item.id]
       go(destination('charts','bazi',{ chapter,year,topic,scene,members:members.join('~') }), 'replace')
-    } else go(destination('account', 'profile', { id: item.id }), 'replace')
+    } else if (accountProfileOrigin(props.query)) await returnToAccountProfiles(props.query)
+    else await go(destination('account', 'profile', { id: item.id }), 'replace')
   } catch (cause) {
     error.value = apiMessage(cause)
     needsBirthOccurrence.value = cause instanceof ApiError && cause.code === 'repeated_birth_time'
@@ -247,6 +327,7 @@ async function saveProfile() {
 }
 function cancelProfile() {
   if (props.query.returnView) return returnFromProfileEditor(props.query)
+  if (accountProfileOrigin(props.query)) return returnToAccountProfiles(props.query)
   return back(destination('account', entry.value ? 'profile' : 'profiles', { id: entry.value?.id }))
 }
 async function chooseDefault(id: string) {
@@ -305,11 +386,11 @@ function deactivate() {
   })
 }
 async function saveAccount() {
-  if (!edit.value || cardSaving.value) return
+  if (!edit.value || !edit.value.nickname.trim() || cardSaving.value) return
   cardSaving.value = true
   const owner = signedIdentity.value?.id
   try {
-    if (await updateAccount({ nickname: edit.value.nickname.trim(), bio: edit.value.bio }) && signedIdentity.value?.id === owner) {
+    if (await updateAccount({ nickname: edit.value.nickname.trim(), bio: edit.value.bio.trim(), theme: edit.value.theme }) && signedIdentity.value?.id === owner) {
       toast('已保存个人资料。')
       await back(destination('account'))
     }
@@ -320,41 +401,52 @@ async function saveAccount() {
 <template>
   <view class="content-width stack">
     <template v-if="view === 'index'">
-      <view class="panel stack account-overview"
-          ><AvatarPicker :appearance="appearance" :active="entering" />
+      <view class="panel account-overview">
+        <view class="account-art" aria-hidden="true"><SceneImage :scene="coverFor(account.state.value?.theme)" priority /></view>
+        <AvatarPicker v-if="account.state.value" identity-card :appearance="appearance" :active="entering" />
+        <AppIcon v-else name="seal" class="account-seal" />
+        <view class="account-name stack">
           <text class="panel-head">{{ account.state.value?.nickname || '你好，观星人' }}</text>
-          <text class="muted">{{
-            account.state.value
-              ? account.state.value.bio || '在这里管理你的体验资料。'
-              : '浏览公开内容，登录后可使用 AI 和保存档案。'
-          }}</text>
-          <view class="actions"
-            ><NavLink v-if="!account.state.value" class="btn primary" :to="destination('login')"
-              >{{ live ? '登录或注册' : '体验登录' }}</NavLink
-            >
-            <NavLink v-if="account.state.value" class="link" :to="destination('account', 'public-edit')">编辑个人名片</NavLink>
-            <NavLink v-else class="btn" :to="destination('divination', 'tarot', { spread: 'single' })">先抽一张塔罗</NavLink></view
-          >
+          <text v-if="account.state.value" class="muted small">{{ defaultProfile ? '默认档案 · ' + defaultProfile.name + ' · ' + profileGender(defaultProfile) : profilesLoading ? '正在读取默认档案…' : '还未设置默认档案' }}</text>
+          <text v-else class="muted">{{ live ? '游客可回看当前会话的体验，登录后查看账号记录。' : '当前为本机体验，记录保存在这台设备。' }}</text>
         </view>
-      <view v-if="account.state.value" class="panel stack">
+        <NavLink v-if="account.state.value" class="btn" :to="destination('account', 'public-edit')">编辑公开资料</NavLink>
+        <NavLink v-else class="btn primary" :to="destination('login')">{{ live ? '登录或注册' : '体验登录' }}</NavLink>
+      </view>
+      <view v-if="account.state.value" class="panel stack account-reports">
+        <text class="panel-head">我的报告</text>
+        <template v-if="latestReport">
+          <text class="gold">{{ latestReport.title }}</text>
+          <text class="recent-report-copy">{{ latestReport.sections[0]?.content || latestReport.sourceMeta?.summary }}</text>
+          <view class="actions">
+            <NavLink class="btn primary" :to="destination('ai', 'report', { id: latestReport.id })">继续阅读</NavLink>
+            <NavLink class="link" :to="destination('ai', 'my-reports')">查看全部</NavLink>
+          </view>
+        </template>
+        <text v-else-if="reportsLoading" class="muted" role="status">正在读取最近报告…</text>
+        <template v-else>
+          <text class="muted">{{ reportsError ? '暂时无法读取最近报告。' : '你还没有报告。' }}</text>
+          <NavLink class="btn" :to="destination('ai', 'my-reports')">打开我的报告</NavLink>
+        </template>
+      </view>
+      <view v-if="account.state.value && draft" class="panel stack">
         <text class="panel-head">继续上次</text>
         <NavLink v-if="draft" class="btn primary" :to="draft.to">{{ draft.title }} · {{ draft.status }}</NavLink>
-        <NavLink v-else-if="lastReading" class="btn primary" :to="destination('account', 'result', { id: lastReading.id, from: 'mine' })">回看{{ lastReading.title }}</NavLink>
-        <NavLink v-else class="btn primary" :to="destination('divination', 'tarot', { spread: 'single' })">开始一次塔罗体验</NavLink>
+
         <view class="actions">
           <NavLink class="link" :to="destination('account', 'profiles')">{{ defaultProfile ? '默认档案 · ' + defaultProfile.name + ' · 性别：' + profileGender(defaultProfile) : profilesLoading ? '正在读取默认档案…' : '管理出生档案' }}</NavLink>
           <NavLink class="link" :to="destination('account', 'records')">查看体验记录</NavLink>
         </view>
       </view>
-      <view class="cols-3"
-        ><ToolCard
-          v-for="[title, description, glyph, to] in menu"
-          :key="title"
-          :title="title"
-          :description="description"
-          :glyph="glyph"
-          :to="to"
-        />
+      <view class="split">
+        <view v-for="(group, index) in [menu.slice(0, 4), menu.slice(4, 8), menu.slice(8)]" :key="index" class="panel stack account-links">
+          <text class="panel-head">{{ ['档案与体验', '收藏、日记与分享', '设置与帮助'][index] }}</text>
+          <NavLink v-for="[title, description, to] in group" :key="title" class="row-link account-link" :to="to">
+            <text>{{ title }}</text><text class="muted small">{{ description }}</text>
+          </NavLink>
+        </view>
+      </view>
+      <view class="cols-3">
         <ToolCard
           v-if="shopAccess.benefits"
           title="体验权益"
@@ -367,32 +459,53 @@ async function saveAccount() {
           title="珍宝阁"
           description="浏览样品、查看和收藏规格"
           glyph="✦"
-          :to="destination('commerce', 'shop')"
+          :to="destination('commerce', 'shop', { from: 'account' })"
         />
         <ToolCard
           v-if="demoAllowed(shopAccess)"
           title="内部商城演示"
           description="使用虚构地址演练结算与订单"
           glyph="▤"
-          :to="destination('commerce', 'demo')"
+          :to="destination('commerce', 'demo', { from: 'account' })"
+        />
+        <ToolCard
+          v-if="demoAllowed(shopAccess)"
+          title="模拟订单"
+          description="回看模拟订单状态和样例明细"
+          glyph="▤"
+          :to="destination('commerce', 'demo-orders', { from: 'account' })"
         />
       </view>
     </template>
     <template v-else-if="view === 'public-edit'">
       <view v-if="edit" class="panel stack account-form">
         <view class="panel stack account-preview">
+          <view class="account-art" aria-hidden="true"><SceneImage :scene="coverFor(edit.theme)" /></view>
           <AvatarPicker :appearance="appearance" :active="entering" />
           <text class="muted small">个人名片预览</text>
           <text class="panel-head">{{ edit.nickname.trim() || '尚未填写昵称' }}</text>
           <text v-if="edit.bio">{{ edit.bio }}</text>
           <NavLink v-if="defaultProfile" class="link" :to="destination('account', 'profile-edit', { id: defaultProfile.id })">默认档案 · {{ defaultProfile.name }} · 性别：{{ profileGender(defaultProfile) }} · 编辑档案</NavLink>
         </view>
-        <view
-          ><text class="field-label">昵称</text><input v-model="edit.nickname" class="field" maxlength="16"
-        /></view>
-        <view
-          ><text class="field-label">签名</text
-          ><textarea v-model="edit.bio" class="field area" maxlength="100" />
+        <button class="link" :aria-expanded="coverPicker" @tap="coverPicker = !coverPicker">选择名片封面 · {{ edit.theme }}</button>
+        <ScrollRegion v-if="coverPicker" axis="x" label="名片封面">
+          <view class="cover-rail">
+            <button v-for="cover in covers" :key="cover.name" class="cover-choice"
+              :aria-pressed="edit.theme === cover.name" @tap="edit.theme = cover.name">
+              <view class="cover-image"><SceneImage :scene="cover.scene" /></view>
+              <text>{{ cover.name }}{{ edit.theme === cover.name ? ' · 已选' : '' }}</text>
+            </button>
+          </view>
+        </ScrollRegion>
+        <view class="stack">
+          <view class="row"><text class="field-label">昵称</text><text class="muted small">{{ edit.nickname.length }} / 16</text></view>
+          <input v-model="edit.nickname" aria-label="昵称" class="field" maxlength="16" />
+          <text v-if="!edit.nickname.trim()" class="notice">请填写昵称。</text>
+        </view>
+        <view class="stack">
+          <view class="row"><text class="field-label">签名</text><text class="muted small">{{ edit.bio.length }} / 100</text></view>
+          <textarea v-model="edit.bio" aria-label="签名" class="field area" maxlength="100" />
+          <button v-if="edit.bio" class="link" @tap="edit.bio = ''">清空签名</button>
         </view>
         <button
           class="btn primary"
@@ -401,7 +514,8 @@ async function saveAccount() {
         >
           保存个人资料
         </button>
-        <NavLink v-if="live" class="link" :to="destination('social', 'profile-edit')">另行设置社区公开资料</NavLink>
+        <text v-if="live" class="muted small">这里预览账号名片；社区公开字段在社区主页的公开范围中管理。</text>
+        <NavLink v-if="live" class="link" :to="destination('social', 'profile-edit')">设置社区公开资料</NavLink>
       </view>
       <NavLink v-else class="btn primary" :to="destination('login', undefined, { nextView: 'public-edit' })"
         >先登录账号</NavLink
@@ -409,14 +523,14 @@ async function saveAccount() {
     </template>
     <template v-else-if="view === 'profiles'">
       <view v-if="profilesLoading && !managedProfiles.length" class="panel">正在读取档案…</view>
-      <view v-else-if="live && !account.state.value" class="panel stack">
+      <view v-else-if="live && !account.state.value" class="panel stack task-notice">
         <text>登录后可管理本人和他人的出生档案。</text>
         <NavLink class="btn primary" :to="destination('login', undefined, { nextView: 'profiles' })">登录</NavLink>
       </view>
       <view v-else class="panel stack">
         <view class="profile-list-head">
           <text class="muted">默认档案会在排盘和档案运势中自动带入。</text>
-          <NavLink class="btn primary" :to="destination('account', 'profile-edit')">新增出生档案</NavLink>
+          <NavLink class="btn primary" :to="destination('account', 'profile-edit', { profileOrigin: 'profiles' })">新增出生档案</NavLink>
         </view>
         <text v-if="profileError" class="error">{{ profileError }}</text>
         <text v-if="!managedProfiles.length && !profileError" class="muted">还没有出生档案。</text>
@@ -424,7 +538,7 @@ async function saveAccount() {
           <view class="profile-row">
             <NavLink class="profile-row-link" :to="destination('account', 'profile', { id: item.id })">
               <text class="profile-row-name">{{ item.name }}</text>
-              <text class="muted small">{{ item.relation }} · {{ profileGender(item) }} · {{ item.approximateTime ? '约 ' + item.approximateTime : item.time ? item.time.length > 5 ? '时刻到秒' : '时刻到分钟' : '时辰不详' }}</text>
+              <text class="muted small">{{ item.relation }} · {{ profileGender(item) }} · {{ profileTimeLabel(item) }}</text>
             </NavLink>
             <text v-if="item.id === defaultProfile?.id" class="profile-default">默认档案</text>
             <button class="link" :aria-expanded="actionsOpen === item.id" :aria-label="'档案操作 · ' + item.name"
@@ -435,7 +549,7 @@ async function saveAccount() {
               role="button" tabindex="0" :aria-label="'设为默认档案 · ' + item.name"
               @tap="chooseDefault(item.id)" @keydown.enter.prevent="chooseDefault(item.id)" @keydown.space.prevent="chooseDefault(item.id)"
             >{{ makingDefault === item.id ? '正在设置…' : '设为默认' }}</button>
-            <NavLink class="btn" :to="destination('account', 'profile-edit', { id: item.id })">编辑</NavLink>
+            <NavLink class="btn" :to="destination('account', 'profile-edit', { id: item.id, profileOrigin: 'profiles' })">编辑</NavLink>
             <button class="link" :disabled="profilePending" @tap="removeProfile(item)">删除档案</button>
           </view>
         </view>
@@ -449,6 +563,7 @@ async function saveAccount() {
         <text>出生日期 {{ birthDateLabel(entry) }}</text>
         <text>档案性别 · {{ profileGender(entry) }}</text>
         <text>出生时刻 {{ entry.approximateTime ? '约 ' + entry.approximateTime + ' · 排盘按日期读取' : entry.time ? entry.time + (entry.time.length > 5 ? ' · 精确到秒' : ' · 精确到分钟') : '时辰不详' }}</text>
+        <text class="muted">出生地 · {{ entry.city || (entry.latitude != null && entry.longitude != null ? entry.latitude + '° 纬，' + entry.longitude + '° 经' : '待补充') }}</text>
         <text class="muted">时区 · {{ birthTimezoneLabel(entry.timezone) }}</text>
         <view class="actions">
           <NavLink class="btn primary" :to="destination('charts', 'bazi', { id: entry.id })">看八字</NavLink>
@@ -458,7 +573,7 @@ async function saveAccount() {
           <button class="link" :aria-expanded="Boolean(actionsOpen)" @tap="actionsOpen = actionsOpen ? '' : entry.id">档案操作</button>
         </view>
         <view v-if="actionsOpen" class="actions">
-          <NavLink class="btn" :to="destination('account', 'profile-edit', { id: entry.id })">编辑</NavLink
+          <NavLink class="btn" :to="destination('account', 'profile-edit', { id: entry.id, profileOrigin: 'profile' })">编辑</NavLink
           ><button v-if="entry.id !== defaultProfile?.id" class="btn" :disabled="Boolean(makingDefault)"
             @tap="chooseDefault(entry.id)">设为默认</button>
           <button class="link" :disabled="profilePending" @tap="removeProfile(entry)">删除档案</button>
@@ -468,48 +583,54 @@ async function saveAccount() {
     </template>
     <template v-else-if="view === 'profile-edit'">
       <view v-if="profilesLoading && !entry" class="panel" role="status">正在读取档案…</view>
-      <view v-else-if="live && !account.state.value" class="panel stack">
+      <view v-else-if="live && !account.state.value" class="panel stack task-notice">
         <text>登录后可编辑出生档案。</text>
-        <NavLink class="btn primary" :to="destination('login', undefined, { ...profileReturnFields(query), nextView: 'profile-edit', id: query.id })" mode="redirect">登录</NavLink>
+        <NavLink class="btn primary" :to="destination('login', undefined, { ...profileReturnFields(query), nextView: 'profile-edit', id: query.id, profileOrigin: accountProfileOrigin(query)?.view })" mode="redirect">登录</NavLink>
         <button class="btn" @tap="cancelProfile">取消</button>
       </view>
-      <view v-else-if="query.id && !entry" class="panel stack">
+      <view v-else-if="query.id && !entry" class="panel stack task-notice">
         <text class="muted">{{ profileError || '这份档案已不可用。' }}</text>
         <button v-if="profileError" class="btn" @tap="loadProfiles">重试</button>
         <button class="btn" @tap="cancelProfile">返回</button>
       </view>
       <view v-else class="panel stack account-form">
+        <text v-if="taskLabel" class="gold small">{{ taskLabel }} · 保存后返回</text>
+        <text v-if="entry" class="muted small">正在编辑 {{ entry.name }} · {{ profileTimeLabel(entry) }}。修改用于今后的排盘，历史记录保留原快照。</text>
         <text class="notice">{{ birthPurpose(query.returnView, query.chapter) }}</text>
-        <view
-          ><text class="field-label">档案名称</text
-          ><input v-model="profile.name" class="field" maxlength="24" placeholder="例如自己、家人昵称"
-        /></view>
+        <view id="birth-name">
+          <text class="field-label">档案名称</text>
+          <input v-model="profile.name" class="field" maxlength="24" aria-label="档案名称" :adjust-position="false" :cursor-spacing="80"
+            :aria-invalid="issueField === 'name' && !!error" placeholder="例如自己、家人昵称" @input="issueField === 'name' && (error = '')" />
+          <text v-if="issueField === 'name' && error" class="error" role="alert">{{ error }}</text>
+        </view>
         <view v-if="moreBirth" class="cols-2"
           ><SelectField
             v-model="profile.relation"
             label="关系"
-            :options="options(['本人', '伴侣', '家人', '朋友', '其他'])" />
+            :options="relationshipOptions" />
           <SelectField
             v-model="profile.gender"
             label="性别（可选）"
             :options="options([...new Set(['暂不填写', '女', '男', '其他', profile.gender].filter(Boolean))])"
         /></view>
-        <view class="stack">
-          <text class="field-label">出生日期</text>
+        <view id="birth-date" class="stack">
+          <text v-if="moreBirth || calendar === 'lunar'" class="field-label">出生日期</text>
           <view v-if="moreBirth || calendar === 'lunar'" class="chips">
             <button class="chip" :class="{ selected: calendar === 'solar' }" :aria-pressed="calendar === 'solar'" @tap="useCalendar('solar')">公历</button>
             <button class="chip" :class="{ selected: calendar === 'lunar' }" :aria-pressed="calendar === 'lunar'" @tap="useCalendar('lunar')">农历</button>
           </view>
-          <DateField v-if="calendar === 'solar'" :model-value="profile.date" label="公历出生日期" start="1901-01-01" :end="dateKey()"
-            @update:model-value="profile.date = $event; profile.occurrence = ''" />
+          <BirthDateTimeField v-if="calendar === 'solar'" :model-value="profile.date" label="公历出生日期" start="1901-01-01" :end="dateKey()"
+            @update:model-value="profile.date = $event; profile.occurrence = ''; if (issueField === 'date') error = ''" />
           <LunarBirthField v-else :model-value="lunar" :last-year="maxBirthYear"
             @update:model-value="lunar = $event; profile.occurrence = ''; needsBirthOccurrence = false" />
+          <text v-if="calendar === 'lunar' && lunarIssue" class="error" role="alert">{{ lunarIssue }}</text>
+          <text v-else-if="issueField === 'date' && error" class="error" role="alert">{{ error }}</text>
         </view>
-        <view class="cols-2">
-          <DateField
+        <view id="birth-clock" class="cols-2">
+          <BirthDateTimeField
             :model-value="approximate ? profile.approximateTime || '' : profile.time.slice(0, 5)"
             @update:model-value="changeBirthTime"
-            :label="approximate ? '大约出生时间（仅作备注）' : '出生当地时刻（可选）'"
+            :label="approximate ? '大约出生时间（仅作备注）' : '出生时间（可选）'"
             mode="time"
           />
           <SelectField v-if="profile.time && (moreBirth || profile.time.length > 5)" v-model="birthSecond" label="出生秒数（可选）" :options="secondOptions" />
@@ -522,19 +643,15 @@ async function saveAccount() {
         <SelectField v-if="profile.time && (needsBirthOccurrence || profile.occurrence)" :model-value="profile.occurrence || ''"
           label="夏令时回拨（出生时刻出现两次时填写）" :options="clockOccurrences"
           @update:model-value="profile.occurrence = $event" />
-        <view class="profile-timezone">
-          <text class="field-label">时区</text>
-          <text>{{ birthTimezoneLabel(site.timezone) }}</text>
-        </view>
-        <ChartPlaceField v-if="moreBirth" label="出生地" :model-value="site" @update:model-value="changeSite" />
-        <text v-if="moreBirth" class="muted small">填写出生时所在的地方。宫位使用经纬度，地方时使用当地时区。</text>
-        <button class="link" :aria-expanded="moreBirth" @tap="moreBirth = !moreBirth">{{ moreBirth ? '收起出生选项' : '农历、秒数与其他选项' }}</button>
-        <text v-if="error" class="error" role="alert">{{ error }}</text>
-        <view class="actions">
-          <button class="btn primary" :disabled="profilePending" @tap="saveProfile">{{ profilePending ? '正在保存…' : '保存出生档案' }}</button>
+        <ChartPlaceField v-if="moreBirth" id="birth-place" label="出生地" :initially-open="query.profileField === 'place'" :model-value="site" @update:model-value="changeSite" />
+        <text v-if="moreBirth" class="muted small">新录入使用北京时间，出生地经纬度用于计算宫位和真太阳时。</text>
+        <button class="link" :aria-expanded="moreBirth" @tap="moreBirth = !moreBirth">{{ moreBirth ? '收起出生选项' : '关系、出生地与更多选项' }}</button>
+        <button v-if="entry && moreBirth" class="link" :disabled="profilePending" @tap="removeProfile(entry)">删除档案</button>
+        <ActionDock label="出生档案操作" form>
+          <text v-if="!issueField && error" class="error dock-message" role="alert">{{ error }}</text>
+          <button class="btn primary" :disabled="profilePending" :aria-disabled="profilePending" @tap="saveProfile">{{ profilePending ? '正在保存…' : '保存出生档案' }}</button>
           <button class="btn" :disabled="profilePending" @tap="cancelProfile">取消</button>
-          <button v-if="entry && moreBirth" class="link" :disabled="profilePending" @tap="removeProfile(entry)">删除档案</button>
-        </view>
+        </ActionDock>
       </view>
     </template>
     <template v-else-if="view === 'settings'">
@@ -594,10 +711,14 @@ async function saveAccount() {
           /></view>
         </view>
         <view class="panel stack">
-          <text class="panel-head">反馈与账户请求</text>
+          <text class="panel-head">帮助与账户请求</text>
+          <NavLink id="help-records" class="link" :to="destination('account', 'help', { topic: 'records' })"
+            @click="rememberHelp('help-records')" @tap="rememberHelp('help-records')">找回记录</NavLink>
+          <NavLink id="help-privacy" class="link" :to="destination('account', 'help', { topic: 'privacy' })"
+            @click="rememberHelp('help-privacy')" @tap="rememberHelp('help-privacy')">隐私与分享说明</NavLink>
           <view v-if="account.state.value" class="actions"
             ><button class="btn" @tap="logout">退出登录</button
-            ><button v-if="!live" class="btn" @tap="deactivate">注销体验账号</button></view
+            ><button v-if="!live" class="btn danger" @tap="deactivate">注销体验账号</button></view
           >
           <text v-if="account.state.value" class="muted small">退出仅结束当前设备的登录，已保存的内容可在重新登录后查看。</text>
           <NavLink class="link" :to="destination('account', 'support')">联系客服与使用反馈</NavLink>
@@ -606,20 +727,34 @@ async function saveAccount() {
         </view>
       </view>
     </template>
+    <AccountHelp v-else-if="view === 'help'" :topic="query.topic" />
     <FeedbackPanel v-else-if="view === 'support'" :resume="query.resume" :privacy="query.privacy === '1'" />
   </view>
 </template>
 <style scoped>
 .account-overview {
+  position:relative; isolation:isolate; overflow:hidden;
+  display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:12px;
   background: linear-gradient(122deg, #2c1936e8, #171020f3);
   border-color: #c69e666b;
   box-shadow: inset 0 1px #dfbd7b30;
 }
+.account-art { position:absolute; z-index:-1; inset:0 0 0 auto; width:min(100%, 660px); opacity:.68; }
+.account-art::after { position:absolute; inset:0; content:''; background:linear-gradient(90deg,#2c1936, #17102044); }
+.account-name { min-width:0; overflow-wrap:anywhere; gap:4px; }
+.recent-report-copy { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
+@media (max-width:360px) { .account-overview { grid-template-columns:auto minmax(0,1fr); } .account-overview > .btn { grid-column:2; justify-self:start; } }
 .account-form {
   max-width: 680px;
 }
 .account-seal { width: 48px; height: 48px; }
-.account-preview { background: #2c1d38; overflow-wrap: anywhere; }
+.account-preview { position: relative; isolation:isolate; overflow:hidden; background: #2c1d38; overflow-wrap:anywhere; }
+.account-links { min-width:0; }
+.account-link { display:grid; gap:4px; }
+.cover-rail { display:inline-flex; gap:10px; padding:3px 2px; white-space:nowrap; }
+.cover-choice { display:grid; gap:5px; width:124px; margin:0; border:1px solid var(--gilt-edge); border-radius:8px; overflow:hidden; color:var(--text); background:#2c1d38; }
+.cover-choice[aria-pressed="true"] { border-color:var(--gold); color:var(--gold); }
+.cover-image { display:block; position:relative; height:66px; background:linear-gradient(130deg,#44314c,#23152d); }
 .profile-list-head, .profile-row {
   display: flex;
   align-items: center;

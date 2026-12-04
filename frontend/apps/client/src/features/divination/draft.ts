@@ -14,7 +14,7 @@ export const divinationDrafts = accountStore<Partial<Record<DivinationKind, {
 }>>>('divination-drafts', {})
 
 export const tarotDraft = accountStore<{
-  drawId: string; spread: string; topic: string; question: string; choices?: [string, string]; started?: boolean
+  drawId: string; restartKey?: string; preset?: 'tarot-topic'; spread: string; topic: string; question: string; choices?: [string, string]; started?: boolean
   situation?: Situation
   criterion?: string
   localDeck?: Pick<DrawnCard, 'index' | 'reversed'>[]
@@ -71,7 +71,7 @@ export function continuableDrafts(day = dailyTarotDay.value) {
     const attempt = readingAttempts.state.value[kind]
     const to = kind === 'bazi-study' ? destination('charts', 'bazi', { resume: '1' })
       : kind === 'match-astro' ? destination('charts', 'match-astro', { resume: '1' })
-      : destination('divination', kind)
+      : destination('divination', kind, ['dice', 'book', 'dream'].includes(kind) ? { from: 'records', mode: 'drafts' } : {})
     const base = { kind, title: experienceNames[kind]!, to }
     if (attempt) {
       if (attempt.readingId || (kind === 'daily' && attempt.day !== day)) return []
@@ -96,7 +96,7 @@ export function continuableDrafts(day = dailyTarotDay.value) {
   })
   const quiz = personalityDraft.state.value
   const personality = quiz && !quiz.readingId ? [{
-    kind: 'mbti', title: experienceNames.mbti!, to: destination('divination', 'mbti'),
+    kind: 'mbti', title: experienceNames.mbti!, to: destination('divination', 'mbti', { resume: '1' }),
     status: '已答 ' + Object.keys(quiz.answers).length + '/' + quiz.order.length + ' 题',
     time: quiz.updatedAt, submitted: false,
   }] : []

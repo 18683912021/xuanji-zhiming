@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import FortuneIndex from './FortuneIndex.vue'
+import FortuneCulture from './FortuneCulture.vue'
+import SceneImage from '../../components/SceneImage.vue'
 import AppIcon from '../../components/AppIcon.vue'
 import DetailDialog from '../../components/DetailDialog.vue'
 import NavLink from '../../components/NavLink.vue'
@@ -21,7 +24,7 @@ import { displayDate } from '../../shared/storage'
 
 const { sign, personal, subject, chooseSign, togglePersonal } = useTodaySubject()
 const showSigns = ref(false)
-const { day: tarotDay, timezone: tarotTimezone, daily, record: dailyRecord, action: dailyAction,
+const { day: tarotDay, daily, record: dailyRecord, action: dailyAction,
   loading: tarotLoading, error: tarotError, reload: reloadTarot } = useDailyTarot()
 const day = computed(() => todayClock.value.day)
 const localDay = computed(() => calendarDay(day.value))
@@ -71,6 +74,7 @@ watch([() => identity.value?.id, todayActivation, eventRetry], ([owner], _old, o
 <template>
   <view class="stack today-overview">
     <view class="panel reading-panel stack today-theme">
+      <view class="today-art" aria-hidden="true"><SceneImage scene="today" priority /></view>
       <view class="today-date-copy">
         <text class="today-date-main">{{ displayDate(day) }} · {{ localDay.weekday }}</text>
       </view>
@@ -88,6 +92,8 @@ watch([() => identity.value?.id, todayActivation, eventRetry], ([owner], _old, o
         <text v-else-if="fortune?.availability === 'published'" class="gold small">今日编辑稿</text>
         <text v-else class="muted small">{{ fortuneFailed ? '暂用星座图鉴' : live ? '今日暂无稿 · 星座图鉴' : '星座图鉴' }}</text>
       </view>
+      <FortuneIndex v-if="personal && personalResult?.index" :index="personalResult.index" />
+      <FortuneCulture :items="personal ? personalResult?.cultural || {} : fortune?.cultural || {}" />
       <view class="actions today-subjects">
         <button class="btn today-switch" aria-haspopup="dialog" role="button" tabindex="0"
           @tap="showSigns = true" @keydown.enter.prevent="showSigns = true">选择星座</button>
@@ -112,7 +118,6 @@ watch([() => identity.value?.id, todayActivation, eventRetry], ([owner], _old, o
             <text class="muted small">{{ dailyRecord ? '当前显示 ' + displayDate(tarotDay) + ' 的日签缓存。' : '暂时无法读取日签。' }}</text>
             <button class="link" @tap="reloadTarot">重试读取</button>
           </view>
-          <text v-if="tarotTimezone !== todayClock.timezone" class="muted small">日签时区 {{ tarotTimezone }}</text>
           <view class="actions"><NavLink class="btn" :to="readingTarget">{{ dailyAction }}</NavLink></view>
         </ResultCardFrame>
       </view>
@@ -188,4 +193,9 @@ watch([() => identity.value?.id, todayActivation, eventRetry], ([owner], _old, o
 @media (max-width: 767px) {
   .overview-grid { grid-template-columns: minmax(0, 1fr); gap: 13px; }
 }
+
+.today-theme { position:relative; overflow:hidden; isolation:isolate; }
+.today-art { position:absolute; z-index:-1; inset:0 0 auto auto; height:120px; width:min(66%,670px); background:#23172d; }
+.today-art::after { position:absolute; inset:0; content:''; background:linear-gradient(90deg,#291c36,transparent 90%),linear-gradient(0deg,#291c36,transparent 72%); }
+@media (max-width:767px) { .today-art { height:108px; width:75%; } }
 </style>

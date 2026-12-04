@@ -1,3 +1,5 @@
+import { beijingDay } from '../../shared/beijingTime'
+import { parseDate } from '../../shared/storage'
 import { Solar } from 'lunar-typescript'
 
 export const groups = [
@@ -47,8 +49,9 @@ export const groups = [
   },
 ] as const
 
-export function currentTerm(date = new Date()) {
-  const solar = Solar.fromDate(date)
+export function currentTerm(value = beijingDay()) {
+  const date = parseDate(value)
+  const solar = Solar.fromYmd(date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate())
   const lunar = solar.getLunar()
   return {
     title: lunar.getJieQi() || lunar.getPrevJieQi(true).getName(),

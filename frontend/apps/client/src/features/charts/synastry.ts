@@ -1,26 +1,16 @@
+import { destination, type Query } from '../../shared/navigation'
+import type { AstroPlanet, NatalResult } from './astro'
 import type { PlaceSource } from './chartBirth'
 export type PairSlot = 'A' | 'B'
-export interface PairPlanet {
-  id: string; name: string; longitude: number | null; house: number | null
-  range?: { from: number; to: number; wraps_zero: boolean; signs: string[] }
-}
+export type PairPlanet = AstroPlanet
 export interface PairMember {
   slot: PairSlot
   id: string
+  natal_snapshot_id?: string
   name: string
   birth: { year: number; month: number; day: number; calendar: 'solar' | 'lunar'; timezone: string; birth_time?: string | null }
   location: { longitude: number; latitude: number; place: string; place_source?: PlaceSource } | null
-  chart: {
-    mode: 'timed' | 'date'
-    time_precision: string
-    timezone: string
-    house_system: string | null
-    cusps: number[]
-    planets: PairPlanet[]
-    utc: string | null
-    utc_start?: string
-    utc_end?: string
-  }
+  chart: NatalResult & { mode: 'timed' | 'date'; time_precision: string; timezone: string }
   missing_houses: string | null
 }
 export interface PairAspect {
@@ -56,6 +46,12 @@ export interface PairSettings {
   house: string
   orb: string
   extras: boolean
+}
+
+export function synastryDestination(first: string, source: Query = {}, snapshot?: string) {
+  return destination('charts', 'match-astro', {
+    ...source, from: 'natal-pair', id: first, natalA: snapshot, originNatal: snapshot, originFirst: first,
+  })
 }
 
 export const pairTopics = [

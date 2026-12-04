@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 defineOptions({ options: { virtualHost: true } })
 const props = defineProps<{ name?: string; glyph?: string }>()
@@ -46,12 +46,19 @@ let extension = '.webp'
 directory = '/static/mp-weixin/icons/'
 extension = '.png'
 // #endif
-const path = computed(() => {
-  const icon = props.name || glyphs[props.glyph || ''] || 'home'
-  return directory + (actions[icon] || icon) + extension
-})
+const icon = computed(() => props.name || glyphs[props.glyph || ''] || 'home')
+const path = computed(() => directory + (actions[icon.value] || icon.value) + extension)
+const failed = ref(false)
+watch(path, () => { failed.value = false })
+const marks: Record<string, string> = { home:'⌂', chart:'◎', explore:'◇', user:'人', menu:'☰', seal:'玄', today:'☼', note:'▤', settings:'⚙' }
+const fallback = computed(() => props.glyph || marks[icon.value] || '✦')
 </script>
 
 <template>
-  <image class="app-icon" :src="path" mode="aspectFit" aria-hidden="true" alt="" />
+  <text v-if="failed" class="app-icon icon-fallback" aria-hidden="true">{{ fallback }}</text>
+  <image v-else :key="path" class="app-icon" :src="path" mode="aspectFit" aria-hidden="true" alt="" @error="failed = true" />
 </template>
+
+<style scoped>
+.icon-fallback { display:inline-grid; place-items:center; color:var(--gold); line-height:1; font-family:var(--serif); }
+</style>

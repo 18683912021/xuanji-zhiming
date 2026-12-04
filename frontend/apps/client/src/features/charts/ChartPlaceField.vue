@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { api, apiMessage } from '../../shared/api'
-import { birthTimezoneLabel } from '../account/birth'
+import { BEIJING_TIME_ZONE } from '../account/birth'
 import { chartSite, placePrecision, type ChartSite } from './chartBirth'
 
-const props = withDefaults(defineProps<{ modelValue: ChartSite; label?: string; disabled?: boolean; initiallyOpen?: boolean }>(), {
+const props = withDefaults(defineProps<{ modelValue: ChartSite; label?: string; disabled?: boolean; initiallyOpen?: boolean; worldwide?: boolean }>(), {
   label: '出生地',
 })
 const emit = defineEmits<{ 'update:modelValue': [site: ChartSite] }>()
@@ -27,7 +27,7 @@ async function search() {
   searched.value = false
   results.value = []
   try {
-    const response = await api<{ version: string; items: City[] }>('/astro/places?q=' + encodeURIComponent(query.value.trim()))
+    const response = await api<{ version: string; items: City[] }>('/astro/places?domestic=' + !props.worldwide + '&q=' + encodeURIComponent(query.value.trim()))
     version.value = response.version
     results.value = response.items
     searched.value = true
@@ -47,7 +47,7 @@ function toggle() {
 function choose(city: City) {
   if (props.disabled) return
   emit('update:modelValue', {
-    place: city.name, timezone: city.timezone, longitude: String(city.longitude), latitude: String(city.latitude),
+    place: city.name, timezone: props.worldwide ? city.timezone : BEIJING_TIME_ZONE, longitude: String(city.longitude), latitude: String(city.latitude),
     reference: { source: 'geonames', precision: 'city', id: city.id, version: version.value },
   })
   open.value = false
@@ -61,7 +61,9 @@ function enterManual() {
 }
 function edit(field: 'place' | 'longitude' | 'latitude' | 'timezone', event: Event) {
   const value = (event as CustomEvent<{ value: string }>).detail?.value ?? (event.target as HTMLInputElement | null)?.value ?? ''
-  const site = { ...props.modelValue, [field]: value, reference: undefined }
+  const timezone = props.worldwide
+    ? (field === 'timezone' ? value.trim() : props.modelValue.timezone || BEIJING_TIME_ZONE) : BEIJING_TIME_ZONE
+  const site = { ...props.modelValue, [field]: value, timezone, reference: undefined }
   emit('update:modelValue', { ...site, reference: chartSite(site) ? { source: 'manual', precision: 'coordinates' } : undefined })
 }
 </script>
@@ -72,12 +74,12 @@ function edit(field: 'place' | 'longitude' | 'latitude' | 'timezone', event: Eve
       <text class="place-marker" aria-hidden="true">⌖</text>
       <view class="place-identity">
         <text class="field-label">{{ label }}</text>
-        <text v-if="point">{{ modelValue.place || '指定坐标' }} · {{ birthTimezoneLabel(modelValue.timezone) }}</text>
+        <text v-if="point">{{ modelValue.place || '指定坐标' }}</text>
         <text v-else class="muted">{{ modelValue.place ? modelValue.place + ' · 待确认坐标' : '待补充' }}</text>
       </view>
       <button class="link" :disabled="disabled" :aria-expanded="open" role="button" tabindex="0" @tap="toggle" @keydown.enter.prevent="toggle" @keydown.space.prevent="toggle">{{ open ? '收起' : point ? '更换' : '补' + label }}</button>
     </view>
-    <text v-if="point" class="muted small">{{ point.latitude }}° 纬 · {{ point.longitude }}° 经 · {{ placePrecision(modelValue.reference) }}<text v-if="modelValue.reference?.version"> · {{ modelValue.reference.version }}</text></text>
+    <text v-if="point" class="muted small">{{ point.latitude }}° 纬 · {{ point.longitude }}° 经 · {{ placePrecision(modelValue.reference) }}<text v-if="worldwide"> · {{ modelValue.timezone }}</text><text v-if="modelValue.reference?.version"> · {{ modelValue.reference.version }}</text></text>
     <view v-if="open" class="stack place-options">
       <view v-if="!manual" class="stack">
         <view class="place-search">
@@ -90,19 +92,19 @@ function edit(field: 'place' | 'longitude' | 'latitude' | 'timezone', event: Eve
         <view v-if="results.length" class="place-results">
           <button v-for="city in results" :key="city.id" class="place-option" :disabled="disabled" role="button" tabindex="0" @tap="choose(city)" @keydown.enter.prevent="choose(city)" @keydown.space.prevent="choose(city)">
             <text>{{ city.name }} · {{ city.country }}</text>
-            <text class="muted small">{{ city.english }} · {{ city.timezone }}</text>
+            <text class="muted small">{{ city.english }}</text>
           </button>
         </view>
-        <text v-if="results.length" class="muted small">GeoNames · {{ version }}。请选择与出生记录一致的城市与时区。</text>
+        <text v-if="results.length" class="muted small">GeoNames · {{ version }}</text>
       </view>
-      <button class="link" :disabled="disabled" role="button" tabindex="0" @tap="enterManual" @keydown.enter.prevent="enterManual">{{ manual ? '按城市选择' : '专家手填经纬度与时区' }}</button>
+      <button class="link" :disabled="disabled" role="button" tabindex="0" @tap="enterManual" @keydown.enter.prevent="enterManual">{{ manual ? '按城市选择' : '手填经纬度' }}</button>
       <view v-if="manual" class="stack">
-        <view><text class="field-label">地点名称（可选）</text><input class="field" :value="modelValue.place" maxlength="80" @input="edit('place', $event)" /></view>
+        <view><text class="field-label">地点名称（可选）</text><input class="field" :aria-label="label + '名称'" :value="modelValue.place" maxlength="80" @input="edit('place', $event)" /></view>
+        <view v-if="worldwide"><text class="field-label">当地时区</text><input class="field" :aria-label="label + '时区'" :value="modelValue.timezone" maxlength="64" placeholder="例如 Europe/London" @input="edit('timezone', $event)" /></view>
         <view class="cols-2">
           <view><text class="field-label">经度 · 东正西负</text><input class="field" :aria-label="label + '经度'" :value="modelValue.longitude" maxlength="16" placeholder="-74.00597" @input="edit('longitude', $event)" /></view>
           <view><text class="field-label">纬度 · 北正南负</text><input class="field" :aria-label="label + '纬度'" :value="modelValue.latitude" maxlength="16" placeholder="40.71427" @input="edit('latitude', $event)" /></view>
         </view>
-        <view><text class="field-label">地点时区（IANA）</text><input class="field" :aria-label="label + '时区'" :value="modelValue.timezone" maxlength="64" placeholder="America/New_York" @input="edit('timezone', $event)" /></view>
       </view>
     </view>
   </view>

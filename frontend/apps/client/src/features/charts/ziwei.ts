@@ -16,7 +16,7 @@ export interface ZiweiResult {
   version: string; profile_name?: string; lunar: string; palace_month: number; year_stem: string; year_branch: string
   lunar_parts?: { isLeap: boolean; lunarDay: number; lunarMonth: number; lunarYear: number }
   input: { date: string; effective_date: string; local_clock: string; utc: string; timezone: string; hour_index: number
-    hour_branch: string; chart_hour_index: number; gender: 'male' | 'female'; calendar: string; input_leap: boolean; input_date: string }
+    time_precision?: 'minute' | 'second'; hour_branch: string; chart_hour_index: number; gender: 'male' | 'female'; calendar: string; input_leap: boolean; input_date: string }
   rules: { school: string; day_boundary: string; leap_policy: string; year_start: string; age: string; clock: string }
   soul_palace: number; body_palace: number; soul_star: string; body_star: string; element: string
   decade_start_age: number; direction: string; palaces: ZiweiPalace[]; transformations: ZiweiTransformation[]; period: ZiweiPeriod

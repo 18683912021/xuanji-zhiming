@@ -23,6 +23,7 @@ from app.benefits.router import router as benefits_router
 from app.commerce import router as commerce_router
 from app.community.matching import router as matching_router
 from app.community.router import router as community_router
+from app.content_ops import router as content_router
 from app.core.config import Settings, get_settings
 from app.core.db import DbSession, create_database
 from app.core.errors import install_error_handling
@@ -99,6 +100,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         auth_router,
         avatar_router,
         commerce_router,
+        content_router,
         private,
         favorites_router,
         events_router,

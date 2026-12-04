@@ -5,6 +5,10 @@ import logging
 from pathlib import Path
 
 VERSION = "deep-1"
+def content_version(kind: str) -> str:
+    return "deep-2" if kind == "liuyao" else VERSION
+
+
 SITUATIONS = json.loads(Path(__file__).with_name("situation.json").read_text())
 READER_KINDS = {"tarot", "daily", "liuyao", "oracle", "dice", "book", "mbti", "bazi-study", "astro", "astro-transit", "match-astro", "advanced-astro", "ziwei"}
 logger = logging.getLogger(__name__)
@@ -61,7 +65,7 @@ class Document:
         refs = list(dict.fromkeys(ref for ref in refs if ref in self.facts))
         if refs and len(self.sections) < 3:
             self.sections.append(dict(id=key, title=title, meaning=meaning, scene=scene, action=action,
-                                      evidence_ids=refs, scope=self.scope, version=VERSION))
+                                      evidence_ids=refs, scope=self.scope, version=content_version(self.kind)))
 
     def saved_evidence(self):
         refs = []
@@ -104,7 +108,7 @@ def build_document(kind, result, request, snapshot, version, *, reading_id, cont
         part["scene"] = (part["scene"] + " " + extra).strip()
         doc.action += " " + applied[0][1]
     return dict(reading_id=reading_id, audience=audience, schema_version=1, snapshot_version=(snapshot or {}).get("schema_version"),
-                rules_version=version, content_version=VERSION, scope=doc.scope, summary=doc.summary,
+                rules_version=version, content_version=content_version(kind), scope=doc.scope, summary=doc.summary,
                 action=doc.action, sections=doc.sections, facts=list(doc.facts.values()), notice=doc.notice,
                 context=used, created_at=created_at, sources=(snapshot or {}).get("sources", []))
 

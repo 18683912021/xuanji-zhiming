@@ -49,7 +49,7 @@ export const tools: Tool[] = [
     glyph: '✧',
     to: destination('divination', 'tarot'),
     collection: 'tarot',
-    aliases: ['塔罗', '塔罗占卜', '抽牌'], keywords: '占卜 牌阵', needs: '问题可留空', action: '选牌阵', priority: 20,
+    aliases: ['塔罗', '塔罗占卜', '抽牌', '抽塔罗牌', '翻牌'], keywords: '占卜 牌阵', needs: '问题可留空', action: '选牌阵', priority: 20,
   },
   {
     title: '投六次钱起卦',
@@ -57,7 +57,7 @@ export const tools: Tool[] = [
     glyph: '䷀',
     to: destination('divination', 'liuyao'),
     collection: 'divination',
-    aliases: ['六爻', '六爻问事', '起卦'], keywords: '占卜 三钱 两难 决定', needs: '六次投币，也可手动录爻', action: '开始起卦', priority: 30,
+    aliases: ['六爻', '六爻问事', '起卦', '摇卦', '投铜钱'], keywords: '占卜 三钱 两难 决定', needs: '六次投币，也可手动录爻', action: '开始起卦', priority: 30,
   },
   {
     title: '抽一签看提示',
@@ -201,7 +201,7 @@ export const tools: Tool[] = [
     glyph: '⚄',
     to: destination('divination', 'dice'),
     collection: 'divination',
-    aliases: ['星座骰子', '星骰'], keywords: '占卜 行星 星座 宫位 选择', needs: '一次掷骰，问题可留空', action: '掷星骰', priority: 10,
+    aliases: ['星座骰子', '星骰', '占星骰子', '掷骰子'], keywords: '占卜 行星 星座 宫位 选择', needs: '一次掷骰，问题可留空', action: '掷星骰', priority: 10,
   },
   {
     title: '翻一页换个角度',
@@ -232,12 +232,26 @@ export const tools: Tool[] = [
     collection: 'self', aliases: ['私人许愿'], needs: '登录后可保存为私人记录', action: '开始写愿望',
   },
   {
+    title: '浏览愿望墙',
+    description: '读审核通过的匿名摘句，为别人送一个祝福。',
+    glyph: '✶',
+    to: destination('divination', 'wishes', { tab: 'wall' }),
+    collection: 'self', aliases: ['愿望墙', '公开愿望', '祈福'], action: '看愿望墙', priority: 12,
+  },
+  {
+    title: '浏览公开动态',
+    description: '阅读星友的公开分享。',
+    glyph: '◇',
+    to: destination('social', 'feed', { from: 'explore' }),
+    collection: 'connections', aliases: ['树洞', '公开动态', '社区动态'], action: '看动态', priority: 15,
+  },
+  {
     title: '写下梦',
     description: '记录梦境和醒来的感受',
     glyph: '☽',
     to: destination('divination', 'dream'),
     collection: 'self',
-    aliases: ['AI 解梦', '解梦'], needs: '梦境或醒来感受，可保存为私人记录', action: '开始记录', priority: 10,
+    aliases: ['AI 解梦', '解梦', '记梦', '梦境记录'], needs: '梦境或醒来感受，可保存为私人记录', action: '开始记录', priority: 10,
   },
   {
     title: '手相文化图鉴',

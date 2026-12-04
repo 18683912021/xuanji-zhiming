@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
 import AppIcon from '../../components/AppIcon.vue'
 import SelectField from '../../components/SelectField.vue'
 import AppSwitch from '../../components/AppSwitch.vue'
@@ -16,9 +16,9 @@ import { createReading, performReading, updateReading, type Reading } from '../.
 import { baziProfileLongitude, parseLongitude } from '../../features/charts/astro'
 import { baziBoundaryChoices, baziGender, calculateBazi, type BaziInput, type BaziReading } from '../../features/charts/bazi'
 import BaziBoard from '../../features/charts/BaziBoard.vue'
-import BaziPicker from './BaziPicker.vue'
+import ColumnPicker from '../../components/ColumnPicker.vue'
 
-const props = defineProps<{ profileId?: string; lateZiDefault: boolean; splitZiDefault: boolean; solarDefault: boolean }>()
+const props = defineProps<{ profileId?: string; initialSample?: boolean; lateZiDefault: boolean; splitZiDefault: boolean; solarDefault: boolean }>()
 const profileOverride = ref('')
 const sample = ref(false)
 const selected = computed(() => {
@@ -49,8 +49,8 @@ const input = computed<BaziInput | undefined>(() => {
     calendar: lunar ? 'lunar' : 'solar',
     date: lunar?.date || profile.date,
     leapMonth: Boolean(lunar?.leap),
-    time: profile.time,
-    timeUnknown: !profile.time,
+    time: profile.approximateTime ? '' : profile.time,
+    timeUnknown: !profile.time || Boolean(profile.approximateTime),
     timezone,
     occurrence: profile.occurrence,
     gender: baziGender(profile.gender) || baziGender(temporaryGender.value),
@@ -82,6 +82,7 @@ function showSample() {
   solarTime.value = false
   void calculate()
 }
+onMounted(() => { if (props.initialSample) showSample() })
 
 async function scrollToResult() {
   await nextTick()
@@ -98,7 +99,7 @@ async function calculate() {
   const city = profile.city.trim()
   const snapshot = [
     (birth.calendar === 'lunar' ? (birth.leapMonth ? '农历闰月 ' : '农历 ') : '') + birth.date,
-    birth.time || '时辰不详', city, birth.timezone,
+    profile.approximateTime ? '约 ' + profile.approximateTime + '（按日期）' : birth.time || '时辰不详', city, birth.timezone,
   ].filter(Boolean).join(' · ')
   pending.value = true
   error.value = ''
@@ -196,7 +197,7 @@ async function saveChart() {
           <view v-if="showSettings" class="settings-panel">
             <view class="settings-choice">
               <text class="field-label">子时口径</text>
-              <BaziPicker label="子时口径" :value="boundary" :display="boundaryLabel"
+              <ColumnPicker label="子时口径" :value="boundary" :display="boundaryLabel"
                 :options="baziBoundaryChoices" :disabled="busy" @update:model-value="boundary = $event" />
             </view>
             <view class="settings-line">

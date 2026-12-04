@@ -41,6 +41,8 @@ export interface PersonalityResult {
   pattern: string
   axes: (PersonalityAxis & { left_score: number; right_score: number; total: number; preference: string; near_midline: boolean })[]
   review: (PersonalityQuestion & { answer: Choice; award: string })[]
+  profileName?: string
+  profileRelation?: string
   candidates: string[]
 }
 
@@ -49,6 +51,7 @@ interface PersonalityDraft extends PersonalityInput {
   step: number
   phase: 'questions' | 'review' | 'result'
   updatedAt: string
+  profileId?: string
   readingId?: string
 }
 

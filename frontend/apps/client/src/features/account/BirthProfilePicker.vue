@@ -5,6 +5,7 @@ import AppIcon from '../../components/AppIcon.vue'
 import NavLink from '../../components/NavLink.vue'
 import { destination } from '../../shared/navigation'
 import { useReducedMotion } from '../../shared/reducedMotion'
+import { profileTimeLabel } from './birth'
 import type { BirthProfile } from './state'
 
 defineOptions({ options: { virtualHost: true } })
@@ -18,10 +19,12 @@ const props = withDefaults(defineProps<{
   showManage?: boolean
   disabled?: boolean
   compact?: boolean
+  paired?: boolean
+  allowAdd?: boolean
 }>(), { label: '当前档案', emptyLabel: '不关联档案', showManage: true })
-const emit = defineEmits<{ 'update:modelValue': [id: string] }>()
+const emit = defineEmits<{ 'update:modelValue': [id: string]; empty: []; add: [] }>()
 const selected = computed(() => props.items.find((item) => item.id === props.modelValue))
-const canChoose = computed(() => props.clearable || props.items.length > 1 || !selected.value)
+const canChoose = computed(() => props.allowAdd || props.clearable || props.items.length > 1 || !selected.value)
 const oneLine = computed(() => props.label === '当前档案')
 const nameCounts = computed(() => {
   const counts = new Map<string, number>()
@@ -37,12 +40,18 @@ function optionName(item: BirthProfile) {
 const opened = ref(false)
 const dialog = ref<InstanceType<typeof DetailDialog>>()
 let picked: string | undefined
+let adding = false
 const reducedMotion = useReducedMotion()
 
 function open() {
-  if (!props.disabled && canChoose.value) opened.value = true
+  if (props.disabled || !canChoose.value) return
+  if (props.allowAdd && !props.items.length) emit('add')
+  else if (props.paired && !props.items.length) emit('empty')
+  else opened.value = true
 }
 
+defineExpose({ open })
+function add() { adding = true; dialog.value?.dismiss() }
 function choose(id: string) {
   if (props.disabled) return
   picked = id
@@ -50,13 +59,14 @@ function choose(id: string) {
 }
 function close() {
   opened.value = false
-  if (picked !== undefined && picked !== props.modelValue) emit('update:modelValue', picked)
+  if (adding) { adding = false; emit('add') }
+  else if (picked !== undefined && picked !== props.modelValue) emit('update:modelValue', picked)
   picked = undefined
 }
 </script>
 
 <template>
-  <view v-if="items.length" class="profile-picker" :class="{ 'motion-off': reducedMotion, 'compact-picker': compact }">
+  <view v-if="items.length || paired || allowAdd" class="profile-picker" :class="{ 'motion-off': reducedMotion, 'compact-picker': compact, 'paired-picker': paired }">
     <view v-if="!canChoose && selected" class="profile-trigger">
       <view class="profile-emblem"><AppIcon name="user" /></view>
       <view class="profile-identity">
@@ -72,9 +82,9 @@ function close() {
       <view class="profile-emblem"><AppIcon name="user" /></view>
       <view class="profile-identity">
         <text v-if="!oneLine" class="profile-caption">{{ label }}</text>
-        <text class="profile-name">{{ oneLine && selected ? label + ' · ' : '' }}{{ selected?.name || (clearable ? emptyLabel : '请选择档案') }}</text>
+        <text class="profile-name">{{ oneLine && selected ? label + ' · ' : '' }}{{ selected?.name || (clearable ? emptyLabel : !items.length && allowAdd ? '添加档案' : '请选择档案') }}</text>
       </view>
-      <text v-if="selected?.isDefault" class="default-mark">默认档案</text>
+      <text v-if="selected?.isDefault || paired" class="default-mark" :class="{ 'default-space': paired && !selected?.isDefault }">{{ selected?.isDefault ? '默认档案' : '　' }}</text>
       <text class="pick-chevron" aria-hidden="true">⌄</text>
     </button>
 
@@ -89,15 +99,17 @@ function close() {
         </button>
         <button v-for="item in items" :key="item.id" class="pick-option"
           :class="{ 'is-selected': item.id === selected?.id }" role="button" tabindex="0"
-          :aria-label="optionName(item) + (item.isDefault ? '，默认档案' : (item.relation ? '，' + item.relation : ''))"
+          :aria-label="[optionName(item), item.relation, profileTimeLabel(item), item.isDefault ? '默认档案' : ''].filter(Boolean).join('，')"
           :aria-pressed="item.id === selected?.id"
           @tap="choose(item.id)" @keydown.enter.prevent="choose(item.id)" @keydown.space.prevent="choose(item.id)">
           <view class="option-emblem"><AppIcon name="user" /></view>
-          <text class="option-name">{{ optionName(item) }}</text>
+          <view class="profile-identity"><text class="option-name">{{ optionName(item) }}</text>
+            <text class="option-info">{{ item.relation }} · {{ profileTimeLabel(item) }} · {{ item.latitude != null && item.longitude != null ? '已有坐标' : '待补坐标' }}</text></view>
           <text v-if="item.isDefault" class="default-mark">默认档案</text>
-          <text v-else-if="item.relation" class="option-relation">{{ item.relation }}</text>
+
           <text v-if="item.id === selected?.id" class="option-state" aria-hidden="true">✓</text>
         </button>
+        <button v-if="allowAdd" class="btn" :disabled="disabled" @tap="add">新增出生档案</button>
       </view>
       <template v-if="showManage" #footer>
         <NavLink class="pick-manage" :to="destination('account', 'profiles')"
@@ -210,7 +222,11 @@ function close() {
 .option-emblem { width: 31px; }
 .option-emblem .app-icon { width: 19px; height: 19px; }
 .option-name { font-size: 17px; }
-.option-relation { color: var(--profile-muted); font-size: 12px; white-space: nowrap; }
+.option-info { color: var(--profile-muted); font-size: 12px; line-height: 1.4; }
 .option-state { grid-column: 4; color: var(--profile-gold); font-size: 18px; line-height: 1; }
 .pick-manage { min-height: 40px; display: inline-flex; align-items: center; color: var(--profile-gold); font-size: 13px; }
+ .paired-picker, .paired-picker .profile-trigger { width:100%; min-width:0; }
+.paired-picker .profile-trigger { min-height:88px; grid-template-rows:auto 18px; align-content:center; }
+.paired-picker .profile-name { white-space:normal; overflow-wrap:anywhere; }
+.paired-picker .default-space { visibility:hidden; }
 </style>

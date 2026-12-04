@@ -38,6 +38,8 @@ QUOTA_OUTCOMES = {
     "model_limit": "超出本轮分析范围", "model_unverified": "回答依据校验失败",
     "expired": "请求占用超时，额度已恢复", "report_polish_failed": "阅读提示未通过核对",
     "report_source_missing": "原始资料已移除", "report_not_found": "报告已删除",
+    "report_generation_failed": "报告生成失败，额度已释放", "report_reused": "已回读相同版本",
+    "report_timeout": "报告生成超时，额度已释放",
 }
 STAR_REASONS = {"checkin": "每日签到", "referral": "好友完成新账号注册"}
 
@@ -147,17 +149,21 @@ async def usage_history(
     rows = (await db.scalars(
         query.order_by(QuotaEntry.updated_at.desc(), QuotaEntry.id.desc()).limit(limit).offset(offset)
     )).all()
-    results = await delivered_results(db, account.id, [row.operation for row in rows if row.state == "consumed"])
+    results = await usage_targets(
+        db, account.id,
+        [row.operation for row in rows if row.operation.startswith("turn:") or row.state == "consumed"],
+    )
     return [{
         "id": row.id, "kind": row.kind, "day": row.day, "reason": QUOTA_REASONS[row.reason],
         "state": "released" if expired else row.state,
+        "outcome_code": "expired" if expired else row.outcome,
         "outcome": QUOTA_OUTCOMES.get("expired" if expired else row.outcome, "未消耗额度" if row.outcome else None),
         "accepted_at": row.accepted_at, "updated_at": row.lease_until if expired else row.updated_at,
         "result": results.get(row.operation),
     } for row in rows for expired in [row.state == "reserved" and row.lease_until <= now]]
 
 
-async def delivered_results(db: DbSession, owner: UUID, operations: list[str]) -> dict:
+async def usage_targets(db: DbSession, owner: UUID, operations: list[str]) -> dict:
     turns, reports, polishes = [], [], []
     for operation in operations:
         kind, _, key = operation.partition(":")

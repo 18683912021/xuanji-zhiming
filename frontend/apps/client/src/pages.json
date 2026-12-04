@@ -1,6 +1,7 @@
 {
   "pages": [
     { "path": "pages/home/index", "style": { "navigationBarTitleText": "玄机知命" } },
+    { "path": "pages/tabs/charts", "style": { "navigationBarTitleText": "命盘" } },
     { "path": "pages/explore/index", "style": { "navigationBarTitleText": "探索" } },
     // #ifndef MP-WEIXIN
     { "path": "pages/today/index", "style": { "navigationBarTitleText": "今日" } },
@@ -13,8 +14,18 @@
     { "path": "pages/social/index", "style": { "navigationBarTitleText": "关系与消息" } },
     { "path": "pages/commerce/index", "style": { "navigationBarTitleText": "权益与商城" } },
     // #endif
-    { "path": "pages/login/index", "style": { "navigationBarTitleText": "登录 · 玄机知命" } },
-    { "path": "pages/register/index", "style": { "navigationBarTitleText": "注册 · 玄机知命" } }
+    { "path": "pages/login/index", "style": {
+      "navigationBarTitleText": "登录 · 玄机知命"
+      // #ifdef MP-WEIXIN
+      ,"navigationStyle": "default"
+      // #endif
+    } },
+    { "path": "pages/register/index", "style": {
+      "navigationBarTitleText": "注册 · 玄机知命"
+      // #ifdef MP-WEIXIN
+      ,"navigationStyle": "default"
+      // #endif
+    } }
     // #ifndef MP-WEIXIN
     ,{ "path": "pages/security/index", "style": { "navigationBarTitleText": "账号安全 · 玄机知命" } }
     // #endif
@@ -28,7 +39,7 @@
   // #ifdef MP-WEIXIN
   "subPackages": [
     { "root": "pages/today", "pages": [{ "path": "index", "style": { "navigationBarTitleText": "今日" } }] },
-    { "root": "pages/security", "pages": [{ "path": "index", "style": { "navigationBarTitleText": "账号安全 · 玄机知命" } }] },
+    { "root": "pages/security", "pages": [{ "path": "index", "style": { "navigationBarTitleText": "账号安全 · 玄机知命", "navigationStyle": "default" } }] },
     { "root": "pages/charts", "pages": [{ "path": "index", "style": { "navigationBarTitleText": "命盘" } }] },
     { "root": "pages/divination", "pages": [{ "path": "index", "style": { "navigationBarTitleText": "占卜" } }] },
     { "root": "pages/social", "pages": [{ "path": "index", "style": { "navigationBarTitleText": "关系与消息" } }] },
@@ -41,9 +52,14 @@
     "backgroundColor": "#181124",
     "list": [
       { "pagePath": "pages/home/index", "text": "首页" },
+      // #ifndef XUANJI_LEGACY_TABS
+      { "pagePath": "pages/tabs/charts", "text": "命盘" },
+      // #endif
       { "pagePath": "pages/tabs/explore", "text": "探索" },
+      // #ifdef XUANJI_LEGACY_TABS
       { "pagePath": "pages/tabs/today", "text": "今日" },
       { "pagePath": "pages/tabs/ai", "text": "AI 对话" },
+      // #endif
       { "pagePath": "pages/tabs/account", "text": "我的" }
     ]
   },

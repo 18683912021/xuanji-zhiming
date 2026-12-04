@@ -15,7 +15,7 @@ from app.accounts.auth import Member
 from app.accounts.models import BirthProfile
 from app.core.db import DbSession
 from app.core.errors import ApiError
-from app.readings.bazi import TERM_ZONE, BirthInput, build_bazi
+from app.readings.bazi import BAZI_VERSION, TERM_ZONE, BirthInput, build_bazi
 from app.readings.bazi_study import (
     MAX_RELATION_MEMBERS,
     RELATION_VERSION,
@@ -84,12 +84,15 @@ def chart_for(birth_json, gender, precision, boundary, longitude):
             longitude=longitude,
         ),
         "birth_snapshot": birth.model_dump(mode="json"),
+        "pillar_rule_version": BAZI_VERSION,
         "birth_gender": gender,
     }
 
 
 def member_chart(identifier, name, birth, gender, precision, opts):
-    birth = BirthInput.model_validate(birth)
+    birth = BirthInput.from_saved(birth)
+    if precision in ("unknown", "approximate"):
+        birth = birth.model_copy(update={"birth_time": None, "fold": None})
     if precision is None:
         precision = "minute" if birth.birth_time and birth.birth_time.second == 0 else "second"
     chart = chart_for(
@@ -108,7 +111,7 @@ def example(opts: StudyInput):
         y, m, d = map(int, day.split("-"))
         members.append(
             member_chart(
-                key, name, dict(year=y, month=m, day=d, birth_time=clock), gender, "minute", opts
+                key, name, dict(year=y, month=m, day=d, birth_time=clock, timezone="Asia/Shanghai"), gender, "minute", opts
             )
         )
     return build_study(
@@ -141,6 +144,7 @@ async def study(
     }
     if opts.calculation_genders:
         source["calculation_genders"] = opts.calculation_genders
+    previous = None
     if key is not None:
         previous = await db.scalar(
             select(Reading).where(
@@ -148,7 +152,7 @@ async def study(
                 Reading.idempotency_key == key,
             )
         )
-        if previous is not None:
+        if previous is not None and (not opts.source_id or previous.request_data == source):
             return check_replay(previous, source)
     if opts.source_id:
         original = await owned_reading(db, account, opts.source_id)
@@ -158,6 +162,17 @@ async def study(
         if not set(opts.members) <= lookup.keys():
             raise ApiError(404, "profile_not_found", "成员不在这份历史快照中。")
         members = [lookup[k] for k in opts.members]
+        chart = members[0]["chart"]
+        source["boundary"] = (
+            "late" if chart["day_boundary"] == "local_23"
+            else "split" if chart.get("hour_stem_basis") == "split_zi" else "midnight"
+        )
+        source["longitudes"] = {
+            member["id"]: member["chart"]["longitude"]
+            for member in members if member["chart"].get("longitude") is not None
+        }
+        if previous is not None:
+            return check_replay(previous, source)
     else:
         try:
             ids = [UUID(k) for k in opts.members]
@@ -176,17 +191,19 @@ async def study(
             row = lookup[k]
             profile_gender = row.details.get("gender") or "暂不填写"
             gender = opts.calculation_genders.get(k) or {"男": "male", "女": "female"}.get(profile_gender)
+            approximate = row.details.get("approximate_time")
+            precision = "approximate" if approximate else row.details.get("time_precision")
             member = await run_in_threadpool(
-                member_chart, k, row.name, row.birth, gender, row.details.get("time_precision"), opts
+                member_chart, k, row.name, row.birth, gender, precision, opts
             )
+            member["profile_time_precision"] = precision or member["chart"]["time_precision"]
+            if approximate:
+                member["approximate_time"] = approximate
+            member["chart"] = {**member["chart"], "birth_city": row.details.get("city")}
             member["profile_gender"] = profile_gender
             member["gender_source"] = "this_reading" if k in opts.calculation_genders else "profile" if gender else "unspecified"
             if k in opts.longitudes and opts.longitudes[k] == row.details.get("longitude"):
-                member["chart"] = {
-                    **member["chart"],
-                    "birth_city": row.details.get("city"),
-                    "place_source": row.details.get("place_source"),
-                }
+                member["chart"]["place_source"] = row.details.get("place_source")
             members.append(member)
     now = datetime.now(TERM_ZONE).replace(tzinfo=None)
     # Include the active interval, rather than the request timestamp, in reusable snapshot keys.
@@ -207,12 +224,6 @@ async def study(
         if opts.chapter == "decade" and cycle is None:
             cycle = active
         source = {**source, "year": year, "cycle": cycle}
-        if opts.source_id:
-            source["boundary"] = (
-                "late" if chart["day_boundary"] == "local_23"
-                else "split" if chart.get("hour_stem_basis") == "split_zi" else "midnight"
-            )
-            source["longitudes"] = {}
     reads_current_stage = opts.chapter == "decade" or (opts.chapter == "annual" and year == current_year)
     data = [
         version,

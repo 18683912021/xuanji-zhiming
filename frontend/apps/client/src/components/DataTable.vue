@@ -1,9 +1,10 @@
 <script setup lang="ts">
-defineProps<{ headings: string[]; rows: (string | number)[][] }>()
+import ScrollRegion from './ScrollRegion.vue'
+defineProps<{ headings: string[]; rows: (string | number)[][]; label?: string }>()
 defineOptions({ options: { virtualHost: true } })
 </script>
 <template>
-  <scroll-view class="table-scroll" scroll-x>
+  <ScrollRegion axis="x" class="table-scroll" :label="label || headings.join('、')">
     <view class="table-row table-header"
       ><text v-for="(column, index) in headings" :key="index" class="table-cell gold">{{
         column
@@ -12,5 +13,5 @@ defineOptions({ options: { virtualHost: true } })
     <view v-for="(row, index) in rows" :key="index" class="table-row"
       ><text v-for="(cell, column) in row" :key="column" class="table-cell">{{ cell }}</text></view
     >
-  </scroll-view>
+  </ScrollRegion>
 </template>

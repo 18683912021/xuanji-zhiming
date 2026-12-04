@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import AppIcon from '../../components/AppIcon.vue'
 import AppSwitch from '../../components/AppSwitch.vue'
 import NavLink from '../../components/NavLink.vue'
@@ -11,8 +11,9 @@ import { ownCommunity, publicPreview, type OwnProfile } from '../../features/soc
 import { openRoom } from '../../features/social/remote'
 import { apiMessage, identity, live, restoreIdentity } from '../../shared/api'
 import { silkTexture } from '../../shared/artwork'
+import { restorePageViewport, usePageAnchor } from '../../shared/listViewport'
 import { confirmAction, destination, go, toast } from '../../shared/navigation'
-import { chooseMatch, getMatches, getMatchPreferences, putMatchPreferences, type MatchAction, type MatchCard, type MatchMode, type MatchPreferences } from './matching'
+import { chooseMatch, getMatches, getMatchPreferences, leaveMatching, putMatchPreferences, type MatchAction, type MatchCard, type MatchMode, type MatchPreferences } from './matching'
 import PublicProfileEditor from './PublicProfileEditor.vue'
 
 const props = defineProps<{ view:'matching' | 'birthday'; initialTab?: string; initialPeer?: string }>()
@@ -33,6 +34,11 @@ const pending = ref(false)
 const loading = ref(false)
 const loaded = ref(false)
 const more = ref(false)
+const appendFailed = ref(false)
+const scrollTo = usePageAnchor()
+let pageTop = 0
+let returnTop: number | undefined
+let routeAnchor = props.initialPeer || ''
 const error = ref('')
 const justMatched = ref<MatchCard>()
 let request = 0
@@ -56,6 +62,9 @@ watch(() => identity.value?.id, (value) => {
   ownProfile.value = undefined
   justMatched.value = undefined
   settingsOpen.value = false
+  pageTop = 0
+  returnTop = undefined
+  routeAnchor = props.initialPeer || ''
   tab.value = props.initialTab === 'saved' ? 'saved' : 'candidates'
   pending.value = false
   loaded.value = false
@@ -106,6 +115,7 @@ async function refresh() {
 async function loadCards(append = false, tag = ++request, shown = 0) {
   loading.value = true
   error.value = ''
+  appendFailed.value = false
   try {
     if (!preferences.value?.available || (tab.value === 'candidates' && !canBrowse.value)) {
       clearCards()
@@ -116,7 +126,7 @@ async function loadCards(append = false, tag = ++request, shown = 0) {
     let offset = all.length
     let next = false
     do {
-      const result = await getMatches(mode.value, tab.value === 'saved', offset)
+      const result = await getMatches(mode.value, tab.value === 'saved', offset, routeAnchor)
       if (tag !== request) return
       all.push(...result)
       offset += result.length
@@ -128,13 +138,27 @@ async function loadCards(append = false, tag = ++request, shown = 0) {
       justMatched.value = undefined
     }
     more.value = next
-  } catch (cause) { if (tag === request) { clearCards(); justMatched.value = undefined; error.value = apiMessage(cause) } }
+  } catch (cause) {
+    if (tag === request) {
+      if (!append) { clearCards(); justMatched.value = undefined }
+      appendFailed.value = append
+      error.value = apiMessage(cause)
+    }
+  }
   finally { if (tag === request) loading.value = false }
+
+  if (tag !== request || append || !routeAnchor || selected.value?.profile.id !== routeAnchor || returnTop !== undefined) return
+  await nextTick()
+  if (tag !== request) return
+  const selector = '#match-selected-' + routeAnchor
+  try { scrollTo(selector, 95) }
+  catch { /* The selected card is already rendered; keep it if native positioning is unavailable. */ }
 }
 
 function selectTab(value: typeof tab.value) {
   if (tab.value === value) return
   tab.value = value
+  routeAnchor = ''
   clearCards()
   void loadCards()
 }
@@ -176,6 +200,7 @@ function findBirthday() {
     '参与后，符合条件的真人参与者可看到你的公开生日月日及其他已公开字段，并可在心动匹配里看到你。只有互相喜欢并保持参与后，才能通过匹配发起私聊。',
     () => {
       tab.value = 'candidates'
+      routeAnchor = ''
       clearCards()
       void save(true, true, true)
     })
@@ -190,6 +215,44 @@ function pause() {
     () => save(false, Boolean(preferences.value?.birthday_enabled), true))
 }
 
+function exitMatching() {
+  confirmAction('退出真人匹配？', '候选卡将隐藏，双方已有的匹配许可会撤回。重新参与后，需要双方再次互相喜欢。', async () => {
+    const account = owner
+    if (pending.value) return
+    pending.value = true
+    error.value = ''
+    try {
+      const value = await leaveMatching()
+      if (account !== owner) return
+      adopt(value)
+      clearCards()
+      tab.value = 'candidates'
+      routeAnchor = ''
+      justMatched.value = undefined
+      settingsOpen.value = false
+      toast('已退出匹配并撤回匹配许可。')
+    } catch (cause) { if (account === owner) error.value = apiMessage(cause) }
+    finally { if (account === owner) pending.value = false }
+  })
+}
+
+function rememberPosition() {
+  returnTop = pageTop
+  // #ifdef H5
+  returnTop = window.scrollY
+  // #endif
+}
+async function resume() {
+  if (loading.value || pending.value) return
+  const top = returnTop
+  if (!loaded.value) return
+  await refresh()
+  if (top !== undefined && returnTop === top) {
+    returnTop = undefined
+    await restorePageViewport(top)
+  }
+}
+
 function decide(card: MatchCard, action: MatchAction) {
   const apply = async () => {
     if (!canChoose.value) return
@@ -202,6 +265,7 @@ function decide(card: MatchCard, action: MatchAction) {
       if (result.mutual) {
         justMatched.value = { ...card, mutual:true }
         tab.value = 'saved'
+        routeAnchor = ''
         selectedId.value = card.profile.id
       }
       if (action === 'withdraw' && justMatched.value?.profile.id === card.profile.id) justMatched.value = undefined
@@ -220,9 +284,9 @@ async function chat(card: MatchCard) {
   pending.value = true
   error.value = ''
   try {
-    const room = await openRoom({ peer_id:card.profile.id })
+    const room = await openRoom({ peer_id:card.profile.id, via: 'matching' })
     if (account !== owner) return
-    if (room.can_send) go(destination('social', 'chat', { id:room.id, from:props.view, matchTab:tab.value, matchPeer:card.profile.id }))
+    if (room.can_send) { rememberPosition(); void go(destination('social', 'chat', { id:room.id, from:props.view, matchTab:tab.value, matchPeer:card.profile.id })) }
     else error.value = '当前匹配已暂停，请刷新后查看。'
   } catch (cause) { if (account === owner) error.value = apiMessage(cause) }
   finally { if (account === owner) pending.value = false }
@@ -230,7 +294,7 @@ async function chat(card: MatchCard) {
 function label(card: MatchCard) { return card.profile.nickname || '观星人 · ' + card.profile.id.slice(-4) }
 
 onMounted(() => void refresh())
-defineExpose({ refresh })
+defineExpose({ refresh, resume, rememberPosition, rememberScroll: (top: number) => { pageTop = top } })
 </script>
 
 <template>
@@ -247,7 +311,7 @@ defineExpose({ refresh })
     </view>
     <view v-if="error" class="notice stack" role="alert">
       <text>{{ error }}</text>
-      <button class="link" :disabled="pending || loading" @tap="refresh">重新读取</button>
+      <button class="link" :disabled="pending || loading" @tap="appendFailed ? loadCards(true) : refresh()">重新读取</button>
     </view>
     <PublicProfileEditor v-if="setup" :key="setup.account_id" :original="setup" birthday-setup @saved="profileSaved" @cancel="setup = undefined" />
     <view v-else-if="member && preferences && !preferences.available" class="panel stack matching-panel">
@@ -317,6 +381,7 @@ defineExpose({ refresh })
             <button class="chip" :class="{selected:tab === 'saved'}" :disabled="pending" @tap="selectTab('saved')">我的心动</button>
           </view>
         </view>
+        <button v-if="tab === 'saved' && cards.length" class="link matching-exit" :disabled="pending" @tap="exitMatching">退出并撤回匹配许可</button>
         <view v-if="justMatched" class="panel stack matching-panel match-result">
           <text class="section-title">你和{{ label(justMatched) }}互相喜欢了</text>
           <view class="actions"><button class="btn primary" :disabled="!canChoose" @tap="chat(justMatched)">打开真人私聊</button>
@@ -332,9 +397,10 @@ defineExpose({ refresh })
             : '可以调整星座偏好，或稍后再看。' }}</text>
           <button v-if="tab === 'candidates' && canBrowse" class="link match-profile" :disabled="pending" @tap="refresh">重新查找</button>
           <button v-if="tab === 'candidates' && canBrowse && mode === 'discover'" class="link" @tap="settingsOpen = true">调整匹配偏好</button>
-          <NavLink v-if="tab === 'candidates'" class="link" :to="destination('social', 'feed')">浏览公开动态</NavLink>
+          <button v-if="preferences.enabled" class="link matching-exit" :disabled="pending" @tap="exitMatching">退出并撤回匹配许可</button>
+          <NavLink v-if="tab === 'candidates'" class="link" :to="destination('explore')">返回探索</NavLink>
         </view>
-        <view v-if="selected" class="matching-cards">
+        <view v-if="selected" :id="'match-selected-' + selected.profile.id" class="matching-cards">
           <view class="panel stack matching-panel match-list">
             <text class="muted small">显示 {{ cards.length }} 位{{ tab === 'candidates' ? '候选' : '' }}</text>
             <view class="match-list-scroll">
@@ -359,7 +425,7 @@ defineExpose({ refresh })
               <text v-if="selected.profile.birthday" class="muted">公历生日 {{ selected.profile.birthday }}</text>
               <text v-if="selected.profile.personality" class="muted">{{ selected.profile.personality }}</text></view>
             <text v-if="selected.profile.bio" class="matching-bio">{{ selected.profile.bio }}</text>
-            <NavLink v-if="!loading && !error" class="link match-profile" :to="destination('social','person',{ id:selected.profile.id, from:view, matchTab:tab, matchPeer:selected.profile.id })">看公开主页</NavLink>
+            <NavLink v-if="preferences.enabled && !loading && !error" class="link match-profile" :to="destination('social','person',{ id:selected.profile.id, from:view, matchTab:tab, matchPeer:selected.profile.id })" @tap="rememberPosition()" @click="rememberPosition()">看公开主页</NavLink>
             <view class="actions">
               <template v-if="tab === 'candidates'">
                 <button class="btn" :disabled="!canChoose" @tap="decide(selected,'skip')">跳过</button>
@@ -368,7 +434,7 @@ defineExpose({ refresh })
               <template v-else>
                 <button v-if="selected.mutual" class="btn primary" :disabled="!canChoose" @tap="chat(selected)">打开真人私聊</button>
                 <NavLink v-if="selected.mutual && canChoose" class="btn"
-                  :to="destination('social','invite',{ recipient:selected.profile.id, from:view, matchTab:tab })">发起授权合盘</NavLink>
+                  :to="destination('social','invite',{ recipient:selected.profile.id, from:view, matchTab:tab, matchPeer:selected.profile.id })">发起授权合盘</NavLink>
                 <button class="link" :disabled="!canChoose" @tap="decide(selected,'withdraw')">撤回喜欢</button>
               </template>
             </view>

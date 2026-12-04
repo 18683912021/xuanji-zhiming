@@ -116,9 +116,11 @@ class TurnOut(BaseModel):
     id: UUID
     client_message_id: UUID
     attempt_id: UUID
+    conversation_id: UUID
     question: str
     task: Task
     status: Literal["running", "complete", "failed", "stopped"]
+    reference_reading_id: UUID | None = None
     reply: Reply | None
     partial_text: str = ""
     last_seq: int = 0

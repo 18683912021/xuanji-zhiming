@@ -1,14 +1,34 @@
 <script setup lang="ts">
 import InterpretationPanel from '../../features/divination/InterpretationPanel.vue'
 import { studyInterpretation } from '../../features/charts/studyInterpretation'
-import { computed, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import StudyCard from './StudyCard.vue'
 import BaziPairColumns from '../../features/charts/BaziPairColumns.vue'
-import { pillarKeys, projectBazi } from '../../features/charts/bazi'
-import type { Insight, Pair, Study } from '../../features/charts/study'
+import { baziClockConvention, pillarKeys, projectBazi } from '../../features/charts/bazi'
+import { studyPrecision, type Insight, type Pair, type RelationPanel, type RelationPosition, type Study } from '../../features/charts/study'
 
-const props = defineProps<{ result: Study; original?: Study; readingId?: string; sample?: boolean; filter: string; detailed: boolean; direction?: string; inPair?: boolean }>()
-defineEmits<{ inspect: [Insight]; pair: [Pair]; member: [string]; filter: [string]; direction: [string] }>()
+const props = defineProps<{ result: Study; position: RelationPosition; original?: Study; readingId?: string; sample?: boolean; filter: string; detailed: boolean; direction?: string; inPair?: boolean }>()
+const emit = defineEmits<{ position: [RelationPanel, number?]; inspect: [Insight]; pair: [Pair]; member: [string]; filter: [string]; direction: [string] }>()
+const panels = [{ key: 'parameters', label: '比较参数' }, { key: 'compare', label: '四柱对照' }, { key: 'reading', label: '关系解读' }] as const
+const panel = ref<RelationPanel>(props.position.panel)
+const savedTops = { ...props.position.tops }
+const scrollTops = reactive<Partial<Record<RelationPanel, number>>>({})
+const visited = new Set<RelationPanel>()
+async function restorePanel(key: RelationPanel) {
+  if (visited.has(key)) return
+  visited.add(key)
+  await nextTick()
+  if (savedTops[key]) scrollTops[key] = savedTops[key]
+}
+onMounted(() => { void restorePanel(panel.value) })
+function showPanel(key: RelationPanel) {
+  panel.value = key
+  emit('position', key)
+  void restorePanel(key)
+}
+function scrolled(key: RelationPanel, top: number) {
+  if (panel.value === key) emit('position', key, top)
+}
 const morePatterns = ref(false)
 const group = computed(() => props.result.members.length > 2)
 const shown = computed(() => props.result.pairs.filter((p) => !props.filter || p.ids.includes(props.filter)))
@@ -33,24 +53,33 @@ const guide = computed(() => {
 <template>
   <view class="relations-result">
     <text class="overline">{{ result.scene }} · {{ result.members.length }} 人<text v-if="group"> · {{ result.pairs.length }} 组对照</text></text>
-    <text v-if="!inPair" class="rel-title">{{ group ? '整组关系' : result.members.map((m) => m.name).join(' 与 ') }}</text>
-    <InterpretationPanel v-if="guide" :document="guide" :label="group ? '看哪些配对支持这条观察' : '看这两个人可以怎样配合'" />
-    <view v-if="group" class="group-content">
-      <view class="relation-points">
-        <view v-for="item in morePatterns ? groupPatterns : groupPatterns.slice(0, 1)" :key="item.label" class="relation-point">
-          <view class="point-head"><text class="subhead">共同议题 · {{ item.label }}</text>
-            <button class="link" role="button" tabindex="0" :aria-label="'查看依据 · ' + item.label" @tap="$emit('inspect', item.insight)"
-              @keydown.enter.prevent="$emit('inspect', item.insight)">查看依据</button>
-          </view>
-          <text>{{ item.insight.text }}</text>
-        </view>
-        <text v-if="!groupPatterns.length" class="meta">已确认的柱位里没有重复出现的同类关系。下方 {{ result.pairs.length }} 组都可打开查看。</text>
-        <text><text class="gold">可以先试</text>　{{ result.group_action || groupPatterns[0]?.insight.advice || '找一件大家都参与过的事，请每个人说出最希望先确认的安排。' }}</text>
+    <view class="relation-heading" :class="{ 'keep-names': !inPair && !group }">
+      <text v-if="!inPair" class="rel-title">{{ group ? result.members.map(m => m.name).join('、') : result.members.map((m) => m.name).join(' 与 ') }}</text>
+      <view class="relation-panel-tabs" aria-label="合盘面板">
+        <button v-for="item in panels" :key="item.key" class="person-filter" :aria-pressed="panel === item.key"
+          :class="{active: panel === item.key}" @tap="showPanel(item.key)">{{ item.label }}</button>
       </view>
-      <button v-if="groupPatterns.length > 1" class="link" :aria-expanded="morePatterns" @tap="morePatterns = !morePatterns">{{ morePatterns ? '收起其他共性' : '展开其他共性' }}</button>
-      <view class="coverage" aria-label="参与者的柱位覆盖">
-        <text v-for="m in coverage" :key="m.id" class="name-tag">{{ m.name }} · {{ m.known }}/4 柱<text v-if="m.missing"> · {{ m.missing }}待定</text></text>
+    </view>
+    <scroll-view v-show="panel === 'parameters'" :scroll-top="scrollTops.parameters" @scroll="scrolled('parameters', $event.detail.scrollTop)" scroll-y class="relation-scroll param-scroll" aria-label="比较参数">
+      <view class="panel-contents"><view v-for="m in result.members" :key="m.id" class="relation-point">
+        <text class="subhead">{{ m.name }}</text><text>{{ m.chart.solar_date }} · {{ studyPrecision(m) }}</text>
+        <text>{{ m.chart.birth_snapshot?.birth_time || '按日期取可定柱' }} · {{ m.chart.timezone }}</text>
+        <text>{{ baziClockConvention(m.chart.day_boundary === 'local_23', m.chart.hour_stem_basis === 'split_zi') }}</text>
+        <text>{{ m.chart.clock_basis === 'apparent_solar' ? '近似真太阳时 · 经度 ' + m.chart.longitude + '°' : '出生地民用时间' }}</text>
       </view>
+    <view :id="inPair ? 'pair-relation-members' : 'relation-members'" class="member-links"
+      ><text class="meta">查看个人命盘</text
+      ><view class="pills"
+        ><button v-for="m in result.members" :key="m.id" class="open-member" role="button" tabindex="0" aria-haspopup="dialog" @tap="$emit('member', m.id)"
+          @keydown.enter.prevent="$emit('member', m.id)">
+          {{ m.name }}的原盘
+        </button></view
+      ></view
+    >
+      </view>
+    </scroll-view>
+    <scroll-view v-show="panel === 'compare'" :scroll-top="scrollTops.compare" @scroll="scrolled('compare', $event.detail.scrollTop)" scroll-y class="relation-scroll compare-scroll" aria-label="四柱对照">
+      <view class="panel-contents"><template v-if="group">
       <text class="subhead">查看具体搭配</text>
       <view class="pills">
         <button class="person-filter" :class="{ active: !filter }" :aria-pressed="!filter" @tap="$emit('filter', '')">
@@ -75,6 +104,31 @@ const guide = computed(() => {
             <text v-if="p.partial" class="pair-facts">有柱位待定</text></view
           ><text class="pair-action">{{ p.priority ? '关注' + p.priority.slice(2) + ' · ' : '' }}查看对照</text>
         </button>
+      </view>
+      </template>
+      <template v-else><BaziPairColumns v-if="boards[0] && boards[1]" :first="boards[0]" :second="boards[1]" />
+        <view class="coverage"><text v-for="m in coverage" :key="m.id" class="name-tag">{{ m.name }} · {{ m.known }}/4 柱</text></view>
+        <button v-for="m in result.members" :key="m.id" class="open-member link" @tap="$emit('member', m.id)">查看{{ m.name }}的原盘</button>
+      </template></view>
+    </scroll-view>
+    <scroll-view v-show="panel === 'reading'" :scroll-top="scrollTops.reading" @scroll="scrolled('reading', $event.detail.scrollTop)" scroll-y class="relation-scroll reading-scroll" aria-label="关系解读">
+      <view class="panel-contents">
+    <InterpretationPanel v-if="guide" :document="guide" :label="group ? '看哪些配对支持这条观察' : '看这两个人可以怎样配合'" />
+    <view v-if="group" class="group-content">
+      <view class="relation-points">
+        <view v-for="item in morePatterns ? groupPatterns : groupPatterns.slice(0, 1)" :key="item.label" class="relation-point">
+          <view class="point-head"><text class="subhead">共同议题 · {{ item.label }}</text>
+            <button class="link" role="button" tabindex="0" :aria-label="'查看依据 · ' + item.label" @tap="$emit('inspect', item.insight)"
+              @keydown.enter.prevent="$emit('inspect', item.insight)">查看依据</button>
+          </view>
+          <text>{{ item.insight.text }}</text>
+        </view>
+        <text v-if="!groupPatterns.length" class="meta">已确认的柱位里没有重复出现的同类关系。下方 {{ result.pairs.length }} 组都可打开查看。</text>
+        <text><text class="gold">可以先试</text>　{{ result.group_action || groupPatterns[0]?.insight.advice || '找一件大家都参与过的事，请每个人说出最希望先确认的安排。' }}</text>
+      </view>
+      <button v-if="groupPatterns.length > 1" class="link" :aria-expanded="morePatterns" @tap="morePatterns = !morePatterns">{{ morePatterns ? '收起其他共性' : '展开其他共性' }}</button>
+      <view class="coverage" aria-label="参与者的柱位覆盖">
+        <text v-for="m in coverage" :key="m.id" class="name-tag">{{ m.name }} · {{ m.known }}/4 柱<text v-if="m.missing"> · {{ m.missing }}待定</text></text>
       </view>
     </view>
     <template v-else>
@@ -111,21 +165,21 @@ const guide = computed(() => {
         />
       </template>
       <text v-else class="meta">双方日干确定后可查看两个方向的十神。</text>
-      <BaziPairColumns v-if="(detailed || inPair) && boards[0] && boards[1]" :first="boards[0]" :second="boards[1]" />
       <StudyCard v-if="overview.length && (detailed || inPair) && common[0]" :insight="common[0]" @inspect="$emit('inspect', $event)" />
     </template>
-    <view :id="inPair ? 'pair-relation-members' : 'relation-members'" class="member-links"
-      ><text class="meta">查看个人命盘</text
-      ><view class="pills"
-        ><button v-for="m in result.members" :key="m.id" class="open-member" role="button" tabindex="0" aria-haspopup="dialog" @tap="$emit('member', m.id)"
-          @keydown.enter.prevent="$emit('member', m.id)">
-          {{ m.name }}的原盘
-        </button></view
-      ></view
-    >
+    </view></scroll-view>
   </view>
 </template>
 <style scoped>
+.relation-heading { display:grid; gap:8px; }
+.relation-heading.keep-names { position:sticky; top:var(--shell-header-height, 0px); z-index:2; padding-block:4px; background:var(--curtain); }
+.relation-panel-tabs { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px; }
+.relation-panel-tabs button { margin:0; min-height:44px; font-size:14px; padding:5px 2px; background:var(--reading-contrast); color:var(--mist); }
+.relation-panel-tabs .active { color:var(--gold); border:1px solid var(--gilt-edge); }
+.relation-scroll { width:100%; height:clamp(200px,42vh,440px); min-width:0; }
+.panel-contents { display:grid; gap:14px; padding:2px 6px 8px; }
+.param-scroll .relation-point { display:grid; gap:6px; padding-bottom:12px; border-bottom:1px solid var(--line); }
+
 .relations-result,
 .group-content,
 .pair-list,
@@ -150,6 +204,7 @@ const guide = computed(() => {
   color: #ffecd2;
   font-family: serif;
   text-shadow: 0 3px 12px #160c1c;
+  overflow-wrap:anywhere;
 }
 .pills {
   display: flex;
@@ -158,6 +213,8 @@ const guide = computed(() => {
 }
 .pills button,
 .open-pair {
+  min-width:0;
+  overflow-wrap:anywhere;
   background: rgba(39, 25, 47, 0.33);
   border: 1px solid #a68a5c4d;
   color: #ddd0e0;
@@ -178,7 +235,7 @@ const guide = computed(() => {
 .relation-point { display: grid; gap: 4px; }
 .point-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 8px; }
 .point-head .subhead { margin: 0; font-size: 1.05em; }
-.point-head .link { min-height: 36px; }
+.point-head .link { min-height:44px; }
 .open-pair {
   display: flex;
   width: 100%;

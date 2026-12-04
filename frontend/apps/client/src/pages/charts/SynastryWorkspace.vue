@@ -11,34 +11,39 @@ import BirthProfilePicker from '../../features/account/BirthProfilePicker.vue'
 import ProfileRequired from '../../features/account/ProfileRequired.vue'
 import ChartBirthFields from '../../features/charts/ChartBirthFields.vue'
 import { chartBirth, chartBirthInput, chartSite, siteFromPayload, type ChartBirth, type PlaceSource } from '../../features/charts/chartBirth'
-import { openChartProfileEditor } from '../../features/account/profileFlow'
+import { natalDestination } from '../../features/charts/natal'
+import { openChartProfileEditor, syncProfileLocation } from '../../features/account/profileFlow'
 import { defaultProfile, refreshBirthProfiles, savedProfiles } from '../../features/account/state'
 import { degreeText } from '../../features/charts/astro'
-import { houseLabels, pairTopics, type PairAspect, type PairMember, type PairOverlay, type PairPlanet, type PairSettings, type PairSlot } from '../../features/charts/synastry'
+import { houseLabels, pairTopics, type PairAspect, type PairOverlay, type PairPlanet, type PairSettings, type PairSlot } from '../../features/charts/synastry'
 import { prepareAttempt, readingAttempts, submitAttempt } from '../../features/divination/readingAttempts'
 import { fetchReading, updateReading, type Reading } from '../../features/divination/records'
 import { accountStore, apiMessage, identity, live, restoreIdentity } from '../../shared/api'
 import { destination, type Query } from '../../shared/navigation'
-import ChartWheel from './ChartWheel.vue'
+import AstroWheel from './AstroWheel.vue'
 import AstroTermNotes from './AstroTermNotes.vue'
 import { aspectReading, planetSubjects } from './astroKnowledge'
 
 type Perspective = 'both' | PairSlot
 type Filter = 'all' | 'common' | 'difference'
-type MemberInput = ReturnType<typeof chartBirthInput> & {
-  profile_id: string; place: string; longitude?: number; latitude?: number; place_source?: PlaceSource
+type MemberInput = Partial<ReturnType<typeof chartBirthInput>> & {
+  profile_id: string; natal_snapshot_id?: string; place?: string; longitude?: number; latitude?: number; place_source?: PlaceSource
 }
 type PairInput = {
-  first: MemberInput; second: MemberInput; topic: string; zodiac: string; house_system: string; orb: number; extras: boolean
+  first: MemberInput; second: MemberInput; topic: string; zodiac: string; house_system: string; orb: number; extras: boolean; node_type?: 'true' | 'mean'
 }
 const props = defineProps<{ query: Query; settings: PairSettings }>()
 const archive = props.query.snapshot
 const selection = reactive({ A: props.query.id || '', B: props.query.second || '' })
+const snapshots = reactive<Record<PairSlot, string>>({ A: props.query.natalA || '', B: props.query.natalB || '' })
+const sourceCharts = reactive<Partial<Record<PairSlot, Reading>>>({})
+const node = ref<'true' | 'mean'>(props.query.node === 'mean' ? 'mean' : 'true')
 const drafts = reactive<Record<PairSlot, ChartBirth>>({ A: chartBirth(), B: chartBirth() })
 const locks = accountStore<Record<string, { perspective: Perspective; filter: Filter }>>('synastry-display', {})
 const perspective = ref<Perspective>('both')
 const filter = ref<Filter>('all')
 const mobileWheel = ref(false)
+const labelMode = ref<'glyph' | 'name'>('glyph')
 const tuning = ref(false)
 const topic = ref(pairTopics.some(item => item.value === props.query.topic) ? props.query.topic! : 'relationship')
 const zodiac = ref(props.query.zodiac === 'sidereal' || (!props.query.zodiac && props.settings.zodiac === '恒星黄道') ? 'sidereal' : 'tropical')
@@ -64,8 +69,6 @@ const other = (slot: PairSlot): PairSlot => slot === 'A' ? 'B' : 'A'
 const profile = (slot: PairSlot) => options(slot).find(item => item.id === selection[slot])
 const member = (slot: PairSlot) => result.value!.members[slot === 'A' ? 0 : 1]
 const planet = (slot: PairSlot, id: string) => member(slot).chart.planets.find(item => item.id === id)!
-const points = (item: PairMember) => item.chart.planets.flatMap(body => body.longitude == null ? []
-  : [{ planet: body.name, degree: body.longitude }])
 const aspectGroup = (angle: number) => [0, 60, 120].includes(angle) ? 'common' : 'difference'
 const leadAspect = computed(() => result.value?.aspects[0])
 const conversation = computed(() => {
@@ -83,9 +86,15 @@ const highlights = computed(() => ({
 }))
 const shownAspects = computed(() => result.value?.aspects.filter(item => filter.value === 'all' || aspectGroup(item.angle) === filter.value) || [])
 const receiver = computed(() => result.value && perspective.value !== 'both' ? member(perspective.value) : undefined)
+const wheelMember = computed(() => {
+  if (receiver.value) return receiver.value
+  const pair = result.value?.members
+  return pair?.[0].chart.mode === 'date' ? pair[1] : pair?.[0]
+})
+const doubleWheel = computed(() => !receiver.value && result.value?.members.every(item => item.chart.mode === 'timed'))
 const shownOverlays = computed(() => result.value?.overlays.filter(item => item.to === perspective.value) || [])
 const form = computed(() => JSON.stringify([
-  ...slots.map(slot => [selection[slot], drafts[slot]]), topic.value, zodiac.value, house.value, orb.value, extras.value,
+  ...slots.map(slot => [selection[slot], snapshots[slot], drafts[slot]]), topic.value, zodiac.value, house.value, orb.value, extras.value, node.value,
 ]))
 const changed = computed(() => !archive && reading.value && form.value !== calculatedInput.value)
 const hasOwnedProfiles = computed(() => live && Boolean(identity.value && !identity.value.is_guest))
@@ -98,20 +107,45 @@ const newPair = computed(() => {
     extras: snapshot.settings.extras ? '1' : '0',
   })
 })
-const compositeTarget = computed(() => destination('charts', 'advanced', {
-  method: 'composite', id: selection.A, second: selection.B, zodiac: zodiac.value, house: house.value,
-  orb: orb.value, extras: extras.value ? '1' : '0',
-}))
+const compositeTarget = computed(() => {
+  const data = result.value!
+  return destination('charts', 'advanced', {
+    method: 'composite', id: data.members[0].id, second: data.members[1].id, zodiac: data.settings.zodiac,
+    house: data.settings.house_system, orb: String(data.settings.orb), extras: data.settings.extras ? '1' : '0', node: data.settings.node_type,
+    basis: reading.value?.id, from: 'advanced-pair',
+  })
+})
+function pairTarget() {
+  return destination('charts', props.query.view === 'match' ? 'match' : 'match-astro', {
+    ...props.query, id: selection.A || undefined, second: selection.B || undefined,
+    natalA: snapshots.A || undefined, natalB: snapshots.B || undefined,
+    topic: topic.value, zodiac: zodiac.value, house: house.value, orb: orb.value, extras: extras.value ? '1' : '0', node: node.value,
+  })
+}
 
 function select(slot: PairSlot, id: string) {
   selection[slot] = id
+  snapshots[slot] = ''
+  sourceCharts[slot] = undefined
   drafts[slot] = chartBirth(profile(slot))
+  syncProfileLocation(pairTarget())
 }
 
-function edit(slot: PairSlot) {
-  void openChartProfileEditor(destination('charts', 'match-astro', {
-    id: selection.A, second: selection.B, topic: topic.value, zodiac: zodiac.value, house: house.value, orb: orb.value, extras: extras.value ? '1' : '0',
-  }), slot === 'A' ? 'first' : 'second', id => select(slot, id))
+function edit(slot: PairSlot, field?: 'clock' | 'place') {
+  void openChartProfileEditor(pairTarget(), slot === 'A' ? 'first' : 'second', id => select(slot, id),
+    field ? selection[slot] : undefined, undefined, { field })
+}
+
+async function loadSnapshot(slot: PairSlot) {
+  const id = snapshots[slot]
+  if (!id) return
+  const record = await fetchReading(id)
+  if (snapshots[slot] === id && record?.natal && record.snapshot?.configuration.profile_id === selection[slot]) sourceCharts[slot] = record
+}
+function sourceBirth(slot: PairSlot) {
+  const chart = sourceCharts[slot]?.natal
+  return chart ? [chart.local_time?.replace('T', ' ') || chart.local_date, chart.place].filter(Boolean).join(' · ')
+    : '此快照无法使用，可改用当前档案。'
 }
 
 function swap() {
@@ -122,15 +156,23 @@ function swap() {
   selection.B = A
   drafts.A = drafts.B
   drafts.B = first
+  const snapshotA = snapshots.A
+  snapshots.A = snapshots.B
+  snapshots.B = snapshotA
+  const sourceA = sourceCharts.A
+  sourceCharts.A = sourceCharts.B
+  sourceCharts.B = sourceA
+  syncProfileLocation(pairTarget())
 }
 
 function memberInput(slot: PairSlot): MemberInput | undefined {
   const item = profile(slot)
   if (!item) return
+  if (snapshots[slot]) return { profile_id: item.id, natal_snapshot_id: snapshots[slot] }
   const draft = drafts[slot]
   const site = chartSite(draft.site)
   if (!site && (draft.site.longitude.trim() || draft.site.latitude.trim() || draft.site.reference)) {
-    error.value = '请同时填写 ' + slot + ' 的有效经纬度和时区，或清空坐标，仅比较星体。'
+    error.value = '请同时填写 ' + slot + ' 的有效经纬度，或清空坐标，仅比较星体。'
     return
   }
   return { profile_id: item.id, ...chartBirthInput(item, draft), ...site, place: draft.site.place.trim() }
@@ -149,6 +191,7 @@ function show(record: Reading) {
 function restoreForm(input: PairInput) {
   for (const [slot, item] of [['A', input.first], ['B', input.second]] as const) {
     selection[slot] = item.profile_id
+    snapshots[slot] = item.natal_snapshot_id || ''
     const current = chartBirth(profile(slot))
     const birth = item.birth
     drafts[slot] = {
@@ -161,6 +204,7 @@ function restoreForm(input: PairInput) {
   house.value = input.house_system
   orb.value = String(input.orb)
   extras.value = input.extras
+  node.value = input.node_type || 'true'
 }
 
 async function initialize() {
@@ -179,13 +223,14 @@ async function initialize() {
     if (!props.query.id) selection.A = defaultProfile.value?.id || savedProfiles.value[0]?.id || ''
     if (!props.query.second && options('B').length === 1) selection.B = options('B')[0]!.id
     if (selection.A && selection.A === selection.B) selection.B = ''
-    slots.forEach(slot => select(slot, selection[slot]))
+    slots.forEach(slot => { drafts[slot] = chartBirth(profile(slot)) })
     const attempt = props.query.resume === '1' ? readingAttempts.state.value['match-astro'] : undefined
     const owner = identity.value?.id
     if (attempt && owner) {
       restoreForm(attempt.payload as PairInput)
       show(await submitAttempt('match-astro', attempt, owner))
     }
+    await Promise.all(slots.map(loadSnapshot))
   } catch (cause) { error.value = apiMessage(cause) }
   finally { loading.value = false }
 }
@@ -202,7 +247,7 @@ async function compare() {
     error.value = '相位容许度需要在 1° 至 10° 之间。'
     return
   }
-  const payload: PairInput = { first, second, zodiac: zodiac.value, house_system: house.value, orb: limit, extras: extras.value, topic: topic.value }
+  const payload: PairInput = { first, second, zodiac: zodiac.value, house_system: house.value, orb: limit, extras: extras.value, topic: topic.value, node_type: node.value }
   pending.value = true
   const requested = form.value
   try {
@@ -244,6 +289,16 @@ function rangeLabel([from, to]: readonly number[], circular = false) {
 function planetLabel(item: PairPlanet) {
   if (item.longitude !== null) return degreeText(item.longitude)
   return item.range ? rangeLabel([item.range.from, item.range.to], true) : '暂无黄经'
+}
+
+function inspectWheel(id: string, outer: boolean) {
+  const item = outer ? result.value?.members[1] : wheelMember.value
+  const body = item?.chart.planets.find(candidate => candidate.id === id)
+  if (!item || !body) return
+  detail.value = { name: item.slot + ' · ' + body.name, terms: [body.id], rows: [
+    { label: item.natal_snapshot_id ? '本命快照' : '本次比较', value: item.name + ' · ' + planetLabel(body) },
+    ...(body.house ? [{ label: '本命宫位', value: '第 ' + body.house + ' 宫' }] : []),
+  ] }
 }
 
 function aspectLabel(item: PairAspect) {
@@ -288,7 +343,7 @@ onMounted(initialize)
 const guide = computed(() => {
   const r=result.value
   if (!r) return
-  const selected = r.overlays.findIndex(v=>v.from===perspective.value)
+  const selected = r.overlays.findIndex(v=>v.to===perspective.value)
   const i=perspective.value==='B'?1:0
   const who=r.members[i], other=r.members[i?0:1]
   return chartGuide('synastry',r,{id:reading.value?.id,scope:who.name+' 看 '+other.name,
@@ -306,15 +361,24 @@ const guide = computed(() => {
       <view v-if="!archive" class="panel stack pair-form">
         <text class="panel-head">{{ query.view === 'match' ? '实盘 · 选择双方出生档案' : '选择双方出生档案' }}</text>
         <text v-if="!live" class="muted">连接计算服务后即可比较两张星盘。</text>
-        <template v-else-if="hasOwnedProfiles && savedProfiles.length >= 2">
+        <template v-else-if="hasOwnedProfiles && savedProfiles.length">
+          <text class="muted small">用你账号下的两份档案比较星体与落宫。需要另一位用户同意时，可发起八字合盘邀请。</text>
           <view class="pair-members">
             <view v-for="slot in slots" :key="slot" class="member-card stack" :class="'slot-' + slot">
-              <BirthProfilePicker :model-value="selection[slot]" :items="options(slot)" :clearable="!profile(slot)"
-                :label="slot + ' · 出生档案'" :show-manage="false" :disabled="pending" compact @update:model-value="select(slot, $event)" />
-              <text v-if="profile(slot)" class="muted small">{{ profile(slot)?.date }} · {{ profile(slot)?.time || '出生时间不详' }}</text>
-              <text v-else class="notice small">{{ selection[slot] ? '原档案已不可用，请重新选择。' : '请选择一份与另一方不同的档案。' }}</text>
-              <ChartBirthFields v-if="tuning && profile(slot)" :key="selection[slot]" v-model="drafts[slot]"
+              <BirthProfilePicker :model-value="selection[slot]" :items="options(slot)" :clearable="false"
+                :label="'成员 ' + slot" allow-add :show-manage="false" @add="edit(slot)" :disabled="pending" compact @update:model-value="select(slot, $event)" />
+              <view v-if="profile(slot) && snapshots[slot]" class="stack">
+                <text class="gold small">本命快照 · {{ sourceBirth(slot) }}</text>
+                <button class="link use-current" :disabled="pending" @tap="select(slot, selection[slot])">改用当前档案</button>
+              </view>
+              <text v-else-if="profile(slot)" class="muted small">{{ profile(slot)?.date }} · {{ profile(slot)?.time || '出生时间不详' }}</text>
+              <text v-else class="notice small">{{ selection[slot] ? '原档案已不可用，请重新选择。' : '请选择或添加与另一方不同的档案。' }}</text>
+              <ChartBirthFields v-if="tuning && profile(slot) && !snapshots[slot]" :key="selection[slot]" v-model="drafts[slot]"
                 :profile="profile(slot)" :disabled="pending" />
+              <view v-if="profile(slot) && !snapshots[slot]" class="actions">
+                <button v-if="!drafts[slot].clock" class="link" @tap="edit(slot, 'clock')">补{{ slot }} 的出生时刻</button>
+                <button v-else-if="!chartSite(drafts[slot].site)" class="link" @tap="edit(slot, 'place')">补{{ slot }} 的出生地</button>
+              </view>
             </view>
           </view>
           <SelectField v-model="topic" label="关系议题" :options="pairTopics" />
@@ -334,15 +398,14 @@ const guide = computed(() => {
             <button class="btn pair-swap" role="button" tabindex="0" :disabled="pending || !profile('A') || !profile('B')"
               @tap="swap" @keydown.enter.prevent="swap" @keydown.space.prevent="swap">互换 A / B</button>
             <button class="link" :aria-expanded="tuning" @tap="tuning = !tuning">{{ tuning ? '收起出生资料与参数' : '出生资料与参数' }}</button>
-            <button v-if="tuning" class="link" :disabled="pending" @tap="edit('B')">添加出生档案</button>
           </view>
+          <text class="muted small">互换 A / B 后重新生成。角距对应同一对星体，落宫随接收方的宫头解读。</text>
         </template>
         <ProfileRequired v-else pair :add="() => edit(savedProfiles.length ? 'B' : 'A')" />
         <text v-if="changed" class="notice small">当前显示上一次生成的快照。生成比较盘后应用上方选择。</text>
       </view>
 
       <view v-if="result && reading" class="stack">
-        <InterpretationPanel :document="guide" label="结合这两个人的关系深入看" />
         <view id="synastry-result" class="panel stack pair-intro">
           <view class="pair-header">
             <text class="panel-head">{{ result.topic.label }}</text>
@@ -422,16 +485,20 @@ const guide = computed(() => {
               @tap="mobileWheel = !mobileWheel" @keydown.enter.prevent="mobileWheel = !mobileWheel" @keydown.space.prevent="mobileWheel = !mobileWheel">{{ mobileWheel ? '收起双方盘面' : '展开双方盘面' }}</button>
             <view class="stack wheel-content" :class="{ 'wheel-expanded': mobileWheel }">
               <text class="panel-head">{{ receiver ? receiver.slot + ' · ' + receiver.name + ' 的盘面' : '双方盘面' }}</text>
-              <ChartWheel v-if="!receiver || points(receiver).length" :data="points(receiver || result.members[0])" :second="receiver ? undefined : points(result.members[1])"
-                :cusps="receiver?.chart.cusps || []" :label="receiver ? receiver.name + '的盘面' : '双方双环盘面'" :title="receiver?.slot || 'A × B'" />
-              <text v-if="!receiver" class="small"><text class="person-a">外环 A</text><text class="muted"> · </text><text class="person-b">内环 B</text>
-              </text>
-              <text v-else class="muted small">{{ receiver.missing_houses || receiver.slot + ' 的星体与宫头' }}</text>
+              <AstroWheel v-if="wheelMember && wheelMember.chart.planets.some(body => body.longitude != null)" :planets="wheelMember.chart.planets"
+                :cusps="wheelMember.chart.cusps" :ascendant="wheelMember.chart.ascendant" :midheaven="wheelMember.chart.midheaven"
+                :transit="doubleWheel ? result.members[1].chart.planets : undefined" :label-mode="labelMode" outer-label="外环 B"
+                @planet="inspectWheel" />
+              <button v-if="wheelMember?.chart.mode === 'timed'" class="link" @tap="labelMode = labelMode === 'glyph' ? 'name' : 'glyph'">{{ labelMode === 'glyph' ? '显示星名' : '显示符号' }}</button>
+              <text v-if="doubleWheel" class="small"><text class="person-a">内环 A</text><text class="muted"> · </text><text class="person-b">外环 B</text></text>
+              <text v-else-if="wheelMember?.chart.mode === 'timed'" class="muted small">当前显示 {{ wheelMember.slot }} · {{ wheelMember.name }} 的盘面</text>
+              <text v-else class="muted small">按出生日期读取下方星体区间。</text>
               <view class="pair-members">
                 <view v-for="item in receiver ? [receiver] : result.members" :key="item.slot" class="member-card stack" :class="'slot-' + item.slot">
                   <text :class="'person-' + item.slot.toLowerCase()">{{ item.slot }} · {{ item.name }}</text>
                   <text class="muted small">{{ item.birth.year }}-{{ item.birth.month }}-{{ item.birth.day }}{{ item.birth.calendar === 'lunar' ? '（农历）' : '' }} · {{ item.birth.birth_time || '时间不详' }} · {{ item.chart.timezone }}</text>
                   <text v-if="item.missing_houses" class="muted small">{{ item.missing_houses }}</text>
+                  <NavLink v-if="item.natal_snapshot_id" class="link" :to="natalDestination({ kind: 'snapshot', id: item.natal_snapshot_id })">打开{{ item.slot }} 的本命快照</NavLink>
                   <view v-for="body in item.chart.planets" :key="body.id" class="pair-planet small">
                     <text>{{ body.name }}</text><text class="muted">{{ planetLabel(body) }}</text>
                   </view>
@@ -444,14 +511,15 @@ const guide = computed(() => {
           <text class="muted small">{{ result.settings.zodiac === 'sidereal' ? '恒星黄道 · Lahiri' : '回归黄道' }} · {{ houseLabels[result.settings.house_system] }} · 容许度 ±{{ result.settings.orb }}°</text>
           <AstroTermNotes :terms="[result.settings.zodiac, result.settings.house_system]" />
           <text class="muted small">比较盘 {{ result.version }} · 本命盘 {{ result.natal_version }}</text>
+          <InterpretationPanel :document="guide" label="结合这两个人的关系深入看" button-only />
           <view class="actions">
             <NavLink class="btn" :to="destination('account', 'result', { id: reading.id })">体验记录</NavLink>
             <ResultQuestion v-if="reading" :reading-id="reading.id" role-id="astrologer" scope="本次保存的比较盘" />
-            <NavLink v-if="!archive" class="btn" :to="compositeTarget">查看关系组合盘</NavLink>
+            <NavLink class="btn" :to="compositeTarget">查看关系组合盘</NavLink>
             <NavLink v-if="!archive" class="link" :to="destination('charts', 'bazi', { chapter: 'relations', members: [selection.A, selection.B].filter(Boolean).join('~') })">查看八字关系</NavLink>
             <NavLink class="btn" :to="destination('account', 'share-preview', { id: reading.id })">分享预览</NavLink>
             <NavLink v-if="archive" class="btn" :to="newPair">用当前档案新建</NavLink>
-            <NavLink class="link" :to="destination('charts', 'history')">合盘历史</NavLink>
+            <NavLink v-if="!archive" class="link" :to="destination('charts', 'history')">合盘历史</NavLink>
           </view>
         </view>
       </view>
@@ -461,6 +529,11 @@ const guide = computed(() => {
         <NavLink class="link" :to="destination('charts', 'history')">合盘历史</NavLink>
       </view>
     </template>
+
+    <view v-if="!archive && !loading" class="actions pair-secondary">
+      <NavLink class="link" :to="destination('social', 'invite')">发起八字合盘邀请</NavLink>
+      <NavLink class="link" :to="destination('social', 'pair-invites')">查看邀请状态</NavLink>
+    </view>
 
     <DetailDialog v-if="detail" :title="detail.name" category="比较盘依据" return-label="返回比较盘" @close="detail = undefined">
       <view class="stack"><view v-for="row in detail.rows" :key="row.label" class="stack">

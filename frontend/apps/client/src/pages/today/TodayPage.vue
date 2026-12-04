@@ -29,8 +29,11 @@ const query = toRef(props, 'query')
 const view = computed(() => (query.value.view && Object.prototype.hasOwnProperty.call(titles, query.value.view) ? query.value.view : 'index'))
 const periodView = computed(() => view.value === 'personal' && (!!query.value.snapshot || ['week', 'month', 'year'].includes(query.value.period || '')))
 const parentView = computed(() => {
-  if (view.value === 'star' && query.value.from === 'terms') return 'terms'
-  if (view.value === 'almanac' && ['auspicious', 'perpetual'].includes(query.value.from || '')) return query.value.from
+  const from = query.value.from || ''
+  if (view.value === 'star' && ['terms', 'perpetual', 'almanac'].includes(from)) return from
+  if (view.value === 'almanac' && ['auspicious', 'perpetual', 'star'].includes(from)) return from
+  if (view.value === 'perpetual' && ['almanac', 'star'].includes(from)) return from
+  if (view.value === 'terms' && from === 'star') return from
   if (['star', 'perpetual', 'almanac', 'terms'].includes(view.value)) return 'calendar'
   return view.value === 'auspicious' ? 'almanac' : undefined
 })
@@ -47,7 +50,10 @@ const parentTarget = computed(() => {
   if (parentView.value === 'auspicious') {
     return destination('today', 'auspicious', { date: query.value.anchor, timezone: query.value.timezone, search: query.value.search })
   }
-  return destination('today', parentView.value, parentView.value ? { date: query.value.date, timezone: query.value.timezone } : undefined)
+  return destination('today', parentView.value, parentView.value ? {
+    date: query.value.date, timezone: query.value.timezone || query.value.tz,
+    event: view.value === 'terms' && parentView.value === 'star' ? query.value.event : undefined,
+  } : undefined)
 })
 const backLabel = computed(() => parentTarget.value.section === 'home' ? '返回首页'
   : parentTarget.value.view === 'concern' ? '返回' + findConcern(query.value.topic)?.title
@@ -62,11 +68,11 @@ onMounted(async () => {
 </script>
 
 <template>
-  <AppShell section="today" :entering="entering" :title="periodView ? '个人行运' : titles[view]" :detail="view !== 'index'"
+  <AppShell section="today" :pinned-actions="view === 'fortune'" :entering="entering" :title="periodView ? '个人行运' : titles[view]" :detail="view !== 'index'"
     :back-to="parentTarget" :back-label="backLabel">
     <view class="content-width stack">
       <TodayOverview v-if="view === 'index'" />
-      <FortuneWorkspace v-else-if="view === 'fortune'" :key="[query.sign, query.period, query.date, query.revision, query.timezone].join(':')" :query="query" />
+      <FortuneWorkspace v-else-if="view === 'fortune'" :key="[query.sign, query.period, query.date, query.revision, query.contentRevision, query.timezone].join(':')" :query="query" />
       <PersonalPeriodWorkspace v-else-if="periodView" :key="query.snapshot || [query.period, query.date, query.id, query.timezone, query.sample].join(':')" :query="query" />
       <PersonalDailyWorkspace v-else-if="view === 'personal'" :key="[query.date, query.id, query.timezone, query.event, query.sample].join(':')" :query="query" />
       <CalendarWorkspace v-else-if="view === 'calendar' || view === 'star' || view === 'perpetual' || view === 'almanac'"

@@ -4,8 +4,9 @@ export type PickerColumn = { label: string; value: string; options: PickerOption
 </script>
 
 <script setup lang="ts">
-import DetailDialog from '../../components/DetailDialog.vue'
-import { computed, nextTick, ref } from 'vue'
+import DetailDialog from './DetailDialog.vue'
+import ScrollRegion from './ScrollRegion.vue'
+import { computed, getCurrentInstance, nextTick, ref } from 'vue'
 
 const props = defineProps<{
   label: string
@@ -14,6 +15,7 @@ const props = defineProps<{
   columns?: PickerColumn[]
   value?: string
   disabled?: boolean
+  invalid?: string
 }>()
 const emit = defineEmits<{
   open: []
@@ -24,20 +26,23 @@ const emit = defineEmits<{
 const opened = ref(false)
 let commit: (() => void) | undefined
 const dialog = ref<InstanceType<typeof DetailDialog>>()
-const scrollPositions = ref<number[]>([])
+const pickerId = 'picker-' + getCurrentInstance()!.uid
+const initialTargets = ref<string[]>([])
+function optionId(column: number, row: number) {
+  return pickerId + '-' + column + '-' + row
+}
 const visibleColumns = computed(() => props.columns || [{ label: props.label, value: props.value ?? '', options: props.options || [] }])
 
 async function open() {
   if (props.disabled) return
   emit('open')
   commit = undefined
-  scrollPositions.value = []
-  opened.value = true
   await nextTick()
-  scrollPositions.value = visibleColumns.value.map((column) => {
+  initialTargets.value = visibleColumns.value.map((column, index) => {
     const selected = column.options.findIndex((item) => item.value === column.value)
-    return Math.max(0, selected - 2) * 44
+    return optionId(index, Math.max(0, selected - 2))
   })
+  opened.value = true
 }
 function close() {
   dialog.value?.dismiss()
@@ -55,6 +60,7 @@ function choose(column: number, value: string) {
   }
 }
 function confirm() {
+  if (props.invalid) return
   commit = () => emit('confirm')
   close()
 }
@@ -71,18 +77,19 @@ function confirm() {
         <view class="columns" :class="{ 'single-column': !columns }">
           <view v-for="(column, columnIndex) in visibleColumns" :key="column.label" class="picker-column">
             <text v-if="columns" class="column-label">{{ column.label }}</text>
-            <scroll-view class="option-scroll" scroll-y :scroll-top="scrollPositions[columnIndex]" :show-scrollbar="false">
-              <button v-for="option in column.options" :key="option.value"
+            <ScrollRegion class="option-scroll" :label="column.label" :target="initialTargets[columnIndex]">
+              <button v-for="(option, rowIndex) in column.options" :key="option.value" :id="optionId(columnIndex, rowIndex)"
                 class="picker-option" :class="{ selected: column.value === option.value }"
                 role="button" :aria-pressed="column.value === option.value" tabindex="0"
                 @tap="choose(columnIndex, option.value)" @keydown.enter.prevent="choose(columnIndex, option.value)">
                 {{ option.label }}
               </button>
-            </scroll-view>
+            </ScrollRegion>
           </view>
         </view>
       <template v-if="columns" #footer>
-        <button class="btn primary" @tap="confirm">确认</button>
+        <text v-if="invalid" class="error" role="alert">{{ invalid }}</text>
+        <button class="btn primary" :disabled="!!invalid" :aria-disabled="!!invalid" @tap="confirm">确认</button>
       </template>
     </DetailDialog>
   </view>
@@ -106,13 +113,13 @@ function confirm() {
   background: linear-gradient(155deg, #120b22ae, #35234480);
   text-align: left;
   color: #f0eaf6;
-  font-size: 14px;
+  font-size: var(--reader-label);
 }
 .trigger-label { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .trigger-arrow { color: #dfbd85; flex: 0 0 auto; }
 .columns { display: flex; min-width: 0; gap: 6px; }
 .picker-column { flex: 1; min-width: 0; }
-.column-label { display: block; margin-bottom: 5px; text-align: center; font-size: 12px; color: #d0c0d7; }
+.column-label { display: block; margin-bottom: 5px; text-align: center; font-size: var(--reader-label); color: #d0c0d7; }
 .option-scroll {
   display: block;
   height: min(250px, 30vh);
@@ -128,10 +135,11 @@ function confirm() {
   text-align: center;
   width: 100%;
   min-height: 44px;
-  line-height: 41px;
+  line-height: 1.45;
+  padding: 5px 2px;
   border-bottom: 1px solid #bea1cc21;
   border-radius: 0;
-  font-size: 13px;
+  font-size: var(--dense-type);
   white-space: normal;
 }
 .single-column .picker-option { padding: 7px 9px; text-align: left; line-height: 1.5; overflow-wrap: anywhere; }
