@@ -9,7 +9,6 @@
     "enable": false
   },
   "mp-weixin": {
-    "appid": "wx3d56701796124bd9",
     "lazyCodeLoading": "requiredComponents",
     "optimization": { "subPackages": true },
     "setting": {

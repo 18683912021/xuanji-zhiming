@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { createReadStream, existsSync, readFileSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { searchForWorkspaceRoot, defineConfig, type Plugin, type UserConfig } from 'vite'
+import { searchForWorkspaceRoot, defineConfig, loadEnv, type Plugin, type UserConfig } from 'vite'
 import uni from '@dcloudio/vite-plugin-uni'
 
 const proxy = { '/api': 'http://127.0.0.1:8000' }
@@ -49,10 +49,27 @@ const preloadRouteComponents: Plugin = {
   },
 }
 
-export default defineConfig((): UserConfig => {
-  const miniProgram = process.env.UNI_PLATFORM === 'mp-weixin'
+function wechatProjectAppId(appId: string | undefined): Plugin {
   return {
-    plugins: [uni(), preloadRouteComponents, ...(miniProgram ? [] : [webTarotAssets])],
+    name: 'xuanji:wechat-project-app-id',
+    enforce: 'post',
+    generateBundle(_options, bundle) {
+      const project = bundle['project.config.json']
+      if (!appId || project?.type !== 'asset') return
+      // Only the WeChat tool's emitted project configuration needs the AppID.
+      const config = JSON.parse(Buffer.from(project.source).toString('utf8'))
+      project.source = JSON.stringify({ ...config, appid: appId }, null, 2)
+    },
+  }
+}
+
+export default defineConfig(({ mode }): UserConfig => {
+  const miniProgram = process.env.UNI_PLATFORM === 'mp-weixin'
+  const platformPlugins = miniProgram
+    ? [wechatProjectAppId(loadEnv(mode, fileURLToPath(new URL('.', import.meta.url)), 'WECHAT_APP_ID').WECHAT_APP_ID?.trim())]
+    : [webTarotAssets]
+  return {
+    plugins: [uni(), preloadRouteComponents, ...platformPlugins],
     define: miniProgram ? {} : { __TAROT_DECK_REVISION__: JSON.stringify(tarotDeckRevision()) },
     publicDir: miniProgram ? false : sharedAssets,
     server: { proxy, fs: { allow: [searchForWorkspaceRoot(process.cwd()),

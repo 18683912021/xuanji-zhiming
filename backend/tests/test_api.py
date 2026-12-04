@@ -30,6 +30,7 @@ from app.readings.models import Reading, ReadingShare
 API = "/api/v1"
 ORIGIN = "http://127.0.0.1:5173"
 PASSWORD = "a-development-only-password"
+WECHAT_FIXTURE_APP_ID = "wechat-integration-test"
 BIRTH = {"year": 2022, "month": 8, "day": 28, "birth_time": "01:50"}
 
 
@@ -47,6 +48,7 @@ def client(monkeypatch):
             smtp_host="smtp.example.com",
             smtp_sender="auth@example.com",
             auth_code_secret=SecretStr("x" * 40),
+            wechat_app_id=WECHAT_FIXTURE_APP_ID,
             wechat_app_secret=SecretStr("wechat-test-only"),
         )
     )
@@ -626,7 +628,7 @@ def test_wechat_sign_in_session_rotation_and_explicit_binding(client, monkeypatc
     async def exchange(request):
         assert request.method == "GET" and request.url.host == "api.weixin.qq.com"
         assert request.url.path == "/sns/jscode2session"
-        assert request.url.params["appid"] == "wx3d56701796124bd9"
+        assert request.url.params["appid"] == WECHAT_FIXTURE_APP_ID
         assert request.url.params["grant_type"] == "authorization_code"
         code = request.url.params["js_code"]
         if code not in codes:

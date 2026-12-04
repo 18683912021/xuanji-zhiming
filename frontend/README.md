@@ -1,6 +1,6 @@
 # 命盘说-万象有解 · 前端
 
-PC、H5 和微信小程序共用 uni-app Vue 3、TypeScript 和 Vite 工程。PC 与 H5 使用同一份 Web 构建，桌面断点展开首页双栏、常用工具、排盘工作区和会话侧栏。H5 和小程序共用移动布局、页面内容和业务逻辑。微信小程序 AppID 为 `wx3d56701796124bd9`。
+PC、H5 和微信小程序共用 uni-app Vue 3、TypeScript 和 Vite 工程。PC 与 H5 使用同一份 Web 构建，桌面断点展开首页双栏、常用工具、排盘工作区和会话侧栏。H5 和小程序共用移动布局、页面内容和业务逻辑。
 
 | 目录 | 内容 |
 | --- | --- |
@@ -24,6 +24,7 @@ pnpm build
 
 - Web 预览使用 Vite 打印的地址。桌面与手机宽度分别显示 PC 和 H5 布局。生产产物在 `apps/client/dist/build/h5/`。
 - 微信小程序产物在 `apps/client/dist/build/mp-weixin/`。在微信开发者工具选择该目录导入。需要持续编译时运行 `pnpm dev:mp-weixin`，导入 `apps/client/dist/dev/mp-weixin/`。
+- 本地小程序在 `apps/client/.env.local` 中设置 `WECHAT_APP_ID`，发布构建也可以通过进程环境变量提供。构建将它写入小程序产物的 `project.config.json`。省略该配置时可以用微信开发者工具的游客模式。
 - 一级导航为首页、探索、今日、AI 对话、我的。页面入口由 `pages.json` 注册，各业务组通过 `view` 选择录入、详情或历史等页面。登录和注册分别使用 `/pages/login/index` 和 `/pages/register/index`。例如 `/pages/divination/index?view=tarot` 是塔罗问事。
 - 首页和探索共用爱情、事业、人际、选择、自我探索、今日指引入口。需要出生资料的功能优先载入默认档案。合盘需要第二份档案，缺少档案时可以直接进入添加流程。
 
@@ -40,7 +41,7 @@ pnpm build
 
 本地 PC 和 H5 通过 Vite 将同源 `/api` 代理至 `127.0.0.1:8000`。部署时由 Nginx 转发同源 `/api`。需独立演示本机数据时可以运行 `VITE_XUANJI_MODE=mock pnpm dev`。
 
-小程序联调时为构建提供 `VITE_XUANJI_API_ORIGIN`，值为已在微信后台登记的 HTTPS API 域名。小程序使用服务端 Bearer 凭证及请求分块接口，Web 使用 Cookie。小程序需要复制可在浏览器打开的分享链接时，将 `VITE_XUANJI_PUBLIC_WEB_URL` 设置为对外 H5 的 HTTPS 入口。微信登录与绑定由后端的 `WECHAT_APP_SECRET` 启用，该值只配置在后端。在「设置与隐私」可管理跨端登录账号和邮箱绑定。已绑定微信的用户还可以在小程序通过微信验证重设密码。 [uni.request 文档](https://uniapp.dcloud.net.cn/api/request/request.html) · [uni.login 文档](https://uniapp.dcloud.net.cn/api/plugins/login.html)
+小程序联调时为构建提供 `VITE_XUANJI_API_ORIGIN`，值为已在微信后台登记的 HTTPS API 域名。小程序使用服务端 Bearer 凭证及请求分块接口，Web 使用 Cookie。小程序需要复制可在浏览器打开的分享链接时，将 `VITE_XUANJI_PUBLIC_WEB_URL` 设置为对外 H5 的 HTTPS 入口。微信登录和绑定需要在后端配置相同的 `WECHAT_APP_ID` 和对应的 `WECHAT_APP_SECRET`。AppSecret 只配置在后端。在「设置与隐私」可管理跨端登录账号和邮箱绑定。已绑定微信的用户还可以在小程序通过微信验证重设密码。 [uni.request 文档](https://uniapp.dcloud.net.cn/api/request/request.html) · [uni.login 文档](https://uniapp.dcloud.net.cn/api/plugins/login.html)
 
 开发者工具可连接本机接口。真机的开发或体验预览未配置远程 HTTPS API 时，支持本机排盘、洗牌、抽牌、翻牌和图鉴体验，记录保存在当前设备。背景与整副塔罗牌随小程序包提供，移动端素材位于 `apps/client/src/static/mp-weixin/`。在 `frontend` 下运行以下命令可单独构建本机预览包，再在开发者工具导入 `apps/client/dist/preview/mp-weixin/`。
 

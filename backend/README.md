@@ -57,7 +57,7 @@ docker compose --profile legacy-postgres stop db
 
 八字采用当地钟表时间和北京时间节气瞬间，默认在当地午夜分日，也可按 23 时换日。日柱和时干共用同一换日规则。未知时辰时省略时柱，跨节气时保留能够确定的柱。历法输入支持 1901–2099 年，月相依据当地中午的日月黄经差划分八个阶段。 [lunar-python 四柱参考样本](https://github.com/6tail/lunar-python/blob/master/test/EightCharTest.py) · [美国海军天文台月相说明](https://aa.usno.navy.mil/faq/moon_phases)
 
-邮箱验证码配置见 `.env.example`。配置 SMTP 和 `AUTH_CODE_SECRET` 后可绑定邮箱或找回密码，验证码 5 分钟失效，30 秒可重发。绑定邮箱需要当前密码及邮箱验证码。配置 `WECHAT_APP_SECRET` 后启用小程序授权，后端按 AppID 和 OpenID 识别账号。微信用户在小程序重新验证微信身份后，即可为同一账号设置用户名和密码。邮箱为选填，旧邮箱账号仍可用原密码登录。重设密码会撤销旧会话。 [uni.login](https://uniapp.dcloud.net.cn/api/plugins/login.html)
+邮箱验证码配置见 `.env.example`。配置 SMTP 和 `AUTH_CODE_SECRET` 后可绑定邮箱或找回密码，验证码 5 分钟失效，30 秒可重发。绑定邮箱需要当前密码及邮箱验证码。在后端环境中配置与小程序构建一致的 `WECHAT_APP_ID` 和对应的 `WECHAT_APP_SECRET` 后启用小程序授权，后端按 AppID 和 OpenID 识别账号。微信用户在小程序重新验证微信身份后，即可为同一账号设置用户名和密码。邮箱为选填，旧邮箱账号仍可用原密码登录。重设密码会撤销旧会话。 [uni.login](https://uniapp.dcloud.net.cn/api/plugins/login.html)
 
 新密码至少 8 个字符。本地开发可在 `.env` 设置 `DEVELOPMENT_ADMIN_PASSWORD` 来预置 `admin`。数据库保存初始密码的哈希，重启会保留已设置的密码。该账号仅在开发模式且密码配置有效时启用。
 
