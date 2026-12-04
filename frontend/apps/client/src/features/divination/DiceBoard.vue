@@ -21,7 +21,7 @@ const face = computed(() => selected.value === undefined ? undefined : faces.val
           <view class="die-shadow" />
           <view class="die-body"><view class="die-shape"><view class="die-art"><StudioObject name="die" /></view><text class="die-mark">{{ faces[index]?.mark || '·' }}</text></view></view>
         </view>
-        <text class="die-title">{{ side.die }}</text>
+        <text class="die-title content-title">{{ side.die }}</text>
         <text class="die-label">{{ moving ? '正在落定' : faces[index]?.label || '待揭晓' }}</text>
       </button>
       <text v-if="faces[index] && !moving" class="die-lens">{{ side.lens }}</text>
@@ -30,8 +30,7 @@ const face = computed(() => selected.value === undefined ? undefined : faces.val
       return-label="返回三枚星骰" @close="selected = undefined">
       <view class="stack">
         <text>{{ face.meaning }}</text>
-        <text v-if="result?.mappingVersion" class="muted small">映射版本 {{ result.mappingVersion }}</text>
-        <text v-else class="muted small">旧记录保留本次骰面，释义来自当前词条。</text>
+        <text v-if="!result?.mappingVersion" class="muted small">这里保留了当时的骰面，释义来自现在的星骰图鉴。</text>
       </view>
     </DetailDialog>
   </view>

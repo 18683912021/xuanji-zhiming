@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from itertools import combinations
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import httpx2
@@ -66,6 +67,21 @@ def request_code(client, email, purpose, headers=None):
     assert response.status_code == 200, response.text
     assert response.json() == {"cooldown": 30, "expires_in": 300}
     return client.app.state.test_mail[email.casefold(), purpose]
+
+
+@pytest.fixture
+def question_model(client, monkeypatch):
+    state = client.app.state
+    monkeypatch.setattr(state, "settings", state.settings.model_copy(update={
+        "ai_model": "test-question", "ai_api_key": SecretStr("test-question-key"),
+    }))
+    completion = AsyncMock(return_value=SimpleNamespace(choices=[SimpleNamespace(
+        finish_reason="stop", message=SimpleNamespace(content='{"meaningful":true}'),
+    )]))
+    monkeypatch.setattr(state, "ai_client", SimpleNamespace(chat=SimpleNamespace(
+        completions=SimpleNamespace(create=completion),
+    )))
+    return completion
 
 
 def session_headers(response):
@@ -610,7 +626,7 @@ def test_wechat_sign_in_session_rotation_and_explicit_binding(client, monkeypatc
     async def exchange(request):
         assert request.method == "GET" and request.url.host == "api.weixin.qq.com"
         assert request.url.path == "/sns/jscode2session"
-        assert request.url.params["appid"] == "wx99173f0f5cf30a60"
+        assert request.url.params["appid"] == "wx3d56701796124bd9"
         assert request.url.params["grant_type"] == "authorization_code"
         code = request.url.params["js_code"]
         if code not in codes:
@@ -710,7 +726,7 @@ def test_wechat_sign_in_session_rotation_and_explicit_binding(client, monkeypatc
     )
 
 
-def test_core_endpoints_and_concurrent_idempotency(client, monkeypatch):
+def test_core_endpoints_and_concurrent_idempotency(client, monkeypatch, question_model):
     owner = headers_for(client)
     draw = rules.draw_tarot
     calls = []
@@ -782,7 +798,7 @@ def test_old_reading_replays_without_using_current_tarot_catalog(client, monkeyp
     assert client.get(url, headers=outsider).status_code == 404
 
 
-def test_reading_summary_filters_omit_private_details_and_paginate(client):
+def test_reading_summary_filters_omit_private_details_and_paginate(client, question_model):
     owner, outsider = (session_headers(register_user(client)) for _ in range(2))
     query = "记录列表 " + uuid4().hex
     first = create_reading(client, "book", {"question": query}, owner).json()
@@ -1229,7 +1245,36 @@ def test_private_event_preserves_profile_snapshot_and_lunar_anchor(client):
     assert client.get(shared_url).status_code == 404
 
 
-def test_tarot_reveals_match_the_saved_spread(client):
+def test_tarot_question_check_allows_guidance_and_binds_approval_to_the_question_and_owner(client, question_model):
+    owner, other = headers_for(client), headers_for(client)
+    check = f"{API}/readings/tarot/question-check"
+    reveal = f"{API}/readings/tarot/reveal"
+    hand = {"spread_id": "single", "draw_id": str(uuid4()), "positions": [4]}
+    assert client.post(check, json={"question": "   "}, headers=owner).json() == {"approval": None}
+    assert create_reading(client, "tarot", {"topic": "career"}, owner).status_code == 200
+    question_model.assert_not_awaited()
+
+    text = "想换个工作，有什么指引？"
+    checked = client.post(check, json={"question": text}, headers=owner)
+    assert checked.status_code == 200
+    approval = checked.json()["approval"]
+    vetted = {**hand, "question": text, "question_approval": approval}
+    assert client.post(reveal, json=vetted, headers=owner).status_code == 200
+    completed = create_reading(client, "tarot", {**vetted, "topic": "career"}, owner)
+    assert completed.status_code == 200 and approval not in completed.text
+    question_model.assert_awaited_once()
+
+    question_model.return_value.choices[0].message.content = '{"meaningful":false}'
+    assert client.post(reveal, json=vetted, headers=other).status_code == 422
+    junk = {**vetted, "question": "asdf!!!"}
+    assert client.post(check, json={"question": junk["question"]}, headers=owner).status_code == 422
+    assert client.post(reveal, json=junk, headers=owner).status_code == 422
+    assert create_reading(client, "tarot", junk, owner).status_code == 422
+    question_model.return_value.choices[0].message.content = '{}'
+    assert client.post(check, json={"question": text}, headers=owner).status_code == 503
+
+
+def test_tarot_reveals_match_the_saved_spread(client, question_model):
     owner = headers_for(client)
     draw_id = str(uuid4())
     reveal_endpoint = f"{API}/readings/tarot/reveal"
@@ -1710,7 +1755,7 @@ def test_agent_history_role_scope_and_request_bound_execution(client):
         assert len(invoked) == 2
 
 
-def test_account_details_notes_and_revocable_share(client):
+def test_account_details_notes_and_revocable_share(client, question_model):
     owner = headers_for(client, email=f"{uuid4().hex}@example.com")
     other = headers_for(client, email=f"{uuid4().hex}@example.com")
     assert (
@@ -2385,7 +2430,7 @@ def test_synastry_directions_and_private_snapshot_survive_profile_delete(client)
     assert "保密成员乙" not in public.text and "birth" not in public.text
 
 
-def test_agent_uses_scoped_facts_and_keeps_old_evidence_after_context_changes(client):
+def test_agent_uses_scoped_facts_and_keeps_old_evidence_after_context_changes(client, question_model):
     owner, other = (session_headers(register_user(client)) for _ in range(2))
     first = create_reading(
         client, "tarot", {"question": "合成样本的旧资料", "positions": [12]}, owner,
@@ -4360,7 +4405,7 @@ def test_profile_display_gender_and_one_reading_direction(client):
     assert client.get(f"{API}/readings/{result['id']}", headers=owner).json()["result"]["members"][0] == member
 
 
-def test_interpretation_is_owner_scoped_replayable_and_context_versioned(client):
+def test_interpretation_is_owner_scoped_replayable_and_context_versioned(client, question_model):
     owner = headers_for(client)
     item = create_reading(client, "tarot", {"spread_id": "single", "question": "这是私人提问"}, owner).json()
     url = f"{API}/readings/{item['id']}/interpretation"

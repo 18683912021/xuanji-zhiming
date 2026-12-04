@@ -358,7 +358,7 @@ onMounted(() => {
     <view class="atlas-heading">
       <text v-if="published" class="panel-head">{{ published.title }}</text>
       <text class="muted">{{ published?.text || atlas.description }}</text>
-      <text v-if="published" class="small muted">{{ [published.source, published.asset_version].filter(Boolean).join(' · ') }}</text>
+      <text v-if="published" class="small muted">{{ published.source }}</text>
       <nav-link class="btn" :to="destination('divination', other, { from, topic })" mode="redirect">{{ cultureAtlas[other].title }}</nav-link>
     </view>
     <view class="atlas-grid">
@@ -395,7 +395,7 @@ onMounted(() => {
     <DetailDialog v-if="detailId && selected" :title="selected.name" category="图鉴术语"
       :return-label="'返回' + atlas.subject + '图鉴'" @close="detailId = ''">
       <view class="stack atlas-entry">
-        <text class="atlas-term">{{ selected.term }}</text>
+        <text class="atlas-term content-title">{{ selected.term }}</text>
         <text>{{ selected.place }}</text>
         <text class="muted">{{ selected.detail }}</text>
         <button class="btn atlas-favorite" :aria-pressed="isFavorited(favoriteTarget)" @tap="saveEntry">{{ isFavorited(favoriteTarget) ? '取消收藏条目' : '收藏图鉴条目' }}</button>

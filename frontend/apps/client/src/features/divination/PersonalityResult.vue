@@ -61,7 +61,7 @@ function sync() {
       <text class="preference-pattern">{{ value.pattern }}</text>
       <text v-if="value.pattern.includes('X')" class="muted">X 表示该维两侧并列，本次结果保留并列。</text>
       <text v-if="example" class="muted small">用一组示例答案展示分数、并列和计分依据。</text>
-      <text v-if="!value.pattern.includes('X')" class="gold">{{ personalityCatalog.types[value.pattern]?.title }}</text>
+      <text v-if="!value.pattern.includes('X')" class="gold content-title">{{ personalityCatalog.types[value.pattern]?.title }}</text>
       <text v-if="strongest.length" class="preference-plain">这次选择较集中在「{{ strongest.join('」「') }}」。</text>
       <text v-if="near.length" class="muted">接近分界的维度有{{ near.join('、') }}，可以对照两个方向的描述。</text>
     </view>
@@ -88,7 +88,7 @@ function sync() {
       </view>
     </view>
     <InterpretationPanel :reading="record" :example="example" :title="example ? '这份示例答卷怎么看' : '这次答题怎么看'" label="从日常习惯看这份答卷" />
-    <text class="muted small">百分比为本次该侧得分占该维总分的比例。题库 {{ value.version }}。两侧分差在 {{ value.near_margin }} 分以内标为接近分界。</text>
+    <text class="muted small">百分比为本次该侧得分占该维总分的比例。两侧分差在 {{ value.near_margin }} 分以内标为接近分界。</text>
     <view class="stack">
       <text class="field-label">{{ value.candidates.length > 1 ? '可对照的类型' : '查看对应类型' }}</text>
       <view class="chips">

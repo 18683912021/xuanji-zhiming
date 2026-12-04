@@ -19,7 +19,6 @@ import { fetchReading, performReading, readings, updateReading } from '../../fea
 import { prepareAttempt, readingAttempts, submitAttempt } from '../../features/divination/readingAttempts'
 import ReadingEvidence from '../../features/divination/ReadingEvidence.vue'
 import { baziBoundaryChoices, baziGender, projectBazi } from '../../features/charts/bazi'
-import ColumnPicker from '../../components/ColumnPicker.vue'
 import StudyLayerPicker from './StudyLayerPicker.vue'
 import StudyPersonal from './StudyPersonal.vue'
 import StudyRelations from './StudyRelations.vue'
@@ -547,42 +546,42 @@ function resetForMode() {
     <view class="study-mast"
       ><view class="mast-mark"><AppIcon :name="relationMode ? 'match' : 'bazi'" /></view
       ><view
-        ><text class="mast-title">{{ relationMode ? '八字合盘' : '八字运势' }}</text
+        ><text class="mast-title content-title">{{ relationMode ? '八字合盘' : '八字运势' }}</text
         ><text v-if="!relationMode" class="mast-sub">读自己的命盘，也看彼此怎样相处。</text></view
       ></view
     >
     <view v-if="study && study.chapter !== 'relations'" class="study-mobile-actions">
-      <button class="rail-btn" :aria-expanded="mobileRailOpen" @tap="mobileRailOpen = !mobileRailOpen">
+      <button class="rail-btn action-button" :aria-expanded="mobileRailOpen" @tap="mobileRailOpen = !mobileRailOpen">
         {{ mobileRailOpen ? '收起档案与设置' : isLocked ? '档案快照 · ' + pageTitle : (demo ? '公开示例 · ' : '当前档案 · ') + pageTitle }}
       </button>
-      <button v-if="!isLocked" class="rail-btn" @tap="setMode('relations')">看关系</button>
+      <button v-if="!isLocked" class="rail-btn action-button" @tap="setMode('relations')">看关系</button>
     </view>
     <view class="study-layout" :class="{ 'relations-ready': relationMode && study && !loading }">
       <view id="study-selection" class="study-rail"
         :class="{ 'mobile-rail-collapsed': study && study.chapter !== 'relations' && !mobileRailOpen }">
         <DetailDialog :key="String(mobileRailOpen)" :inline="!mobileRailOpen" title="档案与设置" @close="mobileRailOpen = false">
         <view v-if="relationMode && study && !relationSetupOpen && !isLocked" class="relation-selection">
-          <text class="snapshot-names">{{ pageTitle }}</text>
+          <text class="snapshot-names content-title">{{ pageTitle }}</text>
           <text class="rail-caption">{{ scene }}</text>
-          <button class="rail-btn return-solo" @tap="setMode('natal')">返回个人盘</button>
-          <button class="rail-btn" role="button" tabindex="0" @tap="goToSelection" @keydown.enter.prevent="goToSelection">调整参与者与场景</button>
+          <button class="rail-btn return-solo action-button" @tap="setMode('natal')">返回个人盘</button>
+          <button class="rail-btn action-button" role="button" tabindex="0" @tap="goToSelection" @keydown.enter.prevent="goToSelection">调整参与者与场景</button>
         </view>
         <template v-else>
         <view class="rail-head"
           ><text class="rail-caption">{{ demo ? '公开示例' : relationMode ? '选两个人开始' : '出生档案' }}</text
-          ><button v-if="demo || profiles.length" class="link-action" @tap="resetForMode">
+          ><button v-if="demo || profiles.length" class="link-action action-button" @tap="resetForMode">
             {{ demo ? '使用个人档案' : '看示例' }}
           </button></view
         >
         <view v-if="!isLocked" class="mode-switch"
-          ><button class="mode-solo" :class="{ chosen: !relationMode }" @tap="setMode('natal')">看个人</button
-          ><button class="mode-rel" :class="{ chosen: relationMode }" @tap="setMode('relations')">
+          ><button class="mode-solo action-button" :class="{ chosen: !relationMode }" @tap="setMode('natal')">看个人</button
+          ><button class="mode-rel action-button" :class="{ chosen: relationMode }" @tap="setMode('relations')">
             看关系
           </button></view
         >
         <template v-if="isLocked">
-          <text class="snapshot-names">{{ pageTitle || '档案快照' }}</text>
-          <button class="rail-btn" @tap="init(false, false, [...members])">用当前档案重新查看</button>
+          <text class="snapshot-names content-title">{{ pageTitle || '档案快照' }}</text>
+          <button class="rail-btn action-button" @tap="init(false, false, [...members])">用当前档案重新查看</button>
         </template>
         <template v-else-if="profiles.length">
           <BirthProfilePicker
@@ -600,7 +599,7 @@ function resetForMode() {
                 :label="slot.label" :items="slotOptions(slot.index)" :model-value="members[slot.index] || ''"
                 :show-manage="false" :disabled="demo && !slotOptions(slot.index).length"
                 @empty="edit(undefined, slot.index)" @update:model-value="selectSlot(slot.index, $event)" />
-              <button v-if="!demo" class="link-action" @tap="edit(members[slot.index] || undefined, slot.index)">
+              <button v-if="!demo" class="link-action action-button" @tap="edit(members[slot.index] || undefined, slot.index)">
                 {{ members[slot.index] ? '编辑' + slot.label + '档案' : '为' + slot.label + '添加出生档案' }}
               </button>
             </view>
@@ -616,14 +615,14 @@ function resetForMode() {
             <button v-if="readyCount && !demo && selectedIds.length < maxRelationMembers" class="link-action"
               @tap="edit(undefined, members.length)">添加其他参与者档案</button>
           </view>
-          <button v-if="!demo && !relationMode" class="link-action add-profile" @tap="edit()">添加出生档案</button>
+          <button v-if="!demo && !relationMode" class="link-action add-profile action-button" @tap="edit()">添加出生档案</button>
           <template v-if="relationMode">
             <text class="rail-caption">相处场景</text
             ><view class="scene-row"
               ><button
                 v-for="s in scenes"
                 :key="s"
-                class="scene"
+                class="scene action-button"
                 :class="{ chosen: s === scene }"
                 @tap="changeScene(s)"
               >
@@ -639,7 +638,7 @@ function resetForMode() {
             </button>
           </template>
           <text v-if="!demo && !relationMode && activeProfiles[0]" class="rail-caption">本次采用 {{ activeProfiles[0].name }} · 档案性别 {{ profileGender(activeProfiles[0]) }}{{ activeProfiles[0].approximateTime ? ' · 约时按日期排盘' : '' }}</text>
-          <button class="link-action" @tap="openRules">计算口径</button>
+          <button class="link-action action-button" @tap="openRules">计算口径</button>
           <text v-if="pendingLongitude && !rulesOpen" class="notice">请在计算口径中补充出生地或改用民用时间。</text>
           <DetailDialog v-if="rulesOpen" title="计算口径" @close="rulesOpen = false">
             <view class="rules-box"><text class="panel-head">影响计算</text><text class="rail-caption">子时和真太阳时影响日柱、时柱。年月柱依交节时刻。</text>
@@ -649,14 +648,13 @@ function resetForMode() {
                 @update:model-value="draftGenders[p.id] = $event" />
               <text class="muted small">用于确定大运顺逆，仅随这一份盘保存。档案性别为{{ profileGender(p) }}。</text>
             </view>
-            <ColumnPicker
+            <SelectField hide-label
               label="子时规则"
-              :display="ruleLabel"
-              :value="rulesDraft.boundary"
+              :model-value="rulesDraft.boundary"
               :options="baziBoundaryChoices"
               @update:model-value="rulesDraft.boundary = $event"
             />
-            <button v-if="!demo" class="rail-btn" @tap="rulesDraft.solar = !rulesDraft.solar">
+            <button v-if="!demo" class="rail-btn action-button" @tap="rulesDraft.solar = !rulesDraft.solar">
               {{ rulesDraft.solar ? '真太阳时（近似）' : '出生地民用时间' }} · 切换
             </button>
             <view v-if="rulesDraft.solar && !demo">
@@ -671,8 +669,8 @@ function resetForMode() {
             <StudyLayerPicker v-model="draftLayers" />
             <text class="rail-caption">默认采用午夜换日、出生地民用时间，显示流月。显示列只控制流盘中的对照表。</text>
             <view v-if="draftSummary.length" class="rules-result"><text v-for="line in draftSummary" :key="line">{{ line }}</text></view>
-            <view class="scene-row"><button class="rail-btn" @tap="resetDraft">恢复默认</button>
-              <button class="rail-btn" @tap="rulesOpen = false">取消</button>
+            <view class="scene-row"><button class="rail-btn action-button" @tap="resetDraft">恢复默认</button>
+              <button class="rail-btn action-button" @tap="rulesOpen = false">取消</button>
               <button class="btn primary apply-rules" :disabled="rulesDraft.solar && missingLongitude" @tap="applyRules">应用</button></view>
             </view>
           </DetailDialog>
@@ -685,7 +683,7 @@ function resetForMode() {
           <button
             v-for="tab in personalTabs"
             :key="tab.key"
-            class="study-tab"
+            class="study-tab action-button"
             :class="{ chosen: personalTab === tab.key }" :aria-pressed="personalTab === tab.key"
             @tap="selectTab(tab.key)"
           >
@@ -698,17 +696,17 @@ function resetForMode() {
         <view v-if="loading" class="state-box" role="status"><text>正在排盘…</text></view>
         <view v-else-if="error" class="state-box"
           ><text class="error">{{ error }}</text
-          ><button class="rail-btn" @tap="readyCount ? read() : init()">重试</button></view
+          ><button class="rail-btn action-button" @tap="readyCount ? read() : init()">重试</button></view
         >
         <view v-else-if="!profiles.length && !isLocked" class="state-box"
-          ><text class="state-title">用谁的档案来看？</text
+          ><text class="state-title content-title">用谁的档案来看？</text
           ><text>只需先填姓名和出生日期，时辰可稍后补充。</text
           ><button class="btn primary" @tap="edit()">
             {{ identity && !identity.is_guest ? '添加出生档案' : '登录并添加档案' }}</button
-          ><button class="rail-btn see-demo" @tap="resetForMode">先看示例</button></view
+          ><button class="rail-btn see-demo action-button" @tap="resetForMode">先看示例</button></view
         >
         <view v-else-if="!study" class="state-box"
-          ><text class="state-title">{{ pendingLongitude ? '补充计算口径' : '想看谁和谁的相处？' }}</text
+          ><text class="state-title content-title">{{ pendingLongitude ? '补充计算口径' : '想看谁和谁的相处？' }}</text
           ><text>{{
             pendingLongitude
               ? '在计算口径里确认出生城市，或切换为民用时间。'
@@ -732,7 +730,7 @@ function resetForMode() {
             @cycle="openCycle"
             @edit="edit(members[0], undefined, 'clock')"
           />
-          <text v-if="study.chapter === 'relations'" class="relation-version">{{ relationStatus }}<text v-if="savedRecord"> · {{ displayDate(savedRecord.date) }}</text> · {{ study.version }}</text>
+          <text v-if="study.chapter === 'relations'" class="relation-version">{{ relationStatus }}<text v-if="savedRecord"> · {{ displayDate(savedRecord.date) }}</text></text>
           <StudyRelations :reading-id="reportId" :sample="demo"
             v-if="study.chapter === 'relations'"
             :key="members.join(',')"
@@ -747,16 +745,16 @@ function resetForMode() {
             @direction="rootDirection = $event"
           />
           <view v-if="relationMode" class="relation-tools">
-            <button v-if="!isLocked" class="rail-btn mobile-rel-action" role="button" tabindex="0"
+            <button v-if="!isLocked" class="rail-btn mobile-rel-action action-button" role="button" tabindex="0"
               @tap="goToSelection" @keydown.enter.prevent="goToSelection">调整参与者与场景</button>
-            <button v-if="study.members.length === 2" class="link-action toggle-details" role="button" tabindex="0"
+            <button v-if="study.members.length === 2" class="link-action toggle-details action-button" role="button" tabindex="0"
               :aria-expanded="detail" @tap="detail = !detail" @keydown.enter.prevent="detail = !detail">{{ detail ? '收起详版' : '查看详版' }}</button>
             <NavLink v-if="identity && !identity.is_guest" class="link" :to="destination('account', 'records', { kind: 'bazi-study', chapter: 'relations' })">
               合盘记录
             </NavLink>
           </view>
           <view v-if="reportId" class="record-actions"
-            ><button class="rail-btn" @tap="bookmark">{{ saved ? '已收藏' : '收藏这份解读' }}</button
+            ><button class="rail-btn action-button" @tap="bookmark">{{ saved ? '已收藏' : '收藏这份解读' }}</button
             ><ResultQuestion v-if="members.length <= 2" :reading-id="reportId" role-id="report" scope="本次保存的八字解读" />
             <ReadingEvidence v-if="savedRecord" :reading="savedRecord" />
           </view
@@ -796,7 +794,7 @@ function resetForMode() {
   z-index: 12;
   right: max(var(--content-gutter), calc((100vw - 1260px) / 2));
   bottom: calc(var(--shell-bottom-inset, 0px) + 8px);
-  min-height: 44px;
+  min-height: var(--control-height);
   background: var(--curtain);
   border: 1px solid var(--gilt-edge);
 }
@@ -842,9 +840,7 @@ function resetForMode() {
   font-family: var(--serif);
   letter-spacing: 0.08em;
   line-height: 1.22;
-  text-shadow:
-    0 3px 3px #0b0610,
-    0 0 14px #0c0614;
+
 }
 .mast-sub {
   font-size: 15px;
@@ -1002,7 +998,7 @@ function resetForMode() {
 .study-mobile-actions { display: none; }
 @media (max-width: 899px) {
   .study-mobile-actions { display: flex; gap: 8px; margin-bottom: 8px; }
-  .study-mobile-actions .rail-btn { min-height: 44px; }
+  .study-mobile-actions .rail-btn { min-height: var(--control-height); }
   .study-rail.mobile-rail-collapsed { display: none; }
   .has-personal-result .study-mast { display: none; }
   .study-mast {
@@ -1064,6 +1060,6 @@ function resetForMode() {
  .pair-slots { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; width:100%; }
 .pair-slot { min-width:0; display:grid; grid-template-rows:1fr auto; align-self:stretch; justify-items:stretch; }
 .member-selection { align-items:stretch; }
-.pair-slot .link-action { min-height:44px; text-align:left; }
+.pair-slot .link-action { min-height: var(--control-height); text-align:left; }
 @media (min-width:376px) and (max-width:767px) { .pair-slots { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 </style>

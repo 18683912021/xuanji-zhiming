@@ -251,7 +251,7 @@ function restart() {
             <text v-if="previous?.coins && !tossing" class="round-result" aria-live="polite">
               {{ previous.coins?.join(' + ') }} = {{ previous.value }} · {{ yaoLabels[previous.value] }}
             </text>
-            <view v-else class="round-result" role="status">{{ tossing ? '铜钱正在落定…' : '三枚钱的面值相加得一爻' }}</view>
+            <view v-else class="round-result" role="status">{{ tossing ? '铜钱正在落定…' : '字面记 2，背面记 3，三枚相加得一爻。' }}</view>
             <button v-if="tossing" class="btn" @tap="stopAnimation">跳过动画</button>
             <button v-else-if="lines.length < 6" class="btn primary" role="button" tabindex="0"
               @tap="recordRound()" @keydown.enter.prevent="recordRound()" @keydown.space.prevent="recordRound()">投三枚铜钱</button>
@@ -312,7 +312,7 @@ function restart() {
 .advanced-cast { border-top: 1px solid #b2926550; padding-top: 10px; }
 .cast-clock { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .yao-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.yao-choices .btn { min-height: 46px; gap: 7px; }
+.yao-choices .btn { gap: 7px; }
 .round-result { min-height: 23px; text-align: center; color: #f4dcac; }
 @media (max-width: 767px) {
   .cast-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }

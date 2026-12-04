@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { readingSource } from '../../shared/readingText'
 import DetailDialog from '../../components/DetailDialog.vue'
 import { publicationLabels, setWishPublication, wishWallDrafts } from './wishes'
 import WishWall from './WishWall.vue'
@@ -419,7 +420,7 @@ function abandonPending() {
     </view>
     <view v-else-if="page === 'start'" class="wish-grid">
       <view class="panel stack wish-panel wish-intro wish-stationery">
-        <text class="wish-heading">写下你想认真对待的一件事</text>
+        <text class="wish-heading content-title">写下你想认真对待的一件事</text>
         <text class="muted">可以是一件明天就能开始的小事，也可以是想留给以后的一句话。</text>
         <view class="wish-lines" aria-hidden="true" />
         <button class="btn primary wish-start" @tap="write">{{ pending ? '继续保存愿望' : wishDraft.state.value ? '继续写愿望' : '写下愿望' }}</button>
@@ -503,7 +504,7 @@ function abandonPending() {
         </view>
         <view v-if="result.slot" class="stack wish-reference">
           <text class="gold">{{ result.slot.name }} · {{ localClock(result.slot) }}</text>
-          <text class="muted small">{{ birthTimezoneLabel(result.timing.timezone) }} · {{ result.slot.source.name }} · {{ result.slot.source.version }}</text>
+          <text class="muted small">{{ birthTimezoneLabel(result.timing.timezone) }} · {{ readingSource(result.slot.source.name) }}</text>
           <NavLink v-if="result.slot.kind === 'phase'" class="link"
             :to="destination('today', 'calendar', { date: result.slot.date, timezone: result.timing.timezone, event: result.slot.id })">在日历核对月相</NavLink>
         </view>
@@ -598,7 +599,7 @@ function abandonPending() {
 .wish-prayer { display:flex; align-items:center; gap:10px; padding:10px 0; }
 .wish-progress { display:flex; align-items:center; min-height:44px; }
 .wish-lamp { width:52px; height:52px; overflow:hidden; border-radius:8px; border:1px solid var(--gilt-edge); }
-.wish-progress-option { min-height:40px; }
+.wish-progress-option { min-height: var(--control-height); }
 .wish-history-row { display:grid; gap:6px; padding:12px 0; border-top:1px solid #b291653a; }
 .wish-history-row .btn { justify-self:start; }
 .wish-snippet { overflow-wrap:anywhere; white-space:pre-wrap; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }

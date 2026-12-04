@@ -1,7 +1,7 @@
 import type { BirthProfile } from './state'
 import type { Calendar } from '../charts/bazi'
 
-import { BEIJING_TIME_ZONE } from '../../shared/beijingTime'
+import { BEIJING_TIME_ZONE, timeZoneLabel } from '../../shared/beijingTime'
 export { BEIJING_TIME_ZONE }
 export function profileTimePrecision(profile: Pick<BirthProfile, 'time' | 'approximateTime'>) {
   if (profile.approximateTime) return 'approximate'
@@ -42,8 +42,7 @@ function normalizeBirthTimezone(timezone: string) {
 }
 
 export function birthTimezoneLabel(timezone: string) {
-  const zone = normalizeBirthTimezone(timezone)
-  return [BEIJING_TIME_ZONE, 'Asia/Shanghai'].includes(zone) ? '北京时间' : zone
+  return timeZoneLabel(normalizeBirthTimezone(timezone))
 }
 
 export const clockOccurrences = [

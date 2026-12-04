@@ -1,9 +1,25 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
+export function headerInsets() {
+  let statusPadding = '0px'
+  let capsulePadding: string | undefined
+  // #ifdef MP-WEIXIN
+  const capsule = uni.getMenuButtonBoundingClientRect()
+  const { windowWidth, statusBarHeight } = uni.getWindowInfo()
+  statusPadding = (statusBarHeight || 0) + 'px'
+  if (capsule.top > 0 && capsule.left > 0) {
+    statusPadding = Math.max(statusBarHeight || 0, capsule.top - (56 - capsule.height) / 2) + 'px'
+    capsulePadding = Math.max(0, windowWidth - capsule.left + 8 - 16) + 'px'
+  }
+  // #endif
+  return { statusPadding, capsulePadding }
+}
+
 export function wechatTextSize() {
   // #ifdef MP-WEIXIN
   const size = uni.getAppBaseInfo().hostFontSizeSetting
-  if (size && size > 0) return size + 'px'
+  // WeChat serializes an undefined inline custom property as the literal "undefined".
+  return (size && size > 0 ? size : 16) + 'px'
   // #endif
 }
 

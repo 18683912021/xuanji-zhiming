@@ -27,7 +27,7 @@ const current = computed(() => entries.value.find(term => term.id === open.value
 </template>
 
 <style scoped>
-.astro-terms .chip { min-height: 36px; }
+.astro-terms .chip { min-height: var(--control-height); }
 .astro-term { padding: 9px; border-left: 2px solid var(--gilt-edge); }
 .astro-term .link { justify-self: start; }
 </style>

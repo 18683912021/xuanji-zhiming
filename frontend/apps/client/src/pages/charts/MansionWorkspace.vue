@@ -168,7 +168,7 @@ function addProfile(slot: 'first' | 'second') {
     <view v-if="mode === 'day'" class="mansion-layout">
       <view v-if="daily" class="panel reading-panel stack mansion-result" :class="daily.mansion.group">
         <text class="field-label">值日 · {{ daily.date }} · {{ zone }}</text>
-        <text class="mansion-name">{{ daily.mansion.id }}宿</text>
+        <text class="mansion-name content-title">{{ daily.mansion.id }}宿</text>
         <text class="gold">{{ daily.mansion.label }} · {{ daily.mansion.groupName }}</text>
         <text>{{ mansionMethodLabel(daily.method) }} · {{ mansionGroupNotes[daily.mansion.group].direction }}方</text>
         <text>{{ mansionGroupNotes[daily.mansion.group].meaning }}</text>
@@ -226,7 +226,7 @@ function addProfile(slot: 'first' | 'second') {
     <view v-else class="mansion-layout" :class="{ 'pair-layout': mode === 'pair' }">
       <view v-if="mode === 'natal' && natal" class="panel reading-panel stack mansion-result" :class="natal.mansion.group">
         <text class="field-label">本命 · {{ manual ? '临时查询' : first?.name }} · {{ natal.date }}</text>
-        <text class="mansion-name">{{ natal.mansion.id }}宿</text>
+        <text class="mansion-name content-title">{{ natal.mansion.id }}宿</text>
         <text class="gold">{{ natal.mansion.label }} · {{ natal.mansion.groupName }}</text>
         <text>{{ mansionMethodLabel(natal.method) }} · {{ mansionGroupNotes[natal.mansion.group].direction }}方 · 宿序第 {{ natal.order }}</text>
         <text>{{ mansionGroupNotes[natal.mansion.group].meaning }}</text>
@@ -362,7 +362,6 @@ function addProfile(slot: 'first' | 'second') {
 .north .group-sheet, .south .group-sheet { left: -100%; }
 .west .group-sheet, .south .group-sheet { top: -100%; }
 .group-cover .panel-head { z-index: 1; }
-.group-cover .panel-head { text-shadow: 0 1px 8px #170d20, 0 1px 4px #170d20; }
 .mansion-list { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 7px; }
 .atlas-entry { display: flex; gap: 7px; align-items: center; color: inherit; font-size: 14px; text-align: left;
   line-height: 1.4; width: 100%; min-width: 0; min-height: 48px; margin: 0; padding: 6px;
@@ -379,6 +378,6 @@ function addProfile(slot: 'first' | 'second') {
   .mansion-layout, .atlas-grid { grid-template-columns: 1fr; }
   .pair-layout .mansion-inputs { order: -1; }
   .mansion-tabs { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px; }
-  .mansion-tabs .chip { min-height: 44px; margin: 0; padding-inline: 3px; white-space: nowrap; }
+  .mansion-tabs .chip { min-height: var(--control-height); margin: 0; padding-inline: 3px; white-space: nowrap; }
 }
 </style>

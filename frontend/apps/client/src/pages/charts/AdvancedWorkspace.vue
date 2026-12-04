@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { timeZoneLabel } from '../../shared/beijingTime'
 import InterpretationPanel from '../../features/divination/InterpretationPanel.vue'
 import { chartGuide } from '../../features/charts/chartInterpretation'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
@@ -432,7 +433,7 @@ const guide = computed(() => {
     <view v-if="unavailable" class="panel stack advanced-panel">
       <view class="advanced-status-title"><AppIcon name="chart" /><text class="panel-head">时空盘与马盘 A/B</text></view>
       <text class="gold">暂不开放</text>
-      <text>时空盘的候选口径使用 UTC 时间平均和球面地点中点。相距接近反足时需要指定参考地点。时空盘和马盘还需确认采用的流派、A/B 方向及用例。</text>
+      <text>时空盘的候选口径使用两个出生时刻的中点和球面地点中点。相距接近反足时需要指定参考地点。时空盘和马盘还需确认采用的流派、A/B 方向及用例。</text>
       <view class="actions">
         <NavLink class="btn" :to="advancedDestination('composite', props.query.id, props.query.second)">查看组合盘</NavLink>
         <NavLink class="btn" :to="destination('charts', 'match-astro', { id: props.query.id, second: props.query.second })">查看双方比较盘</NavLink>
@@ -492,7 +493,7 @@ const guide = computed(() => {
               @tap="calculate" @keydown.enter.prevent="calculate" @keydown.space.prevent="calculate">{{ calculatedKey === draftKey ? '重新计算' : '计算盘面' }}</button>
           </template>
         </view>
-        <button class="advanced-settings-toggle" role="button" tabindex="0" :aria-expanded="settings"
+        <button class="advanced-settings-toggle action-button" role="button" tabindex="0" :aria-expanded="settings"
           @tap="settings = !settings" @keydown.enter.prevent="settings = !settings" @keydown.space.prevent="settings = !settings">
           <text class="panel-head">排盘资料</text><text class="gold small">{{ settings ? '收起' : '展开' }}</text>
         </button>
@@ -505,7 +506,7 @@ const guide = computed(() => {
             <text class="field-label">原快照出生资料</text>
             <view v-for="(member, index) in (isPair && partner ? [frozenFirst, frozenSecond] : [frozenFirst])" :key="member?.id" class="stack">
               <text class="gold">{{ isPair ? (index === 0 ? 'A · ' : 'B · ') : '' }}{{ member?.name }}</text>
-              <text class="muted small">{{ member?.chart.local_time ? advancedTime(member.chart.local_time) : (member?.chart.local_date || '') + ' · 时刻未知' }} · {{ member?.chart.place || member?.chart.timezone }}</text>
+              <text class="muted small">{{ member?.chart.local_time ? advancedTime(member.chart.local_time) : (member?.chart.local_date || '') + ' · 时刻未知' }} · {{ member?.chart.place || timeZoneLabel(member?.chart.timezone) }}</text>
             </view>
             <button v-if="isPair && partner" class="link" @tap="swapMembers">互换 A / B</button>
           </view>
@@ -535,7 +536,7 @@ const guide = computed(() => {
               </view>
             </view>
             <SelectField v-model="house" label="宫位制" :options="houseSystems" />
-            <SelectField v-model="zodiac" label="黄道制" :options="[{ value: 'tropical', label: '回归黄道' }, { value: 'sidereal', label: '恒星黄道 · Lahiri' }]" />
+            <SelectField v-model="zodiac" label="黄道制" :options="[{ value: 'tropical', label: '回归黄道' }, { value: 'sidereal', label: '恒星黄道 · 拉希里岁差' }]" />
             <view id="advanced-options"><text class="field-label">相位容许度（°）</text><input v-model="orb" class="field" type="digit" /></view>
             <view class="switch-row"><text>包含凯龙星与北交点</text><AppSwitch label="包含凯龙星与北交点" :checked="extras" @change="extras = $event" /></view>
             <SelectField v-if="extras" v-model="node" label="交点类型" :options="[{ value: 'true', label: '真北交点' }, { value: 'mean', label: '平均北交点' }]" />
@@ -572,8 +573,8 @@ const guide = computed(() => {
           <text v-if="chart.ascendant != null && chart.midheaven != null" class="small">
             上升 {{ degreeText(chart.ascendant, 3) }} · 天顶 {{ degreeText(chart.midheaven, 3) }}
           </text>
-          <text v-if="chart.local_time" class="muted small">{{ advancedTime(chart.local_time) }} · {{ chart.timezone }}</text>
-          <text class="muted small">{{ outputHouse }} · {{ output.settings.zodiac === 'sidereal' ? '恒星黄道 · Lahiri' : '回归黄道' }}</text>
+          <text v-if="chart.local_time" class="muted small">{{ advancedTime(chart.local_time) }} · {{ timeZoneLabel(chart.timezone) }}</text>
+          <text class="muted small">{{ outputHouse }} · {{ output.settings.zodiac === 'sidereal' ? '恒星黄道 · 拉希里岁差' : '回归黄道' }}</text>
           <button class="link" :aria-expanded="pane === 'data'" @tap="pane = pane === 'data' ? 'chart' : 'data'">
             {{ pane === 'data' ? '收起星体数据' : '查看星体数据' }}
           </button>
@@ -615,7 +616,7 @@ const guide = computed(() => {
         </view>
         <view class="stack advanced-rule">
           <text class="gold">时空盘、马盘 A/B · 暂不开放</text>
-          <text>时空盘可按 UTC 时间平均与球面地点中点建立，反足地点须另定参考点。流派、A/B 方向与用例确认后再开放。</text>
+          <text>时空盘可按两个出生时刻的中点与球面地点中点建立，反足地点须另定参考点。流派、A/B 方向与用例确认后再开放。</text>
           <view class="actions">
             <NavLink class="link" :to="advancedDestination('composite', profile?.id, other?.id)" @tap="rules = false" @click="rules = false">打开组合盘</NavLink>
             <NavLink class="link" :to="comparisonTarget" @tap="rules = false" @click="rules = false">打开双方比较盘</NavLink>
@@ -635,13 +636,13 @@ const guide = computed(() => {
 .advanced-status-title .app-icon { flex: none; width: 26px; height: 26px; }
 .advanced-settings-toggle {
   display: flex; justify-content: space-between; align-items: center; color: inherit; background: transparent;
-  margin: 0; padding: 5px 0; min-height: 44px; text-align: left; gap: 10px;
+  margin: 0; padding: 5px 0; min-height: var(--control-height); text-align: left; gap: 10px;
 }
 .advanced-title { color: #fff2d3; font: 700 clamp(22px, 3vw, 36px)/1.3 var(--serif); }
 .advanced-purposes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
-.advanced-purpose.chip { display: flex; align-items: center; justify-content: center; margin: 0; padding: 3px 5px; min-height: 42px; font-size: 13px; }
+.advanced-purpose.chip { display: flex; align-items: center; justify-content: center; margin: 0; padding: 3px 5px; min-height: var(--control-height); font-size: 13px; }
 .advanced-methods { gap: 4px; }
-.advanced-methods .chip { min-height: 38px; margin: 0; }
+.advanced-methods .chip { min-height: var(--control-height); margin: 0; }
 .advanced-context { color: #efdfed; overflow-wrap: anywhere; }
 .advanced-observation { padding: 6px 9px; border-left: 2px solid #b89067; }
 .advanced-result { position: relative; }

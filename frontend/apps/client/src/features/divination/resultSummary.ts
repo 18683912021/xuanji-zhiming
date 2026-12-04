@@ -1,3 +1,5 @@
+import { readableFacts } from '../../shared/readingText'
+import { beijingStamp, timeZoneLabel } from '../../shared/beijingTime'
 import { destination, type Query } from '../../shared/navigation'
 import { displayDate } from '../../shared/storage'
 import { signById, signs } from '../catalog/zodiac'
@@ -6,7 +8,7 @@ import { reportReturn } from '../ai/reportThemes'
 import { degreeText, houseSystems, type NatalResult } from '../charts/astro'
 import { localInterpretation, starRecord } from './interpretation'
 import type { Reading } from './records'
-import { cards, choicePosition, positionNotes, tarotVersion } from './tarot'
+import { cards, choicePosition, positionNotes } from './tarot'
 import { basicLiuyao, yaoNames } from './liuyao'
 
 export type ResultKind = 'tarot' | 'astro'
@@ -106,12 +108,12 @@ export function tarotSummary(reading?: Reading): ResultSummary | undefined {
   return {
     title: reading?.title || '塔罗示例',
     context: reading ? [displayDate(reading.date), reading.topic].filter(Boolean).join(' · ') : '公开示例 · 一直想跟朋友修复关系，今天可以从哪一步开始？',
-    source: !reading ? '公开示例 · 玄机知命塔罗牌义' : reading.snapshot ? '体验快照 · 玄机知命塔罗牌义' : '历史记录 · 当时保存的牌义',
+    source: !reading ? '公开示例 · 命盘说-万象有解塔罗牌义' : reading.snapshot ? '体验快照 · 命盘说-万象有解塔罗牌义' : '历史记录 · 当时保存的牌义',
     conclusion: first.summary || (drawn.length === 1 ? reading?.tarotAction : reading?.spreadReading) || meanings[0] || reading?.summary || facts[0]!,
     action: first.action || reading?.dailyText?.action || (drawn.length > 1 ? reading?.tarotAction : undefined) || '从一个牌位选出今天可以试的一小步。',
     facts,
     basis: [
-      { label: '资料与版本', value: [reading?.snapshot?.input_source || (reading ? '历史记录' : '固定示例牌面'), config?.spread, config?.timezone, reading?.version || tarotVersion].filter(Boolean).join(' · ') },
+      { label: '抽牌时使用的资料', value: [reading?.snapshot?.input_source || (reading ? '历史记录' : '固定示例牌面'), config?.spread, timeZoneLabel(config?.timezone)].filter(Boolean).join(' · ') },
       ...drawn.map((card, i) => ({ label: facts[i]!, value: [card.position_note || positionNotes[card.position], meanings[i]].filter(Boolean).join('。') })),
     ],
     icon: 'book',
@@ -128,19 +130,19 @@ export function natalSummary(chart: NatalResult, reading?: Reading): ResultSumma
   })
   const rising = chart.ascendant == null ? undefined : signs[Math.floor(chart.ascendant / 30)]?.name
   const facts = [...bodies.map(body => `${body.label} · ${body.names}`), rising ? '上升 · ' + rising : '上升 · 需出生时刻与地点']
-  const context = [chart.local_time?.replace('T', ' ') || chart.local_date, chart.place, chart.timezone].filter(Boolean).join(' · ')
+  const context = [chart.local_time?.replace('T', ' ') || chart.local_date, chart.place, timeZoneLabel(chart.timezone)].filter(Boolean).join(' · ')
   return {
     title: reading ? (chart.mode === 'date' ? '出生日期盘' : '西洋本命盘') : '西洋本命盘示例',
     context,
-    source: `${reading ? '体验快照' : '公开示例'} · pyephemera 星历`,
+    source: `${reading ? '体验快照' : '公开示例'} · 按出生日期计算的星体位置`,
     conclusion: rising ? `本命盘的上升点落在${rising}。` : chart.mode === 'date'
       ? '这份日期盘展示出生当天的太阳与月亮位置范围。' : '这份本命盘保留了出生时刻的星体位置。',
     facts,
     action: '挑一颗星体，查看它在这份快照中的位置。',
     basis: [
-      { label: '计算口径', value: [chart.zodiac === 'sidereal' ? '恒星黄道 · Lahiri' : '回归黄道', houseSystems.find(item => item.value === chart.house_system)?.label, chart.timezone, reading?.version || chart.ephemeris_version].filter(Boolean).join(' · ') },
+      { label: '计算口径', value: [chart.zodiac === 'sidereal' ? '恒星黄道 · 拉希里岁差' : '回归黄道', houseSystems.find(item => item.value === chart.house_system)?.label, timeZoneLabel(chart.timezone)].filter(Boolean).join(' · ') },
       ...bodies.map(body => ({ label: body.label, value: `${body.names} · 黄经 ${body.degrees}` })),
-      ...(chart.ascendant == null ? [{ label: '取样时段（UTC）', value: `${chart.utc_start || '未记录'} 至 ${chart.utc_end || '未记录'}` }] : [{ label: '上升点黄经', value: degreeText(chart.ascendant) }]),
+      ...(chart.ascendant == null ? [{ label: '出生当天的计算时段（北京时间）', value: `${beijingStamp(chart.utc_start || '未记录', true, true)} 至 ${beijingStamp(chart.utc_end || '未记录', true, true)}` }] : [{ label: '上升点黄经', value: degreeText(chart.ascendant) }]),
     ],
     icon: 'seal',
   }
@@ -148,7 +150,7 @@ export function natalSummary(chart: NatalResult, reading?: Reading): ResultSumma
 
 export function savedResultSummary(reading: Reading): ResultSummary {
   const { kind, snapshot } = reading
-  const data = snapshot?.evidence || []
+  const data = readableFacts(snapshot?.evidence || [])
   const lead = reading.study?.groups[0]?.insight || reading.study?.cards[0]
   const pair = reading.study?.pairs[0]
   const hexagram = reading.liuyao || (reading.lines ? basicLiuyao(reading.lines) : undefined)
@@ -164,12 +166,12 @@ export function savedResultSummary(reading: Reading): ResultSummary {
     ziwei: '先核对命宫、身宫及其保存的宫位与星体。', 'match-bazi': '先核对双方同一柱位，再选一件可以商量的事。',
   }
   const derived = kind === 'dream' && dream ? [{ label: '原梦境摘录', value: dream }]
-    : kind === 'mbti' && reading.personality ? [{ label: '题库版本', value: reading.personality.version }]
+    : kind === 'mbti' && reading.personality?.review?.length ? [{ label: '作答依据', value: '本次保存了 ' + reading.personality.review.length + ' 道题的作答。' }]
     : reading.bazi ? reading.bazi.pillars.map(item => ({ label: item.label, value: item.text + ' · ' + item.elements })) : []
   return {
     title: reading.title,
     context: displayDate(reading.date),
-    source: [snapshot?.input_source || (reading.online ? '历史记录' : '本机记录'), reading.version].filter(Boolean).join(' · '),
+    source: snapshot?.input_source || (reading.online ? '历史记录' : '本机记录'),
     conclusion, action: lead?.advice || actions[kind] || '选一项原始依据，和当时的问题对照后记下一步。',
     facts: [pair?.names.join(' × ') || '', ...data.slice(0, 2).map(item => item.label + ' · ' + item.value)].filter(Boolean),
     basis: [

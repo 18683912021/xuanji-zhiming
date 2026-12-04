@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { entryNumber } from '../../shared/readingText'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import NavLink from '../../components/NavLink.vue'
 import SelectField from '../../components/SelectField.vue'
@@ -193,8 +194,8 @@ async function save() {
     <template v-if="record?.oracle">
       <view class="oracle-result-layout">
         <view class="panel stack oracle-landing">
-          <OracleVessel :playing="moving" :landed="!moving" :number="record.oracle.id" />
-          <text class="gold small">{{ record.oracle.id }} · {{ record.oracle.title }}</text>
+          <OracleVessel :playing="moving" :landed="!moving" :number="entryNumber(record.oracle.id)" />
+          <text class="gold small">{{ [entryNumber(record.oracle.id), record.oracle.title].filter(Boolean).join(' · ') }}</text>
           <button v-if="moving" class="btn" @tap="settleMotion">跳过动画</button>
           <button v-else class="btn" @tap="animate">回放这次出签</button>
         </view>
@@ -218,7 +219,7 @@ async function save() {
       <view class="oracle-stage">
         <view class="stage-halo" aria-hidden="true" />
         <view class="oracle-object" aria-hidden="true">
-          <OracleVessel :playing="moving" :landed="landed" :number="selected?.oracle?.id" />
+          <OracleVessel :playing="moving" :landed="landed" :number="entryNumber(selected?.oracle?.id)" />
         </view>
         <view class="stage-copy stack">
           <text v-if="busy" class="gold" role="status">{{ moving ? '正在摇签筒…' : '正在读取签文…' }}</text>

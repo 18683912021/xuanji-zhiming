@@ -39,7 +39,7 @@ class Settings(BaseSettings):
     smtp_username: str = ""
     smtp_password: SecretStr | None = None
     smtp_security: Literal["starttls", "tls", "plain"] = "starttls"
-    wechat_app_id: str = "wx99173f0f5cf30a60"
+    wechat_app_id: str = "wx3d56701796124bd9"
     wechat_app_secret: SecretStr | None = None
 
     ai_provider: Literal["openai", "deepseek"] = "openai"

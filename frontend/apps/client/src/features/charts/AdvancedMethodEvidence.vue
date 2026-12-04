@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { timeZoneLabel, beijingStamp } from '../../shared/beijingTime'
 import { computed, ref } from 'vue'
 import DataTable from '../../components/DataTable.vue'
 import { signById } from '../catalog/zodiac'
@@ -112,19 +113,19 @@ const angles = computed(() => [
         <view><text>返照{{ details.body }}</text><text class="gold">{{ advancedDegree(details.return_degree) }}</text></view>
       </view>
       <text>黄经残差 {{ advancedDegree(details.residual, 8) }}</text>
-      <text>当地 {{ advancedTime(chart?.local_time) }} · {{ chart?.timezone }} · {{ advancedPlace(chart) }}</text>
-      <text>返回 UTC {{ advancedTime(chart?.utc) }}</text>
-      <text>UTC 搜索窗 {{ advancedTime(details.window_start) }} 至 {{ advancedTime(details.window_end) }}，截止时刻除外。</text>
+      <text>当地 {{ advancedTime(chart?.local_time) }} · {{ timeZoneLabel(chart?.timezone) }} · {{ advancedPlace(chart) }}</text>
+      <text>返照时刻（北京时间） · {{ beijingStamp(chart?.utc, true, true) }}</text>
+      <text>寻找返照的时段（北京时间） · {{ beijingStamp(details.window_start, true, true) }} 至 {{ beijingStamp(details.window_end, true, true) }}，截止时刻除外。</text>
       <text v-if="details.window_days">从 {{ result.settings.target_date }} 起查 {{ details.window_days }} 个当地公历日。</text>
       <text>返照地上升 {{ advancedDegree(chart?.ascendant) }} · 天顶 {{ advancedDegree(chart?.midheaven) }}</text>
     </template>
 
     <template v-else-if="details.ephemeris_utc">
       <view class="comparison-values dated">
-        <view><text>目标日 · 出生地</text><text class="gold">{{ result.settings.target_date }} · {{ base?.timezone }}</text></view>
-        <view><text>映射星历时刻 · UTC</text><text class="gold">{{ advancedTime(details.ephemeris_utc) }}</text></view>
+        <view><text>目标日 · 出生地</text><text class="gold">{{ result.settings.target_date }} · {{ timeZoneLabel(base?.timezone) }}</text></view>
+        <view><text>对应的星历时刻 · 北京时间</text><text class="gold">{{ beijingStamp(details.ephemeris_utc, true, true) }}</text></view>
       </view>
-      <text>出生 UTC {{ advancedTime(base?.utc) }}，经过 {{ details.elapsed_days }} 个公历日，映射 {{ details.mapped_days?.toFixed(9) }} 个星历日。</text>
+      <text>出生时刻（北京时间） · {{ beijingStamp(base?.utc, true, true) }}，经过 {{ details.elapsed_days }} 个公历日，映射 {{ details.mapped_days?.toFixed(9) }} 个星历日。</text>
       <text>{{ details.houses_basis }}</text>
       <text v-if="details.solar_arc != null">正向太阳弧 +{{ advancedDegree(details.solar_arc) }}</text>
       <view v-if="skyPoint" class="comparison-values">
@@ -170,35 +171,35 @@ const angles = computed(() => [
 
     <template v-else-if="result.method === 'relocation'">
       <view class="comparison-values">
-        <view><text>原出生地</text><text class="gold">{{ advancedPlace(base) }}</text><text>{{ base?.timezone }}</text></view>
-        <view><text>重置地点</text><text class="gold">{{ advancedPlace(chart) }}</text><text>{{ chart?.timezone }}</text></view>
+        <view><text>原出生地</text><text class="gold">{{ advancedPlace(base) }}</text><text>{{ timeZoneLabel(base?.timezone) }}</text></view>
+        <view><text>重置地点</text><text class="gold">{{ advancedPlace(chart) }}</text><text>{{ timeZoneLabel(chart?.timezone) }}</text></view>
       </view>
       <text>原地当地 {{ advancedTime(base?.local_time) }}；重置地当地 {{ advancedTime(chart?.local_time) }}。</text>
-      <text>同一出生 UTC {{ advancedTime(base?.utc) }}。</text>
+      <text>同一出生时刻（北京时间） · {{ beijingStamp(base?.utc, true, true) }}。</text>
       <text v-if="longitudeSample">{{ longitudeSample.name }}黄经原地 {{ advancedDegree(longitudeSample.before) }}，重置地 {{ advancedDegree(longitudeSample.after) }}。</text>
       <DataTable :headings="['宫位或轴点', '原盘', '重置盘']" :rows="angles" />
     </template>
 
     <view class="stack method-inputs">
       <text class="panel-head">所用资料与设置</text>
-      <text>{{ houseSystem }} · {{ result.settings.zodiac === 'sidereal' ? '恒星黄道 · Lahiri' : '回归黄道' }} · 容许度 {{ result.settings.orb }}°</text>
+      <text>{{ houseSystem }} · {{ result.settings.zodiac === 'sidereal' ? '恒星黄道 · 拉希里岁差' : '回归黄道' }} · 容许度 {{ result.settings.orb }}°</text>
       <text v-if="result.settings.target_date">输入日期 {{ result.settings.target_date }}</text>
       <text v-if="result.settings.location">
         {{ result.method === 'relocation' ? '重置地点' : '返照地点' }}
         {{ result.settings.location.place || '指定坐标' }} ·
-        {{ result.settings.location.latitude }}° / {{ result.settings.location.longitude }}° · {{ result.settings.location.timezone }}
+        {{ result.settings.location.latitude }}° / {{ result.settings.location.longitude }}° · {{ timeZoneLabel(result.settings.location.timezone) }}
       </text>
       <text v-if="result.settings.location?.place_source" class="muted small">{{ placePrecision(result.settings.location.place_source) }}</text>
       <text v-if="result.settings.extras">含凯龙星与{{ result.settings.node_type === 'mean' ? '平均' : '真' }}北交点</text>
       <view v-for="(member, index) in result.members" :key="member.id" class="stack method-member">
         <text class="gold">{{ result.method === 'composite' ? (index === 0 ? '成员 A · ' : '成员 B · ') : '' }}{{ member.name }}</text>
-        <text>出生 {{ advancedTime(member.chart.local_time) }} · {{ member.chart.timezone }} · {{ advancedPlace(member.chart) }}</text>
+        <text>出生 {{ advancedTime(member.chart.local_time) }} · {{ timeZoneLabel(member.chart.timezone) }} · {{ advancedPlace(member.chart) }}</text>
         <text v-if="member.chart.latitude != null && member.chart.longitude != null">
           纬度 {{ member.chart.latitude }}° · 经度 {{ member.chart.longitude }}°
         </text>
         <text v-if="member.chart.place_source" class="muted small">{{ placePrecision(member.chart.place_source) }}</text>
       </view>
-      <text class="muted small">规则 {{ result.version }} · 星历 {{ result.natal_version }}</text>
+      <text class="muted small">以上位置根据出生盘和所选方法计算。</text>
     </view>
   </view>
 </template>
@@ -222,7 +223,7 @@ const angles = computed(() => [
 .residual-labels { display: flex; justify-content: space-between; font-size: 12px; }
 .period-scroll, .point-scroll { min-width: 0; }
 .comparison-points { display: inline-flex; flex-wrap: nowrap; gap: 4px; width: max-content; }
-.comparison-points .chip { flex: none; min-height: 40px; margin: 0; white-space: nowrap; }
+.comparison-points .chip { flex: none; min-height: var(--control-height); margin: 0; white-space: nowrap; }
 .period-axis { display: flex; min-width: 680px; gap: 4px; }
 .period-axis.age-axis { min-width: 960px; }
 .period-segment {

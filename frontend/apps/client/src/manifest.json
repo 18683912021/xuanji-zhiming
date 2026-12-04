@@ -1,7 +1,7 @@
 {
-  "name": "玄机知命",
+  "name": "命盘说-万象有解",
   "appid": "",
-  "description": "玄机知命 · 命理、星象与自我探索",
+  "description": "命盘说-万象有解 · 命理、星象与自我探索",
   "versionName": "0.1.0",
   "versionCode": "10",
   "vueVersion": "3",
@@ -9,7 +9,7 @@
     "enable": false
   },
   "mp-weixin": {
-    "appid": "wx99173f0f5cf30a60",
+    "appid": "wx3d56701796124bd9",
     "lazyCodeLoading": "requiredComponents",
     "optimization": { "subPackages": true },
     "setting": {
@@ -21,7 +21,7 @@
     "mergeVirtualHostAttributes": true
   },
   "h5": {
-    "title": "玄机知命",
+    "title": "命盘说-万象有解",
     "router": {
       "mode": "hash"
     }

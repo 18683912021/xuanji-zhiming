@@ -6,8 +6,7 @@ import DetailDialog from '../../components/DetailDialog.vue'
 import NavLink from '../../components/NavLink.vue'
 import { destination } from '../../shared/navigation'
 import ZodiacBadge from './ZodiacBadge.vue'
-import FortuneSignPicker from './FortuneSignPicker.vue'
-import { pairEditorialVersion, signById, signs, zodiacPair } from './zodiac'
+import { signById, signs, signOptions, zodiacPair } from './zodiac'
 
 const props = defineProps<{ initial?: string; partner?: string; initialMode?: string; initialGroup?: string; candidateSign?: string; readScroll?: () => number }>()
 const initial = signs.find(sign => sign.id === props.initial)?.id || ''
@@ -18,7 +17,7 @@ const first = ref(initial)
 const second = ref(partner)
 const comparison = ref(initial && partner ? { first: initial, second: partner } : undefined)
 const evidence = ref(false)
-const choosingSide = ref<'first' | 'second'>()
+const pairFields = ref<InstanceType<typeof SelectField>[]>([])
 const slots = computed(() => [
   { key: 'first' as const, label: 'A · 第一位', id: first.value },
   { key: 'second' as const, label: 'B · 第二位', id: second.value },
@@ -76,7 +75,11 @@ function changeBrowseSign(id: string) {
   candidateTop = undefined
 }
 async function compare(a: string, b: string) {
-  if (!a || !b) { choosingSide.value = a ? 'second' : 'first'; return }
+  if (!a || !b) {
+    const target = slots.value[a ? 1 : 0]!
+    pairFields.value.find(field => field.$props.label === target.label + '的星座')?.open()
+    return
+  }
   const wide = uni.getWindowInfo().windowWidth >= 900
   if (mode.value === 'browse' && !wide) candidateTop = props.readScroll?.()
   comparison.value = { first: a, second: b }
@@ -101,10 +104,9 @@ function swap() {
     second.value = swapped.second
   }
 }
-function choose(id: string) {
-  if (choosingSide.value === 'first') first.value = id
-  else if (choosingSide.value === 'second') second.value = id
-  choosingSide.value = undefined
+function choose(side: 'first' | 'second', id: string) {
+  if (side === 'first') first.value = id
+  else second.value = id
 }
 function chartTarget(view: 'match-astro' | 'match-bazi') {
   return destination('charts', view, { from: 'zodiac-pair', firstSign: comparison.value?.first, secondSign: comparison.value?.second,
@@ -116,19 +118,20 @@ function chartTarget(view: 'match-astro' | 'match-bazi') {
   <view class="stack">
     <view class="panel reading-panel stack">
       <view v-if="mode === 'known'" class="pair-grid" aria-label="选择两位的太阳星座">
-        <button v-for="slot in slots" :key="slot.key" class="pair-slot" :class="{ chosen: slot.id }"
-          role="button" tabindex="0" aria-haspopup="dialog" @tap="choosingSide = slot.key"
-          @keydown.enter.prevent="choosingSide = slot.key" @keydown.space.prevent="choosingSide = slot.key">
-          <text class="muted small">{{ slot.label }}</text>
-          <ZodiacBadge v-if="slot.id" :sign="signById(slot.id)" contrast />
-          <text class="pair-slot-name">{{ slot.id ? signById(slot.id).name : '选择星座' }}</text>
-          <text v-if="slot.id" class="muted small">{{ signById(slot.id).range }}</text>
-        </button>
+        <SelectField v-for="slot in slots" ref="pairFields" :key="slot.key" hide-label :label="slot.label + '的星座'"
+          :model-value="slot.id" :options="signOptions" @update:model-value="choose(slot.key, $event)">
+          <template #trigger><view class="pair-slot" :class="{ chosen: slot.id }">
+            <text class="muted small">{{ slot.label }}</text>
+            <ZodiacBadge v-if="slot.id" :sign="signById(slot.id)" contrast />
+            <text class="pair-slot-name">{{ slot.id ? signById(slot.id).name : '选择星座' }}</text>
+            <text v-if="slot.id" class="muted small">{{ signById(slot.id).range }}</text>
+          </view></template>
+        </SelectField>
       </view>
       <SelectField v-else :model-value="browseFirst" label="我的星座" :options="options" @update:model-value="changeBrowseSign" />
       <view class="actions">
         <button v-if="mode === 'known'" class="btn primary pair-action" role="button" tabindex="0"
-          @tap="compare(first, second)" @keydown.enter.prevent="compare(first, second)">看两人相处</button>
+          @tap.stop="compare(first, second)" @keydown.enter.prevent="compare(first, second)">看两人相处</button>
         <button class="link" role="button" tabindex="0" @tap="setMode(mode === 'known' ? 'browse' : 'known')"
           @keydown.enter.prevent="setMode(mode === 'known' ? 'browse' : 'known')">{{ mode === 'known' ? '只知道自己的星座' : '选择两位星座' }}</button>
       </view>
@@ -190,10 +193,7 @@ function chartTarget(view: 'match-astro' | 'match-bazi') {
         </view>
       </view>
     </view>
-    <DetailDialog v-if="choosingSide" :title="choosingSide === 'first' ? '选择 A 的星座' : '选择 B 的星座'"
-      category="星座配对" return-label="返回配对" @close="choosingSide = undefined">
-      <FortuneSignPicker :selected="choosingSide === 'first' ? first : second" grid @select="choose" />
-    </DetailDialog>
+
     <DetailDialog v-if="evidence && details" title="配对依据" category="传统星座编辑参考" return-label="返回配对" @close="evidence = false">
       <view class="stack">
         <text class="gold">{{ details.result.name }} · {{ details.result.angle }}°</text>
@@ -202,7 +202,7 @@ function chartTarget(view: 'match-astro' | 'match-bazi') {
         <text>B · {{ details.b.name }} · {{ details.b.element }}象 · {{ details.b.quality }}</text>
         <text>{{ details.result.sameElement ? '共同元素 · ' + details.a.element + '象' : '元素差异 · ' + details.a.name + details.a.element + '象、' + details.b.name + details.b.element + '象' }}</text>
         <text>{{ details.result.sameQuality ? '共同属性 · ' + details.a.quality : '属性差异 · ' + details.a.name + ' ' + details.a.quality + '、' + details.b.name + ' ' + details.b.quality }}</text>
-        <text class="muted small">玄机知命星座配对编辑规则 · {{ pairEditorialVersion }}。个人星体相位以实际星盘为准。</text>
+        <text class="muted small">这里只比较两人的太阳星座。想看具体星体之间的角度，可以查看两人的出生盘。</text>
       </view>
     </DetailDialog>
   </view>
@@ -212,7 +212,7 @@ function chartTarget(view: 'match-astro' | 'match-bazi') {
 .pair-action { justify-self: start; }
 .pair-grid, .pair-layout, .candidate-grid { display: grid; gap: 10px; }
 .pair-grid, .candidate-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.pair-slot { display: grid; justify-items: center; align-content: center; gap: 5px; min-height: 96px; padding: 9px 5px; margin: 0; border: 1px dashed var(--gilt-edge); border-radius: 9px; background: var(--reading-contrast); }
+.pair-slot { display: grid; justify-items: center; align-content: center; gap: 5px; min-height: 96px; padding: 9px var(--select-arrow-space); margin: 0; border: 1px dashed var(--gilt-edge); border-radius: 9px; background: var(--reading-contrast); }
 .pair-slot.chosen { border-style: solid; border-color: var(--gold); }
 .pair-slot-name { color: var(--text); }
 .pair-takeaway { padding: 10px 12px; border-inline-start: 2px solid var(--gilt-edge); background: var(--reading-contrast); }

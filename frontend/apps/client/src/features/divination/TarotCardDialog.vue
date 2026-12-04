@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import DetailDialog from '../../components/DetailDialog.vue'
 import TarotCardArt from './TarotCardArt.vue'
-import { cardPractice, cards, tarotFamilies, tarotFamily, tarotVersion, type DrawnCard } from './tarot'
+import { cardPractice, cards, tarotFamilies, tarotFamily, type DrawnCard } from './tarot'
 
 const props = defineProps<{
   index: number; orientation?: string; returnLabel: string; localDeck?: boolean
@@ -32,12 +32,12 @@ const application = computed(() => cardPractice(props.index, reversed.value))
             :aria-pressed="selected === d.id" @tap="selected = d.id">{{ d.name }}{{ orientation === d.id ? ' · 本次抽到' : '' }}</button>
         </view>
         <view class="meaning-row" :class="{ 'drawn-direction': fromRecord }">
-          <text v-if="fromRecord && drawn?.position_note" class="meaning-label">{{ drawn.position_note }}</text>
+          <text v-if="fromRecord && drawn?.position_note" class="meaning-label content-title">{{ drawn.position_note }}</text>
           <text>{{ meaning }}</text>
           <text v-if="!fromRecord" class="muted small">{{ application?.theme }} · {{ application?.action }}</text>
         </view>
         <text v-if="application" class="muted small">{{ application.limit }}</text>
-        <text class="meaning-version">{{ fromRecord ? '本次抽取' : '玄机知命牌义库' }} · {{ fromRecord ? version || tarotVersion : tarotVersion }}</text>
+        <text class="meaning-version">{{ fromRecord ? '这次抽牌时保存的牌义' : '来自塔罗牌义图鉴' }}</text>
       </view>
     </view>
   </DetailDialog>

@@ -7,8 +7,8 @@ defineEmits<{ inspect: [insight: Insight] }>()
 <template>
   <view class="insight">
     <view class="insight-heading"
-      ><text>{{ insight.title }}</text
-      ><button class="inspect" role="button" tabindex="0" aria-haspopup="dialog" @keydown.enter.prevent="$emit('inspect', insight)" @keydown.space.prevent="$emit('inspect', insight)" :aria-label="'查看依据 · ' + insight.title" @tap="$emit('inspect', insight)">
+      ><text class="content-title">{{ insight.title }}</text
+      ><button class="inspect action-button" role="button" tabindex="0" aria-haspopup="dialog" @keydown.enter.prevent="$emit('inspect', insight)" @keydown.space.prevent="$emit('inspect', insight)" :aria-label="'查看依据 · ' + insight.title" @tap="$emit('inspect', insight)">
         查看依据
       </button></view
     >

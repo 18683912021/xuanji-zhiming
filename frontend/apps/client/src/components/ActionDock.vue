@@ -40,7 +40,7 @@ defineOptions({ options: { virtualHost: true } })
 <style scoped>
 .action-dock { display:flex; flex-wrap:wrap; align-items:center; gap:8px; min-width:0; }
 .action-dock :deep(.dock-message) { flex:1 0 100%; font-size:var(--reader-label); line-height:1.4; }
-.action-dock :deep(.btn) { min-height:44px; font-size:var(--reader-label); margin:0; }
+.action-dock :deep(.btn) { min-height: var(--control-height); font-size:var(--reader-label); margin:0; }
 @media (max-width:767px) {
   .action-dock.pinned { position:fixed; bottom:0; left:0; right:0; z-index:21; padding:8px var(--content-gutter) max(8px, env(safe-area-inset-bottom, 0px)); background:var(--curtain); border-top:1px solid var(--gilt-edge); }
   .action-dock.pinned :deep(.btn) { flex:1 1 auto; }

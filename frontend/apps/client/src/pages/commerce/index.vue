@@ -140,7 +140,7 @@ watch(() => identity.value?.id, () => {
 // #ifdef MP-WEIXIN
 onShareAppMessage(() => {
   const path = benefitsPage.value?.sharePath()
-  return path ? { title:'加入玄机知命 · 好友邀请', path } : { title:'玄机知命', path:urlFor(destination('home')) }
+  return path ? { title:'加入命盘说-万象有解 · 好友邀请', path } : { title:'命盘说-万象有解', path:urlFor(destination('home')) }
 })
 // #endif
 </script>

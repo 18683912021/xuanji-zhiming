@@ -200,7 +200,7 @@ function status(date: string | undefined, timezone?: string) {
         <NavLink v-for="{ item, date } in occurrences" :key="item.id" class="row-link event-row"
           :to="destination('account', 'event-edit', { id: item.id })">
           <AppIcon :name="item.birthday ? 'today' : 'note'" />
-          <view class="stack event-copy"><text>{{ item.title }}</text>
+          <view class="stack event-copy"><text class="content-title">{{ item.title }}</text>
             <text class="muted small">{{ displayDate(date || item.date) }} · {{ item.repeat }}{{ item.reminder ? ' · 提醒已选' : '' }}</text>
           </view>
           <text class="gold small">{{ status(date || (item.repeat === '单次' ? item.date : undefined), item.timezone) }}</text>

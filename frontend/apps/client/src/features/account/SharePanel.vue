@@ -235,7 +235,7 @@ function shareUrl(share: SharedItem) {
         <text class="panel-head">{{ group.title }}</text>
         <view v-for="item in group.links" :key="item.id" class="row">
           <NavLink v-if="stateOf(item) === 'active'" :to="destination('account', 'share', { id: item.id })">
-            <text class="block">{{ item.title }}</text>
+            <text class="block content-title">{{ item.title }}</text>
             <text class="muted small">{{ item.online ? '有效至 ' + displayDate(beijingStamp(item.expiresAt || '', true)) : '本机预览' }}</text>
           </NavLink>
           <view v-else class="stack"><text>{{ item.title }}</text><text class="muted small">{{ linkStates[stateOf(item)] }} · {{ displayDate(beijingStamp(item.expiresAt || '', true)) }}</text></view>
@@ -274,7 +274,7 @@ function shareUrl(share: SharedItem) {
 <style scoped>
 .share-card { position: relative; min-height: 230px; align-content: start; padding: 25px; border-color: #b5936991; background: radial-gradient(ellipse at 10% 0%, #4c3554, transparent 75%), #20152a; }
 .share-mark { width: 42px; height: 42px; }
-.share-heading { color: #f6dda8; font-size: 26px; text-shadow: 0 2px 6px #160d22; }
+.share-heading { color: #f6dda8; font-size: 26px; }
 .share-workspace { align-items: start; }
 .share-group + .share-group { padding-top: 14px; border-top: 1px solid var(--gilt-edge); }
 .share-card .panel-head { line-height: 1.4; }

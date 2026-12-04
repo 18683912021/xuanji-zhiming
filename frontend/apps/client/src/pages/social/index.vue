@@ -120,8 +120,8 @@ onShow(() => { community.value?.resume(); matching.value?.resume(); pairing.valu
 onShareAppMessage(() => {
   const share = pairing.value?.shareTarget()
   return share
-    ? { title: '玄机知命 · 八字关系摘要', path: urlFor(share) }
-    : { title: '玄机知命', path: urlFor(destination('home')) }
+    ? { title: '命盘说-万象有解 · 八字关系摘要', path: urlFor(share) }
+    : { title: '命盘说-万象有解', path: urlFor(destination('home')) }
 })
 // #endif
 const sourceId = ref('')
@@ -295,7 +295,7 @@ function shareCard() {
               "
             >
               <view
-                ><text class="block">{{ notice.title }}</text
+                ><text class="block content-title">{{ notice.title }}</text
                 ><text class="muted small">{{ notice.copy }}</text></view
               ><text class="gold">{{ notice.unread ? '标记已读' : '已读' }}</text>
             </button>

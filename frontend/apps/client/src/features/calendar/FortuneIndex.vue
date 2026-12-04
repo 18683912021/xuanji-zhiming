@@ -51,7 +51,7 @@ const bodyNames: Record<string, string> = {
       </view>
       <text class="muted small">{{ index.source }} · {{ selected.bodies.map(body => bodyNames[body] || body).join('、') }}</text>
       <text class="muted small">{{ beijingStamp(index.start) }} 至 {{ beijingStamp(index.end) }}，结束时刻不计入。</text>
-      <text class="muted small">{{ index.exact ? '取精确相位' : '容许度 ' + index.orb_limit + '°' }} · {{ index.version }}</text>
+      <text class="muted small">{{ index.exact ? '取精确相位' : '容许度 ' + index.orb_limit + '°' }}</text>
     </view>
   </DetailDialog>
 </template>

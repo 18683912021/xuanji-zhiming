@@ -77,7 +77,7 @@ def build_agent(
             id=source_id,
             title=deps.snapshot["label"],
             source="、".join(source["name"] for source in deps.snapshot.get("sources", []))
-            or "玄机知命已保存的体验结果",
+            or "命盘说-万象有解已保存的体验结果",
             version=deps.snapshot["rules_version"],
             reading_id=deps.reference_id,
         )

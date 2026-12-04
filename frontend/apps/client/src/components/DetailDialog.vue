@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { dismissDropdown } from '../shared/dropdown'
 import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import ModalLayer from './ModalLayer.vue'
 import ScrollRegion from './ScrollRegion.vue'
@@ -102,7 +103,7 @@ defineExpose({ dismiss })
         '--reader-unit': textSize, top: top + 'px', height: height ? height + 'px' : undefined, '--detail-top-gap': topGap + 'px',
       }">
         <view class="detail-scrim" aria-hidden="true" @tap="requestClose" @touchmove.stop.prevent @wheel.prevent />
-        <view ref="panel" class="detail-surface" :role="nativePortal ? 'dialog' : undefined" @focusin="focusedField"
+        <view ref="panel" class="detail-surface" @tap="dismissDropdown" :role="nativePortal ? 'dialog' : undefined" @focusin="focusedField"
           :aria-modal="nativePortal ? true : undefined" :aria-label="nativePortal ? title : undefined"
           :class="{ expanded, 'detail-opening': !reduceMotion && !closing, 'detail-closing': !reduceMotion && closing }">
           <view class="detail-head">
@@ -213,7 +214,7 @@ defineExpose({ dismiss })
   color: #fff0d1;
   font: 650 36px/1.28 var(--serif);
   letter-spacing: .055em;
-  text-shadow: 0 2px #3e2534, 0 4px 12px #14091dc7;
+
 }
 .detail-close, .detail-return, .detail-expand {
   margin: 0;
@@ -309,7 +310,7 @@ defineExpose({ dismiss })
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-height: 44px;
+    min-height: var(--control-height);
     min-width: 44px;
     padding: 7px 9px;
     line-height: 1.35;
@@ -342,7 +343,7 @@ defineExpose({ dismiss })
     padding: 9px 14px;
     text-align: center;
     width: 100%;
-    min-height: 44px;
+    min-height: var(--control-height);
     border-radius: 7px;
     color: #2b1c27;
     background: var(--gold-gradient, #e5c589);

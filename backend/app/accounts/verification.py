@@ -43,7 +43,7 @@ def _code_hash(
 
 def _send_smtp(settings: Settings, email: str, purpose: Purpose, code: str):
     message = EmailMessage()
-    message["Subject"] = "玄机知命 · " + LABELS[purpose] + "验证码"
+    message["Subject"] = "命盘说-万象有解 · " + LABELS[purpose] + "验证码"
     message["From"] = settings.smtp_sender
     message["To"] = email
     message.set_content(f"你的{LABELS[purpose]}验证码为 {code}，5 分钟内有效。")

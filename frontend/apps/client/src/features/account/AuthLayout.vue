@@ -1,19 +1,22 @@
 <script setup lang="ts">
+import { dismissDropdown } from '../../shared/dropdown'
 import AppIcon from '../../components/AppIcon.vue'
 import NavLink from '../../components/NavLink.vue'
 import ActionConfirmation from '../../components/ActionConfirmation.vue'
 import SceneImage from '../../components/SceneImage.vue'
 import { scenes } from '../../shared/artwork'
-import { destination } from '../../shared/navigation'
-import { useVisibleViewport } from '../../shared/visibleViewport'
+import { back, destination } from '../../shared/navigation'
+import { headerInsets, useVisibleViewport, wechatTextSize } from '../../shared/visibleViewport'
 
 defineProps<{ title: string; description?: string }>()
 const { keyboardBottom } = useVisibleViewport()
+const textSize = wechatTextSize()
+const { statusPadding, capsulePadding } = headerInsets()
 const authSceneStyle = { '--auth-tail-image': `url(${scenes.auth.mobile})` }
 </script>
 
 <template>
-  <view class="auth-shell" :class="{ 'above-keyboard': keyboardBottom }" :style="{ '--keyboard-bottom': keyboardBottom }">
+  <view class="auth-shell" @tap="dismissDropdown" :class="{ 'above-keyboard': keyboardBottom }" :style="{ '--keyboard-bottom': keyboardBottom, '--reader-unit': textSize }">
     <view class="auth-scene" aria-hidden="true">
       <!-- #ifdef H5 -->
       <view class="auth-tail" :style="authSceneStyle" />
@@ -28,9 +31,17 @@ const authSceneStyle = { '--auth-tail-image': `url(${scenes.auth.mobile})` }
       <view class="auth-header-inner">
         <NavLink class="auth-brand" :to="destination('home')" mode="reLaunch">
           <AppIcon name="seal" class="auth-brand-seal brand-seal" />
-          <text class="brand-lettering">玄机知命</text>
+          <text class="brand-lettering">命盘说-万象有解</text>
         </NavLink>
         <NavLink class="auth-home bar-control" :to="destination('home')" mode="reLaunch">首页</NavLink>
+      </view>
+    </view>
+    <!-- #endif -->
+    <!-- #ifdef MP-WEIXIN -->
+    <view class="auth-mobile-header" :style="{ paddingTop: statusPadding }">
+      <view class="auth-mobile-bar" :style="{ paddingRight: capsulePadding }">
+        <button class="page-return" aria-label="返回上一页" @tap="back(destination('home'))"><view class="page-return-mark" /></button>
+        <text class="page-title" role="heading" aria-level="1">{{ title }}</text>
       </view>
     </view>
     <!-- #endif -->
@@ -39,7 +50,7 @@ const authSceneStyle = { '--auth-tail-image': `url(${scenes.auth.mobile})` }
         <view class="auth-card-heading">
           <view class="auth-card-ornament" aria-hidden="true"><text>✦</text></view>
           <!-- #ifdef H5 -->
-          <text class="auth-title" role="heading" aria-level="1">{{ title }}</text>
+          <text class="auth-title content-title" role="heading" aria-level="1">{{ title }}</text>
           <!-- #endif -->
           <text v-if="description" class="auth-description">{{ description }}</text>
         </view>
@@ -176,7 +187,7 @@ const authSceneStyle = { '--auth-tail-image': `url(${scenes.auth.mobile})` }
   color: #fff0df;
   font: 700 clamp(32px, 3.7vw, 54px) / 1.18 var(--serif);
   letter-spacing: .09em;
-  text-shadow: 0 1px #bf8f60bd, 0 3px 2px #07030b, 0 4px 10px #07030be8, 0 0 22px #0b0612;
+
 }
 .auth-description {
   display: block;
@@ -250,6 +261,10 @@ const authSceneStyle = { '--auth-tail-image': `url(${scenes.auth.mobile})` }
   width: calc(100% - 32px);
 }
 /* #ifdef MP-WEIXIN */
+.auth-mobile-header { position: sticky; top: 0; z-index: 2; background: var(--curtain); }
+.auth-mobile-bar { display: flex; align-items: center; gap: 10px; margin-inline: 16px; min-height: 56px; }
+.auth-mobile-bar .page-return { position: static; width: 44px; min-height: 44px; padding: 0; justify-content: center; }
+.auth-mobile-bar .page-title { font-size: 23px; }
 .auth-stage { padding-top: clamp(36px, 12vh, 100px); }
 /* #endif */
 </style>

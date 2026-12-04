@@ -23,5 +23,5 @@ const options = computed(() => fortuneDateOptions(props.date, props.unit, props.
 <style scoped>
 .fortune-date-rail { max-width:100%; }
 .fortune-date-track { display:flex; gap:6px; align-items:center; width:max-content; padding:4px 2px; }
-.fortune-date { flex:none; min-height:44px; margin:0; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.fortune-date { flex:none; min-height: var(--control-height); margin:0; white-space:nowrap; font-variant-numeric:tabular-nums; }
 </style>

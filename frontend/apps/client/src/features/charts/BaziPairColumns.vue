@@ -11,7 +11,7 @@ defineProps<{
     <view v-for="(pillar, index) in first.chart.pillars" :key="pillar.label" class="pair-column">
       <text class="column-label">{{ pillar.label }}</text>
       <view v-for="(person, side) in [first, second]" :key="side" class="member-column">
-        <text class="member-name">{{ side === 0 ? 'A' : 'B' }} · {{ person.name }}</text>
+        <text class="member-name content-title">{{ side === 0 ? 'A' : 'B' }} · {{ person.name }}</text>
         <text class="ganzhi">{{ person.chart.pillars[index]?.text || '待定' }}</text>
         <text>{{ person.chart.pillars[index]?.deity || '十神待定' }}</text>
         <text>{{ person.chart.pillars[index]?.sound || '纳音待定' }}</text>

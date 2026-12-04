@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { beijingStamp, timeZoneLabel } from '../../shared/beijingTime'
 import { degreeText, type NatalResult } from './astro'
 import { placePrecision } from './chartBirth'
 
@@ -7,10 +8,10 @@ defineProps<{ chart: NatalResult }>()
 
 <template>
   <view class="stack">
-    <text class="gold">{{ chart.local_time?.replace('T', ' ') || chart.local_date }} · {{ chart.timezone }} · {{ chart.zodiac === 'sidereal' ? '恒星黄道' : '回归黄道' }}</text>
-    <text v-if="chart.utc" class="muted small">出生 UTC {{ chart.utc }}</text>
-    <text v-else-if="chart.utc_start" class="muted small">出生 UTC 范围 {{ chart.utc_start }} 至 {{ chart.utc_end }}</text>
-    <text v-if="chart.place_source" class="muted small">{{ chart.place }} · {{ placePrecision(chart.place_source) }} {{ chart.place_source.version || '' }}</text>
+    <text class="gold">{{ chart.local_time?.replace('T', ' ') || chart.local_date }} · {{ timeZoneLabel(chart.timezone) }} · {{ chart.zodiac === 'sidereal' ? '恒星黄道' : '回归黄道' }}</text>
+    <text v-if="chart.utc" class="muted small">出生时刻换算成北京时间 · {{ beijingStamp(chart.utc, true, true) }}</text>
+    <text v-else-if="chart.utc_start" class="muted small">出生日期覆盖的时段（北京时间） · {{ beijingStamp(chart.utc_start, true, true) }} 至 {{ beijingStamp(chart.utc_end || '未记录', true, true) }}</text>
+    <text v-if="chart.place_source" class="muted small">{{ chart.place }} · {{ placePrecision(chart.place_source) }}</text>
     <text v-if="chart.ascendant != null && chart.midheaven != null" class="gold small">
       上升 {{ degreeText(chart.ascendant, 4) }} · 天顶 {{ degreeText(chart.midheaven, 4) }}
     </text>

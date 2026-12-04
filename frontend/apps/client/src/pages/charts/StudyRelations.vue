@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { timeZoneLabel } from '../../shared/beijingTime'
 import InterpretationPanel from '../../features/divination/InterpretationPanel.vue'
 import { studyInterpretation } from '../../features/charts/studyInterpretation'
 import { computed, nextTick, onMounted, reactive, ref } from 'vue'
@@ -54,23 +55,23 @@ const guide = computed(() => {
   <view class="relations-result">
     <text class="overline">{{ result.scene }} · {{ result.members.length }} 人<text v-if="group"> · {{ result.pairs.length }} 组对照</text></text>
     <view class="relation-heading" :class="{ 'keep-names': !inPair && !group }">
-      <text v-if="!inPair" class="rel-title">{{ group ? result.members.map(m => m.name).join('、') : result.members.map((m) => m.name).join(' 与 ') }}</text>
+      <text v-if="!inPair" class="rel-title content-title">{{ group ? result.members.map(m => m.name).join('、') : result.members.map((m) => m.name).join(' 与 ') }}</text>
       <view class="relation-panel-tabs" aria-label="合盘面板">
-        <button v-for="item in panels" :key="item.key" class="person-filter" :aria-pressed="panel === item.key"
+        <button v-for="item in panels" :key="item.key" class="person-filter action-button" :aria-pressed="panel === item.key"
           :class="{active: panel === item.key}" @tap="showPanel(item.key)">{{ item.label }}</button>
       </view>
     </view>
     <scroll-view v-show="panel === 'parameters'" :scroll-top="scrollTops.parameters" @scroll="scrolled('parameters', $event.detail.scrollTop)" scroll-y class="relation-scroll param-scroll" aria-label="比较参数">
       <view class="panel-contents"><view v-for="m in result.members" :key="m.id" class="relation-point">
-        <text class="subhead">{{ m.name }}</text><text>{{ m.chart.solar_date }} · {{ studyPrecision(m) }}</text>
-        <text>{{ m.chart.birth_snapshot?.birth_time || '按日期取可定柱' }} · {{ m.chart.timezone }}</text>
+        <text class="subhead content-title">{{ m.name }}</text><text>{{ m.chart.solar_date }} · {{ studyPrecision(m) }}</text>
+        <text>{{ m.chart.birth_snapshot?.birth_time || '按日期取可定柱' }} · {{ timeZoneLabel(m.chart.timezone) }}</text>
         <text>{{ baziClockConvention(m.chart.day_boundary === 'local_23', m.chart.hour_stem_basis === 'split_zi') }}</text>
         <text>{{ m.chart.clock_basis === 'apparent_solar' ? '近似真太阳时 · 经度 ' + m.chart.longitude + '°' : '出生地民用时间' }}</text>
       </view>
     <view :id="inPair ? 'pair-relation-members' : 'relation-members'" class="member-links"
       ><text class="meta">查看个人命盘</text
       ><view class="pills"
-        ><button v-for="m in result.members" :key="m.id" class="open-member" role="button" tabindex="0" aria-haspopup="dialog" @tap="$emit('member', m.id)"
+        ><button v-for="m in result.members" :key="m.id" class="open-member action-button" role="button" tabindex="0" aria-haspopup="dialog" @tap="$emit('member', m.id)"
           @keydown.enter.prevent="$emit('member', m.id)">
           {{ m.name }}的原盘
         </button></view
@@ -80,15 +81,15 @@ const guide = computed(() => {
     </scroll-view>
     <scroll-view v-show="panel === 'compare'" :scroll-top="scrollTops.compare" @scroll="scrolled('compare', $event.detail.scrollTop)" scroll-y class="relation-scroll compare-scroll" aria-label="四柱对照">
       <view class="panel-contents"><template v-if="group">
-      <text class="subhead">查看具体搭配</text>
+      <text class="subhead content-title">查看具体搭配</text>
       <view class="pills">
-        <button class="person-filter" :class="{ active: !filter }" :aria-pressed="!filter" @tap="$emit('filter', '')">
+        <button class="person-filter action-button" :class="{ active: !filter }" :aria-pressed="!filter" @tap="$emit('filter', '')">
           全部配对
         </button>
         <button
           v-for="m in result.members"
           :key="m.id"
-          class="person-filter"
+          class="person-filter action-button"
           :class="{ active: filter === m.id }" :aria-pressed="filter === m.id"
           @tap="$emit('filter', m.id)"
         >
@@ -99,7 +100,7 @@ const guide = computed(() => {
         <button v-for="p in shown" :key="p.ids.join(',')" class="open-pair" role="button" tabindex="0" aria-haspopup="dialog" @tap="$emit('pair', p)"
           @keydown.enter.prevent="$emit('pair', p)">
           <view
-            ><text class="pair-name">{{ p.names.join(' × ') }}</text
+            ><text class="pair-name content-title">{{ p.names.join(' × ') }}</text
             ><text class="pair-facts">{{ p.headline }}</text>
             <text v-if="p.partial" class="pair-facts">有柱位待定</text></view
           ><text class="pair-action">{{ p.priority ? '关注' + p.priority.slice(2) + ' · ' : '' }}查看对照</text>
@@ -117,7 +118,7 @@ const guide = computed(() => {
     <view v-if="group" class="group-content">
       <view class="relation-points">
         <view v-for="item in morePatterns ? groupPatterns : groupPatterns.slice(0, 1)" :key="item.label" class="relation-point">
-          <view class="point-head"><text class="subhead">共同议题 · {{ item.label }}</text>
+          <view class="point-head"><text class="subhead content-title">共同议题 · {{ item.label }}</text>
             <button class="link" role="button" tabindex="0" :aria-label="'查看依据 · ' + item.label" @tap="$emit('inspect', item.insight)"
               @keydown.enter.prevent="$emit('inspect', item.insight)">查看依据</button>
           </view>
@@ -134,7 +135,7 @@ const guide = computed(() => {
     <template v-else>
       <view class="relation-points">
         <view v-for="item in overview.length ? overview : common" :key="item.id" class="relation-point" :id="(inPair ? 'pair-' : '') + 'relation-' + item.id">
-          <view class="point-head"><text class="subhead">{{ item.title }}</text>
+          <view class="point-head"><text class="subhead content-title">{{ item.title }}</text>
             <button class="link" role="button" tabindex="0" :aria-label="'查看依据 · ' + item.title" @tap="$emit('inspect', item)"
               @keydown.enter.prevent="$emit('inspect', item)">查看依据</button>
           </view>
@@ -150,7 +151,7 @@ const guide = computed(() => {
           ><button
             v-for="(p, i) in perspectives"
             :key="p.id"
-            class="perspective"
+            class="perspective action-button"
             :class="{ active: directionCard?.id === p.id }"
             role="button" tabindex="0" :aria-pressed="directionCard?.id === p.id"
             @tap="$emit('direction', p.id)" @keydown.enter.prevent="$emit('direction', p.id)"
@@ -203,7 +204,7 @@ const guide = computed(() => {
   font-size: clamp(25px, 3vw, 38px);
   color: #ffecd2;
   font-family: serif;
-  text-shadow: 0 3px 12px #160c1c;
+
   overflow-wrap:anywhere;
 }
 .pills {
@@ -235,7 +236,7 @@ const guide = computed(() => {
 .relation-point { display: grid; gap: 4px; }
 .point-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 8px; }
 .point-head .subhead { margin: 0; font-size: 1.05em; }
-.point-head .link { min-height:44px; }
+.point-head .link { min-height: var(--control-height); }
 .open-pair {
   display: flex;
   width: 100%;

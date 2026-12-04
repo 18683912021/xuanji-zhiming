@@ -101,6 +101,6 @@ async function save() {
 .crop-controls { gap:10px; }
 .crop-control { display:grid; gap:2px; }
 .crop-slider { display:grid; align-items:center; grid-template-columns:36px 1fr 36px; gap:6px; }
-.crop-slider .chip { min-width:34px; min-height:34px; padding:0; }
+.crop-slider .chip { min-width:34px; min-height: var(--control-height); padding:0; }
 .crop-current { display:flex; align-items:center; gap:8px; }
 </style>

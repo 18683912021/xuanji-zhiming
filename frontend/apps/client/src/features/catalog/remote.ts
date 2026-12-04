@@ -54,7 +54,7 @@ export function useFortune(sign: Readonly<Ref<Zodiac>>, date: Readonly<Ref<strin
 
 // Only published public editions enter this cache. A different date, zone or revision gets a separate entry.
 const publishedEditions = new Map<string, { value: Fortune; readAt: string }>()
-export function useFortunePeriod(sign: Readonly<Ref<Zodiac>>, date: Readonly<Ref<string>>, period: Readonly<Ref<FortunePeriod>>,
+export function useFortunePeriod(sign: Readonly<Ref<Zodiac | undefined>>, date: Readonly<Ref<string>>, period: Readonly<Ref<FortunePeriod>>,
   pinned?: { timezone: Readonly<Ref<string>>; revision: Readonly<Ref<number | undefined>>; contentRevision?: Readonly<Ref<number | undefined>>; keepPublished?: boolean }) {
   const result = shallowRef<Fortune>()
   const readAt = shallowRef('')
@@ -66,14 +66,14 @@ export function useFortunePeriod(sign: Readonly<Ref<Zodiac>>, date: Readonly<Ref
   const contentRevision = computed(() => pinned?.contentRevision?.value)
   const clockDay = computed(() => date.value ? '' : zonedDay(new Date(todayMoment.value), timezone.value))
   watch([sign, date, period, refresh, timezone, revision, contentRevision, clockDay], ([current, day, cycle, _count, zone, edition, published], _old, onCleanup) => {
-    const key = JSON.stringify([current.id, day || clockDay.value, cycle, zone, edition || 0, published || 0])
-    const previous = pinned?.keepPublished ? publishedEditions.get(key) : undefined
+    const key = JSON.stringify([current?.id, day || clockDay.value, cycle, zone, edition || 0, published || 0])
+    const previous = current && pinned?.keepPublished ? publishedEditions.get(key) : undefined
     result.value = previous?.value
     readAt.value = previous?.readAt || ''
     failed.value = false
-    if (!live) return
+    loading.value = Boolean(current && live)
+    if (!current || !live) return
     let active = true
-    loading.value = true
     onCleanup(() => { active = false })
     const params = 'period=' + cycle + '&timezone=' + encodeURIComponent(zone) + '&platform=' + clientPlatform()
       + (day ? '&day=' + encodeURIComponent(day) : '') + (edition ? '&revision=' + edition : '')

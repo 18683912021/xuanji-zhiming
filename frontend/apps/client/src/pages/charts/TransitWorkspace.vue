@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { beijingStamp, timeZoneLabel } from '../../shared/beijingTime'
 import ResultQuestion from '../../features/ai/ResultQuestion.vue'
 import InterpretationPanel from '../../features/divination/InterpretationPanel.vue'
 import { chartGuide } from '../../features/charts/chartInterpretation'
@@ -106,7 +107,7 @@ const sourceKey = computed(() => isPersonal ? natalId.value || archiveBasis.valu
 const lastSource = ref('')
 const chartSourceLabel = ref('')
 const appliedFold = ref('')
-const zodiacOptions = [{ value: 'tropical', label: '回归黄道' }, { value: 'sidereal', label: '恒星黄道 · Lahiri' }]
+const zodiacOptions = [{ value: 'tropical', label: '回归黄道' }, { value: 'sidereal', label: '恒星黄道 · 拉希里岁差' }]
 const nextOptions = [{ value: '1', label: '接下来 24 小时' }, { value: '3', label: '接下来 3 天' }, { value: '7', label: '接下来 7 天' }]
 const settingsChanged = computed(() => {
   const item = chart.value
@@ -337,8 +338,8 @@ const guide = computed(() => {
       <view class="panel transit-panel transit-clock">
         <view class="stack">
           <text class="panel-head">{{ chart ? chart.natal ? '本命盘行运' : '实时天象' : isPersonal ? '本命盘行运' : '实时天象' }}</text>
-          <text v-if="chart?.natal" class="muted">对照本命 · {{ chartSourceLabel }} · {{ chart.natal.local_date }} {{ chart.natal.timezone }}</text>
-          <text v-if="chart" class="gold">{{ isPersonal ? '目标时刻' : '观测时间' }} {{ chart.local.slice(0, 16).replace('T', ' ') }} · {{ chart.timezone }}</text>
+          <text v-if="chart?.natal" class="muted">对照本命 · {{ chartSourceLabel }} · {{ chart.natal.local_date }} {{ timeZoneLabel(chart.natal.timezone) }}</text>
+          <text v-if="chart" class="gold">{{ isPersonal ? '目标时刻' : '观测时间' }} {{ chart.local.slice(0, 16).replace('T', ' ') }} · {{ timeZoneLabel(chart.timezone) }}</text>
         </view>
         <view class="actions">
           <button class="btn" :disabled="pending || !chart" @tap="step(-1)">上一日</button>
@@ -350,7 +351,7 @@ const guide = computed(() => {
       <view v-if="chart && !chart.natal" class="panel stack transit-panel transit-lead">
         <template v-if="skyLead">
           <text class="panel-head">{{ skyLead.name }}</text>
-          <text class="gold">{{ skyLead.local.slice(0, 19).replace('T', ' ') }} · {{ chart.timezone }}</text>
+          <text class="gold">{{ skyLead.local.slice(0, 19).replace('T', ' ') }} · {{ timeZoneLabel(chart.timezone) }}</text>
           <NavLink class="link" :to="destination('today', 'star', { date: selectedDay, timezone: chart.timezone, event: skyLead.id })">查看当天事件与星历来源</NavLink>
         </template>
         <template v-else-if="calendar">
@@ -366,7 +367,7 @@ const guide = computed(() => {
           <text class="panel-head">行运{{ names[transitLead.first] }} — 本命{{ baseNames[transitLead.second] }}</text>
           <text class="gold">{{ transitLead.name }} · 实测角距 {{ transitLead.separation?.toFixed(4) }}° · {{ phaseLabels[transitLead.phase] }}</text>
           <text>{{ aspectReading(transitLead.angle) }}</text>
-          <text class="muted small">{{ windowLabel(transitLead) }}<text v-if="transitLead.window"> · {{ chart.timezone }}</text></text>
+          <text class="muted small">{{ windowLabel(transitLead) }}<text v-if="transitLead.window"> · {{ timeZoneLabel(chart.timezone) }}</text></text>
           <button class="link" @tap="inspect(transitLead)">展开这条行运的依据</button>
         </template>
         <text v-else class="muted">所选时刻在 {{ chart.orb }}° 容许度内没有主要行运相位。</text>
@@ -433,7 +434,7 @@ const guide = computed(() => {
             </view>
             <view v-else class="stack transit-list" aria-label="接下来精确相位">
               <SelectField v-model="futureDays" label="搜索时段" :options="nextOptions" @update:model-value="calculate(chart.utc, Number($event))" />
-              <text v-if="chart.days" class="muted small">搜索至 {{ chart.window_end.slice(0, 16).replace('T', ' ') }} · {{ chart.timezone }}</text>
+              <text v-if="chart.days" class="muted small">搜索至 {{ chart.window_end.slice(0, 16).replace('T', ' ') }} · {{ timeZoneLabel(chart.timezone) }}</text>
               <text v-if="!pending && !incoming.length" class="muted">所选时段内没有找到精确相位。</text>
               <button v-for="item in incoming" :key="[item.first,item.second,item.angle,item.exact_at].join(':')" class="row-link transit-row" @tap="inspect(item)">
                 <view class="stack transit-timeline"><text>{{ item.transit_name }} {{ aspectGlyphs[item.angle] }} {{ item.natal_name }}</text><text class="gold small">{{ displayedTime(item.exact_at) }}</text></view>
@@ -454,8 +455,8 @@ const guide = computed(() => {
   <DetailDialog v-if="natalSource && chart?.natal" title="源本命盘" category="行运所用的本命快照" return-label="返回行运"
     @close="natalSource = false">
     <view class="stack">
-      <text class="gold">{{ chartSourceLabel }} · {{ chart.natal.local_date }} · {{ chart.natal.timezone }}</text>
-      <text class="muted small">出生 UTC {{ chart.natal.utc }} · {{ chart.natal_version }}</text>
+      <text class="gold">{{ chartSourceLabel }} · {{ chart.natal.local_date }} · {{ timeZoneLabel(chart.natal.timezone) }}</text>
+      <text class="muted small">出生时刻（北京时间） · {{ beijingStamp(chart.natal.utc, true, true) }}</text>
       <view v-for="body in chart.natal.planets" :key="body.id" class="row">
         <text>{{ body.name }}</text><text v-if="body.longitude != null">{{ degreeText(body.longitude, 6) }}<text v-if="body.house"> · 第 {{ body.house }} 宫</text></text>
       </view>
@@ -467,9 +468,9 @@ const guide = computed(() => {
     <view class="stack">
       <text class="gold">标准 {{ activeSelection.angle }}° · 实测 {{ activeSelection.separation?.toFixed(4) }}°</text>
       <text>偏差 {{ activeSelection.orb.toFixed(6) }}° · 容许度 {{ chart.orb }}°</text>
-      <text v-if="'phase' in activeSelection">{{ phaseLabels[activeSelection.phase] }} · 本命盘版本 {{ chart.natal_version }}</text>
-      <text v-else>精确时刻 {{ displayedTime(activeSelection.exact_at) }} · {{ chart.timezone }}<text v-if="activeSelection.retrograde"> · 行运体逆行</text></text>
-      <text v-if="'phase' in activeSelection">{{ windowLabel(activeSelection) }}<text v-if="activeSelection.window"> · {{ chart.timezone }}</text></text>
+      <text v-if="'phase' in activeSelection">{{ phaseLabels[activeSelection.phase] }}</text>
+      <text v-else>精确时刻 {{ displayedTime(activeSelection.exact_at) }} · {{ timeZoneLabel(chart.timezone) }}<text v-if="activeSelection.retrograde"> · 行运体逆行</text></text>
+      <text v-if="'phase' in activeSelection">{{ windowLabel(activeSelection) }}<text v-if="activeSelection.window"> · {{ timeZoneLabel(chart.timezone) }}</text></text>
       <text class="muted small">依据为两颗星体的黄经最短角距。相位状态比较该时刻前后的角度偏差。</text>
       <text>{{ aspectReading(activeSelection.angle) }}</text>
       <AstroTermNotes :terms="[activeSelection.first, activeSelection.first === activeSelection.second ? undefined : activeSelection.second, 'aspect:' + activeSelection.angle]" />
@@ -485,7 +486,6 @@ const guide = computed(() => {
       <text>{{ selectedPlanet.retrograde ? '逆行' : '顺行' }}<text v-if="selectedPlanet.speed != null"> · {{ selectedPlanet.speed.toFixed(6) }}° / 日</text></text>
       <text v-if="planetSubjects[selectedPlanet.id]">可观察{{ planetSubjects[selectedPlanet.id] }}。</text>
       <AstroTermNotes :terms="[selectedPlanet.id, chart?.zodiac]" />
-      <text class="muted small">{{ chart?.ephemeris_version }}</text>
     </view>
   </DetailDialog>
 </template>

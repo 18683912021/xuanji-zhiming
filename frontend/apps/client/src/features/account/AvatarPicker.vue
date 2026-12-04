@@ -144,7 +144,7 @@ async function save() {
 .portrait-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:7px; }
 .portrait-choice { display:grid; justify-items:center; align-content:center; gap:4px; padding:7px 2px; min-width:0; border:1px solid #766379; border-radius:10px; background:#281d33; color:#ebe1ea; font-size:13px; line-height:1.35; }
 .portrait-choice.chosen { border-color:#efc97e; box-shadow:inset 0 0 0 1px #efc97e; background:#403040; }
-.avatar-paging .link,.avatar-groups .chip { min-height:36px; }
+.avatar-paging .link,.avatar-groups .chip { min-height: var(--control-height); }
 @media(max-width:350px){.portrait-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(min-width:680px){.portrait-grid{grid-template-columns:repeat(6,minmax(0,1fr))}}
 </style>

@@ -235,7 +235,7 @@ async function confirmWechat() {
           :error="fieldError?.id === 'security-confirm-password' ? fieldError.message : undefined"
           :focus-request="fieldError?.id === 'security-confirm-password' ? fieldError.request : undefined" autocomplete="new-password" label="确认新密码"
           kind="password" placeholder="再输入一次密码" @confirm="submit" />
-        <button v-if="canWechatVerify && member?.password_set" class="auth-text-link" :disabled="pending"
+        <button v-if="canWechatVerify && member?.password_set" class="auth-text-link action-button" :disabled="pending"
           @tap="wechatProof = !wechatProof">{{ wechatProof ? '改用当前密码验证' : '改用微信验证' }}</button>
         <text v-if="notice" class="auth-advice" aria-live="polite">{{ notice }}</text>
         <text v-if="error" class="auth-error" role="alert">{{ error }}</text>
@@ -243,9 +243,9 @@ async function confirmWechat() {
           {{ pending ? '正在处理…' : binding ? '确认绑定' : withWechat ? '验证微信并保存' : '保存' }}
         </button>
         <view class="auth-options auth-footer">
-          <button v-if="onboarding" class="auth-text-link" :disabled="pending"
+          <button v-if="onboarding" class="auth-text-link action-button" :disabled="pending"
             @tap="finishAuth(query, query.relocated, query.lostReading === '1')">稍后设置</button>
-          <NavLink v-else class="auth-text-link" :to="recovering ? loginPage : settingsPage" mode="redirect">
+          <NavLink v-else class="auth-text-link action-button" :to="recovering ? loginPage : settingsPage" mode="redirect">
             {{ recovering ? '返回登录' : '返回设置' }}
           </NavLink>
         </view>

@@ -11,7 +11,6 @@ import ArtworkThumbnail from '../../components/ArtworkThumbnail.vue'
 import { refreshAgentRoles, remoteRoles } from '../../features/ai/remote'
 import { officialRoles } from '../../features/ai/state'
 import { concerns } from '../../features/catalog/concerns'
-import { recentTools, rememberTool } from '../../features/catalog/recentTools'
 import AppIcon from '../../components/AppIcon.vue'
 import NavLink from '../../components/NavLink.vue'
 import SectionHeading from '../../components/SectionHeading.vue'
@@ -56,7 +55,6 @@ const { action: dailyAction } = useDailyTarot(!props.collection || props.collect
 
 const words = computed(() => catalogWords(search.value))
 const toolsVisible = computed(() => !directoryHome.value || shelf.value === 'tools' || !!words.value.length)
-const availableRecent = computed(() => recentTools.value.filter(includeTool))
 const independentChat = destination('ai', 'new', { from: 'explore' })
 const activeCollection = computed(() => props.collection?.id || filter.value)
 const collections = computed(() => {
@@ -82,7 +80,8 @@ const results = computed<{ id: string; title?: string; collection?: ToolCollecti
       id: item.id, title: props.collection ? undefined : item.title,
       collection: item, tools: matches.value.filter(tool => tool.collection === item.id),
     })).filter(item => item.tools.length))
-const matchingConcerns = computed(() => directoryHome.value && !filter.value ? searchConcerns(words.value).map(item => item.id) : [])
+const matchingConcerns = computed(() => directoryHome.value || props.collection
+  ? searchConcerns(words.value).map(item => item.id) : [])
 const topicScope = computed(() => {
   const selected = activeCollection.value
   return selected === 'tarot' || selected === 'divination' ? selected : undefined
@@ -232,10 +231,6 @@ function selectShelf(id: Shelf) {
   shelf.value = id
   railRestore.value = railLeft = 0
 }
-function openTool(tool: Tool, origin: string) {
-  remember('#' + urlFor(toolTarget(tool)), origin)
-  rememberTool(tool.to)
-}
 function appear() {
   void restore()
   void refreshMatchingAvailability()
@@ -245,17 +240,17 @@ watch(() => props.appearance, appear)
 onMounted(appear)
 onActivated(restore)
 
-async function showResults() {
+async function showResults(selector = '#explore-results') {
   // #ifdef MP-WEIXIN
   uni.hideKeyboard()
   // #endif
   await nextTick()
-  uni.pageScrollTo({ selector: '#explore-results', duration: reducedMotion.value ? 0 : 250 })
+  uni.pageScrollTo({ selector, duration: reducedMotion.value ? 0 : 250 })
 }
 
 function chooseCollection(id: string) {
   filter.value = id
-  void showResults()
+  void showResults(matchingConcerns.value.length ? '#explore-concerns-start' : '#explore-results')
 }
 
 function suggest(value: string) {
@@ -269,29 +264,23 @@ function suggest(value: string) {
   <view class="explore-directory" :class="{ 'explore-detail': collection, 'reduce-motion': reducedMotion }">
     <view ref="frame" class="explore-frame content-width" @click.capture="rememberTap" @tap="rememberTap">
       <view class="explore-intro">
-        <text class="explore-title" role="heading" aria-level="1">{{ title }}</text>
+        <text class="explore-title content-title" role="heading" aria-level="1">{{ title }}</text>
         <text v-if="collection" class="explore-description">{{ collection.description }}</text>
         <view class="explore-search" :class="{ 'is-focused': searchFocused }">
           <view class="explore-search-icon" aria-hidden="true" />
           <input v-model="search" class="explore-search-input" placeholder="搜索抽牌、起卦、生日等"
             placeholder-style="color: #c8b9d3" maxlength="60" aria-label="搜索主题或功能" confirm-type="search"
-            @focus="searchFocused = true" @blur="searchFocused = false" @confirm="showResults" />
+            @focus="searchFocused = true" @blur="searchFocused = false" @confirm="showResults()" />
           <button v-if="search" class="explore-clear" role="button" tabindex="0" aria-label="清空搜索"
             @tap="search = ''" @keydown.enter.prevent="search = ''" @keydown.space.prevent="search = ''">×</button>
         </view>
       </view>
 
-      <template v-if="directoryHome">
-        <view v-if="availableRecent.length && !words.length && shelf === 'tools'" class="explore-recent">
-          <text class="section-title">最近使用</text>
-          <view class="chips"><NavLink v-for="(tool, index) in availableRecent" :key="urlFor(tool.to)" class="chip" :id="'recent-' + index" :to="toolTarget(tool)" @tap="openTool(tool, 'recent-' + index)">{{ tool.title }}</NavLink></view>
-        </view>
-        <view class="shelf-navigation">
-          <view class="chips"><button v-for="item in shelves" :key="item.id" class="chip" :class="{ selected: shelf === item.id && !words.length }"
-            :aria-pressed="shelf === item.id && !words.length" @tap="selectShelf(item.id)">{{ item.title }}</button></view>
-          <NavLink class="btn primary" :to="independentChat" @tap="remember('#' + urlFor(independentChat))"><AppIcon name="ai" />问一件事 · AI 对话</NavLink>
-        </view>
-      </template>
+      <view v-if="directoryHome" class="shelf-navigation">
+        <view class="chips"><button v-for="item in shelves" :key="item.id" class="chip" :class="{ selected: shelf === item.id && !words.length }"
+          :aria-pressed="shelf === item.id && !words.length" @tap="selectShelf(item.id)">{{ item.title }}</button></view>
+        <NavLink class="btn primary shelf-chat" :to="independentChat" @tap="remember('#' + urlFor(independentChat))"><AppIcon name="ai" />问一件事 · AI 对话</NavLink>
+      </view>
 
       <view v-if="directoryHome && !toolsVisible && shelf === 'roles'" class="shelf-list">
         <SectionHeading title="AI 角色" />
@@ -299,7 +288,7 @@ function suggest(value: string) {
         <text v-else-if="!availableRoles.length" role="status" class="notice">{{ rolesPending ? '正在读取角色…' : '当前没有开放对话的角色。' }}</text>
         <NavLink v-for="role in availableRoles" :key="role.id" class="panel shelf-row" :to="roleLink(role.id)" @tap="remember('#' + urlFor(roleLink(role.id)))">
           <ArtworkThumbnail round :src="rolePortrait(role.id)"><AppIcon :glyph="role.glyph" /></ArtworkThumbnail>
-          <view class="shelf-copy"><text class="explore-tool-name">{{ role.name }}</text><text>{{ role.specialty }}</text></view>
+          <view class="shelf-copy"><text class="explore-tool-name content-title">{{ role.name }}</text><text>{{ role.specialty }}</text></view>
           <text class="explore-row-action">开始对话</text>
         </NavLink>
       </view>
@@ -317,12 +306,13 @@ function suggest(value: string) {
         <text v-else-if="!reportList.length" class="notice" role="status">当前没有开放的推荐报告。</text>
         <NavLink v-for="item in reportList" :key="item.id" class="panel shelf-row" :id="'report-' + item.id" :to="reportLink(item)" @tap="remember('#' + urlFor(reportLink(item)), 'report-' + item.id)">
           <ArtworkThumbnail :src="reportArtwork(item.topic) || '/static/topic-covers/report-folio.webp'"><AppIcon name="note" /></ArtworkThumbnail>
-          <view class="shelf-copy"><text class="explore-tool-name">{{ item.name }}</text><text>{{ item.sample_summary || item.description }}</text></view>
+          <view class="shelf-copy"><text class="explore-tool-name content-title">{{ item.name }}</text><text>{{ item.sample_summary || item.description }}</text></view>
           <text class="explore-row-action">看样例</text>
         </NavLink>
       </view>
 
       <view v-if="toolsVisible && matchingConcerns.length" class="explore-concerns">
+        <view id="explore-concerns-start" class="page-scroll-anchor" aria-hidden="true" />
         <SectionHeading title="你想了解什么？" />
         <ConcernGrid :ids="matchingConcerns" compact />
       </view>
@@ -346,7 +336,7 @@ function suggest(value: string) {
             <NavLink v-if="activeExample" class="link" :to="activeExample.to"
               @tap="remember('#' + urlFor(activeExample.to))">{{ activeExample.label }}</NavLink>
             <NavLink v-if="reportDirectory && !words.length && sampleTemplate" class="panel stack explore-report" :to="destination('ai', 'preview', { id: sampleTemplate.id, source: reportSource?.id, topic: sampleTemplate.topic || undefined })">
-              <text class="explore-tool-name">{{ sampleTemplate.name }}</text>
+              <text class="explore-tool-name content-title">{{ sampleTemplate.name }}</text>
               <text>样例 · {{ sampleTemplate.sample_summary }}</text>
               <text class="explore-meta">所需资料 · {{ sampleTemplate.requires }}。生成前可查看所需额度。</text>
               <text class="explore-row-action">{{ reportSource ? '使用已有记录预览' : '查看完整样例' }}</text>
@@ -354,18 +344,18 @@ function suggest(value: string) {
             <view v-if="matches.length" class="explore-sections">
               <view v-for="result in results" :key="result.id">
                 <view v-if="result.title" class="explore-section-heading">
-                  <text class="explore-section-title" role="heading" aria-level="2">{{ result.title }}</text>
+                  <text class="explore-section-title content-title" role="heading" aria-level="2">{{ result.title }}</text>
                   <text v-if="result.collection" class="explore-category-purpose">{{ result.collection.description }}</text>
                   <NavLink v-if="result.collection" class="link" :to="collectionDestination(result.collection.id)">打开目录</NavLink>
                 </view>
                 <view class="explore-tool-grid">
                   <NavLink v-for="(tool, index) in result.tools" :key="urlFor(tool.to)" class="explore-card-link" :id="'tool-' + result.id + '-' + index" :to="toolTarget(tool)"
-                    @tap="openTool(tool, 'tool-' + result.id + '-' + index)">
+                    @tap="remember('#' + urlFor(toolTarget(tool)), 'tool-' + result.id + '-' + index)">
                     <view class="explore-tool" hover-class="explore-pressed">
                       <image class="explore-tool-texture" :src="silkTexture" mode="aspectFill" aria-hidden="true" />
                       <view class="explore-tool-icon"><AppIcon :glyph="tool.glyph" /></view>
                       <view class="explore-tool-copy">
-                        <text class="explore-tool-name">{{ tool.title }}</text>
+                        <text class="explore-tool-name content-title">{{ tool.title }}</text>
                         <text v-if="tool.subtitle && tool.subtitle !== tool.description" class="explore-tool-subtitle">{{ tool.subtitle }}</text>
                         <text class="explore-tool-description">{{ tool.description }}</text>
                         <text class="explore-meta">{{ [toolStatus(tool), tool.needs || (!toolStatus(tool) ? '可直接体验' : '')].filter(Boolean).join(' · ') }}</text>
@@ -376,8 +366,8 @@ function suggest(value: string) {
                 </view>
               </view>
             </view>
-            <view v-else-if="!hasTopics && !matchingConcerns.length && words.length" class="explore-empty" role="status">
-              <text>没有找到与「{{ search.trim() }}」匹配的功能</text>
+            <view v-else-if="!hasTopics && words.length && (!matchingConcerns.length || activeCollection)" class="explore-empty" role="status">
+              <text>{{ activeCollection ? '当前分类没有' : '没有找到' }}与「{{ search.trim() }}」匹配的功能</text>
               <view class="chips">
                 <button v-for="item in suggestions" :key="item" class="chip" @tap="suggest(item)">{{ item }}</button>
               </view>
@@ -397,32 +387,31 @@ function suggest(value: string) {
   padding-bottom: 6px;
 }
 .explore-frame { position: relative; }
-.shelf-navigation,.explore-recent { display:grid; justify-items:start; gap:10px; margin:12px 0 18px; }
-.shelf-navigation .app-icon { width:24px; height:24px; margin-right:7px; }
+.shelf-navigation { display:grid; justify-items:start; gap:10px; margin:0 0 18px; }
+.shelf-chat { box-sizing: border-box; padding: 0 12px; }
+.shelf-chat .app-icon { width: 18px; height: 18px; }
 .shelf-list { display:grid; gap:10px; }
 .shelf-row { display:flex; align-items:center; gap:12px; background:#251a30ee; }
 .shelf-copy { display:grid; flex:1; gap:5px; min-width:0; font-size:var(--reader-label); overflow-wrap:anywhere; }
 .shelf-row .explore-row-action { flex:none; }
 .report-topic-items { display:flex; gap:6px; width:max-content; padding:3px 1px; }
-.report-topic-items .chip { flex:none; min-height:44px; }
-.explore-concerns { margin-bottom: 12px; }
+.report-topic-items .chip { flex:none; min-height: var(--control-height); }
+.explore-concerns { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); row-gap: 8px; margin-bottom: 12px; }
 .explore-shortcuts { margin: 0 0 12px; }
 .explore-intro {
   display: flex;
-  min-height: clamp(160px, 17vw, 236px);
   flex-direction: column;
   align-items: flex-start;
-  justify-content: center;
   gap: 15px;
   max-width: 590px;
-  padding: 15px 0 17px;
+  padding: 0 0 12px;
 }
 .explore-title {
   margin-left: -.04em;
   color: #fff2e8;
   font: 700 clamp(49px, 6.2vw, 87px)/1.08 var(--serif);
   letter-spacing: .085em;
-  text-shadow: 0 0 15px #0b0613d9, 0 4px 5px #0b0613dc, 0 13px 28px #0b0613d4;
+
 }
 .explore-description {
   color: #e1d5e9;
@@ -491,7 +480,7 @@ function suggest(value: string) {
   color: #fff3eb;
   font: 700 25px/1.24 var(--serif);
   letter-spacing: .045em;
-  text-shadow: 0 2px 8px #090612;
+
 }
 .explore-tool {
   position: relative;
@@ -536,7 +525,7 @@ function suggest(value: string) {
 .explore-tool-name {
   color: #fff0e6;
   font: 700 18px/1.27 var(--serif);
-  text-shadow: 0 2px 7px #08050e;
+
 }
 .explore-tool-description { color:#e4d7ec; max-width:42em; font-size:14px; line-height:1.55; text-shadow:0 1px 6px #0b0712; }
 .explore-tool-subtitle { color: #e4d7ec; font-size: 12px; }
@@ -576,7 +565,7 @@ function suggest(value: string) {
   .explore-tool:hover { transform: none; }
 }
 @media (max-width: 767px) {
-  .explore-intro { min-height: 0; gap: 7px; padding: 3px 0 12px; }
+  .explore-intro { gap: 7px; padding-bottom: 10px; }
   .explore-title { font-size: clamp(34px, 9vw, 48px); }
   .explore-description { width: 100%; max-width: 276px; font-size: 14px; }
   .explore-search { width: 100%; margin-top: 2px; min-height: 49px; }
@@ -601,7 +590,7 @@ function suggest(value: string) {
   overflow: auto; padding: 7px; border: 1px solid #bd956755; border-radius: 11px; background: #21162cee;
 }
 .explore-filter-items { display:grid; gap:5px; }
-.explore-filter { min-height:44px; padding:4px 8px; display:flex; align-items:center; gap:8px; text-align:left; justify-content:flex-start; }
+.explore-filter { min-height: var(--control-height); padding:4px 8px; display:flex; align-items:center; gap:8px; text-align:left; justify-content:flex-start; }
 .explore-filter .app-icon { width: 23px; height: 23px; }
 .explore-filter.selected { background: #533a47; border-color: #dfb575; color: #fff1ca; }
 .explore-meta { color: #e8ca98; font-size: 12px; overflow-wrap: anywhere; }
@@ -611,7 +600,7 @@ function suggest(value: string) {
   .explore-layout { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .explore-filters { position:static; display:block; max-height:none; padding:4px; }
   .explore-filter-items { display:flex; width:max-content; flex-wrap:nowrap; }
-  .explore-filter { flex: 0 0 auto; min-height: 44px; white-space: nowrap; }
+  .explore-filter { flex: 0 0 auto; min-height: var(--control-height); white-space: nowrap; }
   .explore-tool { min-height: 82px; }
 }
 

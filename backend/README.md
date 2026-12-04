@@ -1,4 +1,4 @@
-# 玄机知命后端
+# 命盘说-万象有解后端
 
 Python 3.12、FastAPI、SQLAlchemy 异步会话、asyncmy、MySQL 8.4 LTS、Alembic 和 Docker Compose。PC 和 H5 使用同源代理接入，API 放在 `/api/v1`。
 

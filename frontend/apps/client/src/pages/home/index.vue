@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, shallowRef, watch, type ComponentPublicInstance } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type ComponentPublicInstance } from 'vue'
 import { onHide, onPageScroll, onShow } from '@dcloudio/uni-app'
 import AppShell from '../../components/AppShell.vue'
 import AppIcon from '../../components/AppIcon.vue'
@@ -8,14 +8,14 @@ import SceneImage from '../../components/SceneImage.vue'
 import SectionHeading from '../../components/SectionHeading.vue'
 import SelectField from '../../components/SelectField.vue'
 import ZodiacBadge from '../../features/catalog/ZodiacBadge.vue'
-import { defaultProfile, refreshBirthProfiles } from '../../features/account/state'
+import { defaultProfile, profiles, refreshBirthProfiles } from '../../features/account/state'
 import { refreshConversations } from '../../features/ai/remote'
 import { sessions } from '../../features/ai/state'
 import { activateToday, todayClock } from '../../features/calendar/todayClock'
-import { todaySignOptions as signOptions, useTodaySubject } from '../../features/calendar/todaySubject'
+import { todaySignOptions as signOptions, usePublicHomeSign } from '../../features/calendar/todaySubject'
 import { useFortunePeriod, type FortunePeriod } from '../../features/catalog/remote'
-import { rememberTool } from '../../features/catalog/recentTools'
 import { finishHomeReturn, recordHomeStage, usePublishedCopy, type HomeTask } from '../../features/catalog/contentOps'
+import { signs } from '../../features/catalog/zodiac'
 import { usePersonalDaily } from '../../features/charts/personalDaily'
 import { continuableDrafts, experienceNames } from '../../features/divination/draft'
 import { useDailyTarot } from '../../features/divination/dailyTarot'
@@ -32,19 +32,32 @@ const copy = usePublishedCopy('home', ref(homeTasks))
 const taskByEntry: Record<string, HomeTask> = { 'home-today': 'today', 'home-tarot': 'tarot', 'home-natal-sample': 'natal' }
 const backdropStyle = { '--home-art': `url(${scenes.home.desktop})` }
 const date = computed(() => todayClock.value.day)
-const { sign, personal, subject, chooseSign, togglePersonal } = useTodaySubject()
-const { result: fortune, loading: fortuneLoading, failed: fortuneFailed, retry: retryFortune } = useFortunePeriod(sign, date, ref<FortunePeriod>('today'))
+const profileStatus = ref<'loading' | 'ready' | 'error'>(live ? 'loading' : 'ready')
+const resolvingProfile = computed(() => !defaultProfile.value && profileStatus.value !== 'ready')
+const personal = computed(() => !!defaultProfile.value)
+const publicMode = computed(() => profileStatus.value === 'ready' && profiles.state.value.length === 0)
+const needsDefault = computed(() => profileStatus.value === 'ready' && profiles.state.value.length > 0 && !defaultProfile.value)
+const { sign: publicSign, manual, chooseSign } = usePublicHomeSign(date, publicMode)
+const { result: fortune, loading: fortuneLoading, failed: fortuneFailed, retry: retryFortune } = useFortunePeriod(publicSign, date, ref<FortunePeriod>('today'))
 const analysisZone = computed(() => todayClock.value.timezone)
 const { result: personalResult, pending: personalLoading, issue: personalIssue, retry: retryPersonal } = usePersonalDaily(date, analysisZone, defaultProfile, personal)
+const birthSun = computed(() => personalResult.value?.facts.natal.planets.find(planet => planet.id === 'sun'))
+const profileSign = computed(() => signs.find(item => item.id === birthSun.value?.sign))
+const signNeedsTime = computed(() => (birthSun.value?.range?.signs.length ?? 0) > 1)
+const shownSign = computed(() => personal.value ? profileSign.value : publicSign.value)
 const member = computed(() => !live || (!!identity.value && !identity.value.is_guest))
 const personalTarget = computed(() => destination('today', 'personal', {
-  date: date.value, timezone: analysisZone.value, id: defaultProfile.value?.id, sample: defaultProfile.value ? undefined : '1', from: 'home',
+  date: date.value, timezone: analysisZone.value, id: defaultProfile.value?.id, from: 'home',
 }))
-const fortuneTarget = computed(() => destination('today', 'fortune', {
-  sign: sign.value.id, date: date.value, timezone: analysisZone.value, from: 'home',
-  revision: fortune.value?.revision ? String(fortune.value.revision) : undefined,
-  contentRevision: fortune.value?.content_revision ? String(fortune.value.content_revision) : undefined,
-}))
+const fortuneTarget = computed(() => {
+  const signId = shownSign.value?.id
+  const edition = publicMode.value && fortune.value?.sign === signId ? fortune.value : undefined
+  return destination('today', 'fortune', {
+    sign: signId, date: date.value, timezone: analysisZone.value, from: 'home',
+    revision: edition?.revision ? String(edition.revision) : undefined,
+    contentRevision: edition?.content_revision ? String(edition.content_revision) : undefined,
+  })
+})
 const calendarTarget = computed(() => destination('today', 'calendar', { date: date.value, timezone: analysisZone.value, from: 'home' }))
 const { action: dailyAction } = useDailyTarot()
 const quickTools = [
@@ -69,18 +82,41 @@ const recent = computed(() => {
   }
   if (record) return { title: record.title || experienceNames[record.kind], status: '回看结果', to: destination('account', 'result', { id: record.id, from: 'home' }) }
 })
-watch(() => identity.value?.id, () => { historyIds.value = undefined }, { flush: 'sync' })
+let homeRefresh = 0
 async function refreshHome() {
-  await restoreIdentity()
   if (!live) return
-  const owner = identity.value?.id
-  if (owner) void loadReadingSummaries({ limit: 8 }).then(({ items }) => {
-    if (identity.value?.id === owner) historyIds.value = items.map(item => item.id)
-  }).catch(() => { /* Keep the account's cached activity. */ })
-  await Promise.allSettled([refreshBirthProfiles(), refreshConversations()])
+  const run = ++homeRefresh
+  profileStatus.value = 'loading'
+  try {
+    await restoreIdentity(false, true)
+    if (run !== homeRefresh) return
+    const owner = identity.value?.id
+    if (owner) void loadReadingSummaries({ limit: 8 }).then(({ items }) => {
+      if (identity.value?.id === owner) historyIds.value = items.map(item => item.id)
+    }).catch(() => { /* Keep the account's cached activity. */ })
+    void refreshConversations().catch(() => undefined)
+    await refreshBirthProfiles()
+    if (run === homeRefresh) profileStatus.value = 'ready'
+  } catch {
+    if (run === homeRefresh) profileStatus.value = 'error'
+  }
 }
+watch(() => identity.value?.id, () => {
+  historyIds.value = undefined
+  void refreshHome()
+}, { flush: 'sync' })
 
 const frame = ref<ComponentPublicInstance>()
+// #ifdef H5
+// Move the same links so their focus order follows the layout at both widths.
+const desktopShortcutsHost = ref<ComponentPublicInstance>()
+const desktopShortcutsElement = computed(() => desktopShortcutsHost.value?.$el as HTMLElement | undefined)
+const desktopViewport = window.matchMedia('(min-width: 768px)')
+const desktopHome = ref(desktopViewport.matches)
+function syncHomeLayout() { desktopHome.value = desktopViewport.matches }
+onMounted(() => desktopViewport.addEventListener('change', syncHomeLayout))
+onBeforeUnmount(() => desktopViewport.removeEventListener('change', syncHomeLayout))
+// #endif
 let scroll = 0
 let departure: { top: number; trigger?: string } | undefined
 function remember(id?: string) {
@@ -143,6 +179,7 @@ onShow(async () => {
       <view class="home-backdrop" :style="backdropStyle" aria-hidden="true">
         <!-- #ifdef H5 -->
         <view class="nebula-band" />
+        <view class="nebula-band nebula-lower" />
         <!-- #endif -->
         <view class="hero-art"><SceneImage scene="home" priority /></view>
       </view>
@@ -150,70 +187,86 @@ onShow(async () => {
     <view ref="frame" class="content-width" @click.capture="rememberLink">
       <view class="home-first">
         <view class="hero-copy">
-          <text class="hero-title" role="heading" aria-level="1">窥天地玄机，<text class="title-line">知人生万象</text></text>
+          <text class="hero-title content-title" role="heading" aria-level="1">窥天地玄机，<text class="title-line">知人生万象</text></text>
         </view>
         <view class="home-panel today-card">
-          <view class="today-heading">
-            <text class="gold small today-date">{{ displayDate(date) }}</text>
-            <text class="section-title today-subject">{{ subject }}</text>
-          </view>
-          <view class="today-main">
-            <AppIcon v-if="personal" name="personal" class="today-glyph" />
-            <ZodiacBadge v-else :sign="sign" small />
+          <view class="today-reading">
+            <view class="today-emblem">
+              <ZodiacBadge v-if="shownSign" :sign="shownSign" small />
+              <AppIcon v-else name="personal" class="today-glyph" />
+            </view>
+            <view class="today-heading">
+              <text v-if="resolvingProfile || needsDefault" class="today-subject content-title">今日运势</text>
+              <text v-else-if="personal" class="today-subject content-title">{{ defaultProfile?.name }}的今日行运</text>
+              <SelectField v-else-if="publicSign" inline label="切换星座"
+                :model-value="publicSign.id" :options="signOptions" @update:model-value="chooseSign" />
+              <text class="today-date">{{ displayDate(date) }}</text>
+            </view>
             <view class="today-copy">
-              <template v-if="personal">
+              <template v-if="resolvingProfile">
+                <text class="muted" role="status">{{ profileStatus === 'error' ? '暂时无法读取默认档案。' : '正在读取默认档案…' }}</text>
+                <button v-if="profileStatus === 'error'" class="link today-retry" @tap="refreshHome">重试读取</button>
+              </template>
+              <text v-else-if="needsDefault" class="block today-result">选一份默认档案，查看对应的星座和今日行运。</text>
+              <template v-else-if="personal">
                 <template v-if="personalResult">
                   <text class="block today-result">{{ personalResult.editorial.focus }}</text>
-                  <text v-if="personalResult.index?.overall != null" class="gold small">参考指数 {{ personalResult.index.overall }} / 100</text>
-                  <text v-else-if="personalResult.index" class="muted small">四项齐全时显示综合分</text>
+                  <view class="today-basis">
+                    <text class="muted small">默认档案{{ profileSign ? ' · ' + profileSign.name : signNeedsTime ? ' · 太阳星座待确认' : '' }}</text>
+                    <text v-if="personalResult.index?.overall != null" class="gold small">参考指数 {{ personalResult.index.overall }} / 100</text>
+                    <text v-else-if="personalResult.index && !signNeedsTime" class="muted small">四项齐全时显示综合分</text>
+                  </view>
                 </template>
                 <text v-if="personalIssue" class="block muted small" role="status">{{ personalIssue }}</text>
                 <text v-else-if="personalLoading && !personalResult" class="muted" role="status">正在读取当天行运…</text>
               </template>
               <template v-else>
-                <text v-if="fortuneLoading" class="muted" role="status">正在读取今日指引…</text>
+                <text v-if="fortuneLoading || !publicSign" class="muted" role="status">正在读取今日指引…</text>
                 <template v-else>
-                  <text class="block today-result">{{ fortune?.action || fortune?.summary || sign.prompt }}</text>
-                  <text v-if="fortune?.availability === 'published'" class="block muted small">太阳星座大众稿 · 第 {{ fortune.revision }} 版</text>
+                  <text class="block today-result">{{ fortune?.action || fortune?.summary || publicSign.prompt }}</text>
+                  <text v-if="fortune?.availability === 'published'" class="block muted small">{{ manual ? '' : '随机星座 · ' }}按太阳星座解读</text>
                   <text v-else class="block muted small">
-                    {{ fortuneFailed ? '今日稿件暂不可读 · 星座图鉴' : live ? '今日暂无发布稿 · 星座图鉴' : '星座图鉴 · 常驻指引' }}
+                    {{ manual ? '' : '随机星座 · ' }}{{ fortuneFailed ? '今日运势暂时打不开 · 先看星座日常建议' : live ? '今日运势暂未更新 · 先看星座日常建议' : '来自星座图鉴的日常建议' }}
                   </text>
                 </template>
               </template>
+              <button v-if="!resolvingProfile && (personal ? personalIssue : fortuneFailed)" class="link today-retry" @tap="personal ? retryPersonal() : retryFortune()">重试读取</button>
             </view>
           </view>
-          <view class="today-controls">
-            <view class="today-actions">
-              <NavLink id="home-today" class="btn primary today-detail" :to="personal ? personalTarget : fortuneTarget" @tap="remember('home-today')">{{ copy.today?.content.title || '看今日运势' }}</NavLink>
-              <button v-if="defaultProfile" class="link today-switch" @tap="togglePersonal">{{ personal ? '切到星座' : '切到我的行运' }}</button>
-              <NavLink v-else-if="!member" class="link today-switch" :to="destination('login', undefined, { next: 'home' })">登录看我的行运</NavLink>
-              <NavLink v-else class="link today-switch" :to="personalTarget">看行运样例</NavLink>
-              <button v-if="personal ? personalIssue : fortuneFailed" class="link" @tap="personal ? retryPersonal() : retryFortune()">重试读取</button>
-            </view>
-            <SelectField
-              v-if="!personal"
-              class="today-sign"
-              label="星座"
-              :model-value="sign.id"
-              :options="signOptions"
-              @update:model-value="chooseSign"
-            />
+          <view v-if="personal || publicSign" class="today-actions">
+            <NavLink id="home-today" class="btn primary today-detail" :to="personal ? personalTarget : fortuneTarget" @tap="remember('home-today')">{{ copy.today?.content.title || '看今日运势' }}</NavLink>
+            <NavLink v-if="defaultProfile && profileSign" class="link today-switch" :to="fortuneTarget">看{{ profileSign.name }}运势</NavLink>
+            <NavLink v-else-if="defaultProfile" class="link today-switch" :to="destination('account', 'profile-edit', { id: defaultProfile.id, profileOrigin: 'profile' })">{{ signNeedsTime ? '补充出生时刻' : '查看出生档案' }}</NavLink>
+            <NavLink v-else-if="!member" class="link today-switch" :to="destination('login', undefined, { next: 'home' })">登录看我的行运</NavLink>
+            <NavLink v-else class="link today-switch" :to="destination('account', 'profile-edit', { profileOrigin: 'profiles' })">添加出生档案</NavLink>
           </view>
+          <view v-else-if="needsDefault" class="today-actions">
+            <NavLink class="btn primary today-detail" :to="destination('account', 'profiles')">选择默认档案</NavLink>
+          </view>
+          <!-- #ifdef H5 -->
+          <view ref="desktopShortcutsHost" class="desktop-shortcuts" />
+          <!-- #endif -->
         </view>
         <view class="quick-section">
           <SectionHeading title="常用工具" />
           <view class="quick-grid">
             <NavLink v-for="tool in quickTools" :id="'home-' + tool.view" :key="tool.view" class="quick-card" :to="tool.to"
-              @tap="remember('home-' + tool.view); rememberTool(tool.to)">
+              @tap="remember('home-' + tool.view)">
               <AppIcon :glyph="tool.glyph" /><text>{{ tool.view === 'tarot' ? copy.tarot?.content.title || tool.title : tool.title }}</text>
             </NavLink>
           </view>
         </view>
+        <!-- #ifdef H5 -->
+        <Teleport v-if="desktopShortcutsElement" :to="desktopShortcutsElement" :disabled="!desktopHome">
+        <!-- #endif -->
         <view class="day-links">
           <NavLink id="home-calendar" class="day-link" :to="calendarTarget" @tap="remember('home-calendar')"><AppIcon name="calendar" />星象日历</NavLink>
           <NavLink id="home-daily" class="day-link" :to="destination('divination', 'daily', { from: 'home' })" @tap="remember('home-daily')"><AppIcon name="draw" />{{ dailyAction }}</NavLink>
           <NavLink id="home-natal-sample" class="day-link" :to="destination('charts', 'astro', { sample: '1', from: 'home' })" @tap="remember('home-natal-sample')"><AppIcon name="chart" />{{ copy.natal?.content.title || '试读公开本命盘' }}</NavLink>
         </view>
+        <!-- #ifdef H5 -->
+        </Teleport>
+        <!-- #endif -->
       </view>
       <view v-if="recent" class="section-block">
         <SectionHeading title="继续上次" />
@@ -254,6 +307,12 @@ onShow(async () => {
   -webkit-mask-image: linear-gradient(transparent, #000 25%, #000 72%, transparent);
   mask-image: linear-gradient(transparent, #000 25%, #000 72%, transparent);
 }
+.nebula-lower {
+  top: 43%;
+  bottom: -17%;
+  transform: scaleX(-1);
+  opacity: .56;
+}
 .nebula-band::before {
   /* Sample the fog at the right edge, beyond the armillary sphere. */
   position: absolute;
@@ -266,14 +325,12 @@ onShow(async () => {
 }
 .hero-art {
   position: absolute;
-  top: -58px;
-  left: 43%;
-  width: clamp(840px, 78vw, 1200px);
-  height: clamp(560px, 52vw, 800px);
-  transform: translateX(-50%);
-  filter: brightness(1.12) contrast(1.045);
-  -webkit-mask-image: linear-gradient(90deg, transparent, #000 24%, #000 81%, transparent);
-  mask-image: linear-gradient(90deg, transparent, #000 24%, #000 81%, transparent);
+  top: 0;
+  left: 0;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  -webkit-mask-image: linear-gradient(#000 40%, transparent 95%);
+  mask-image: linear-gradient(#000 40%, transparent 95%);
 }
 .home-panel {
   position: relative;
@@ -298,63 +355,86 @@ onShow(async () => {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-items: center;
-  gap: 12px;
-  padding: 17px 19px;
-  border: 1px solid #a67d607e;
-  border-radius: 12px;
-  background: var(--silk-weave), radial-gradient(ellipse at 7% 0%, #483040ee, #24192aef 64%, #1b1325f5);
-  box-shadow: inset 0 1px #ffda9c28, inset 0 -1px #10081b8f, 0 7px 21px #0a040e57;
+  gap: 14px;
+  padding: 16px;
+  background: radial-gradient(ellipse at top left, #4d324785, transparent 65%),
+    linear-gradient(125deg, #2c1f34f7, #211829f7 70%);
 }
-.today-card :deep(.select-field) {
-  background-color: #181124ad;
+.today-reading {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas: "emblem heading" "copy copy";
+  align-items: center;
+  gap: 8px 11px;
+  min-width: 0;
 }
+.today-emblem {
+  grid-area: emblem;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+}
+.today-glyph { width: 42px; height: 42px; }
 .today-heading {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-  align-items: baseline;
-  justify-content: space-between;
-}
-.today-main {
+  grid-area: heading;
   display: flex;
   align-items: center;
-  gap: 13px;
+  gap: 10px;
+  min-width: 0;
+  color: #faeedb;
+  font: 650 calc(var(--reader-unit) * 1.25)/1.3 var(--serif);
 }
-.today-glyph {
-  flex: 0 0 49px;
-  width: 49px;
-  height: 49px;
+.today-subject { min-width: 0; overflow-wrap: anywhere; }
+.today-date {
+  margin-left: auto;
+  color: #d1b88f;
+  font: 500 calc(var(--reader-unit) * .8125)/1.4 var(--sans);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
-.home-shell .today-glyph { filter: drop-shadow(0 2px 3px #0a050d) drop-shadow(0 0 9px #dba8624d); }
-.today-copy { min-width: 0; }
-.today-result { color: #f9ecd9; line-height: 1.55; overflow-wrap: anywhere; }
-.today-subject { overflow-wrap: anywhere; }
-.today-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 12px;
+.today-copy {
+  grid-area: copy;
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+  line-height: 1.5;
 }
-.today-sign { flex: 1; min-width: 132px; }
+.today-result {
+  color: #fff0dc;
+  font-size: calc(var(--reader-unit) * 1.125);
+  font-weight: 550;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.today-basis { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+.today-retry { justify-self: start; min-height: var(--control-height); }
 .today-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0 12px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
 }
-.today-actions .link { min-height: 36px; display: inline-flex; align-items: center; }
-.today-detail { font-weight: 650; }
-.today-switch.link { color: var(--muted); }
+.today-actions .today-detail, .today-actions .today-switch {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: var(--control-height);
+  padding: 8px;
+  text-align: center;
+  font-size: var(--reader-label);
+  line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.today-switch.link { color: #d5c6dc; }
+.today-switch:focus-visible, .today-retry:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 
 .home-first { display:grid; gap:18px; align-content:start; }
-.hero-copy { display:flex; align-items:center; min-height:clamp(155px,19vw,268px); }
-.hero-title { color:#fff3e4; font:600 clamp(36px,4vw,62px)/1.18 var(--serif); letter-spacing:.05em; text-shadow:0 2px 9px #100b1c,0 0 21px #100b1c; }
+.hero-title { color:#fff3e4; font:600 clamp(41px,4.8vw,74px)/1.13 var(--serif); letter-spacing:.04em; }
 .title-line { display:block; color:#f4dfbd; }
-.hero-art { top:-12%; left:62%; width:min(85vw,1150px); height:min(57vw,770px); }
-.today-card { grid-template-columns:minmax(126px,.7fr) minmax(0,1.55fr) minmax(180px,1fr); }
-.today-heading { display:grid; }
-.today-controls { align-items:center; }
-.today-actions .today-detail { min-height:44px; margin:0; }
+.desktop-shortcuts { display: none; }
 .quick-section { display:grid; gap:12px; }
 .quick-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; }
 .quick-card,.day-link { display:flex; justify-content:center; align-items:center; gap:10px; min-width:0; min-height:54px; color:#f8e7cd; }
@@ -367,22 +447,70 @@ onShow(async () => {
 .directory-copy { display:grid; min-width:0; gap:5px; flex:1; overflow-wrap:anywhere; }
 .arrow { color:var(--gold); font-size:24px; }
 .quick-card:focus-visible,.directory-card:focus-visible,.today-detail:focus-visible,.day-link:focus-visible { outline:2px solid var(--gold); outline-offset:2px; }
+/* #ifdef H5 */
+@media (min-width: 768px) {
+  .home-first { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0; }
+  .hero-art {
+    left: 72%;
+    width: clamp(900px, 100vw, 1536px);
+    aspect-ratio: 3 / 2;
+    transform: translateX(-50%);
+    filter: brightness(1.12) contrast(1.045);
+    -webkit-mask-image: linear-gradient(90deg, transparent, #000 24%, #000 81%, transparent);
+    mask-image: linear-gradient(90deg, transparent, #000 24%, #000 81%, transparent);
+  }
+  .hero-copy {
+    display: grid;
+    align-content: center;
+    justify-items: start;
+    min-height: clamp(365px, 36vw, 520px);
+    padding: 36px 0;
+  }
+  .hero-copy::before {
+    content: '';
+    width: clamp(94px, 15vw, 184px);
+    height: 2px;
+    margin-bottom: clamp(13px, 1.8vw, 23px);
+    background: linear-gradient(90deg, #e8bf76, #f5d9a6 11%, #a5753d 39%, transparent 95%);
+  }
+  .today-card {
+    grid-column: 1 / -1;
+    grid-template-columns: minmax(0, 1fr) clamp(136px, 13vw, 164px);
+    gap: 12px clamp(20px, 3vw, 42px);
+    padding: 18px clamp(20px, 2.4vw, 30px) 8px;
+  }
+  .today-reading {
+    grid-template-areas: "emblem heading" "emblem copy";
+    gap: 0 16px;
+  }
+  .today-heading { gap: 14px; font-size: calc(var(--reader-unit) * 1.375); }
+  .today-date {
+    margin-left: 0;
+    padding-left: 14px;
+    border-left: 1px solid var(--gilt-edge);
+  }
+  .today-actions {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .desktop-shortcuts { display: block; grid-column: 1 / -1; border-top: 1px solid var(--gilt-edge); }
+  .day-links { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  .day-link { min-height: 44px; border: 0; }
+  .quick-section { grid-column: 1 / -1; margin-top: 25px; }
+}
 @media (max-width:767px) {
+/* #endif */
   .nebula-band { display:none; }
   .home-first { min-height:calc(100vh - var(--shell-header-height) - var(--mobile-tab-height)); min-height:calc(100svh - var(--shell-header-height) - var(--mobile-tab-height)); align-content:space-evenly; gap:13px; padding:10px 0; }
-  .hero-copy { min-height:clamp(82px,27vw,144px); }
-  .hero-title { font-size:clamp(24px,6.5vw,38px); }
-  .hero-art { top:0; left:75%; width:min(55vw,290px); height:min(82.5vw,435px); filter:none; mask-image:radial-gradient(ellipse 60% 55% at 50% 22%,#000 43%,transparent); }
-  .today-card { grid-template-columns:minmax(0,1fr); padding:13px; gap:8px; }
-  .today-heading { display:flex; }
-  .today-glyph { width:35px; height:35px; flex-basis:35px; }
-  .today-actions { gap:3px 10px; }
-  .today-actions .today-switch { font-size:var(--reader-label); }
-  .today-sign { min-width:105px; }
+  /* The brass instrument ends about 40% of the portrait's width below its top. */
+  .hero-copy { padding-top: 41vw; text-align: center; }
+  .hero-title { display: block; font-size: clamp(24px, 6.5vw, 38px); }
   .quick-grid { gap:7px; }
   .quick-card { flex-direction:column; gap:4px; min-height:74px; }
   .quick-card .app-icon { width:30px; height:30px; }
   .directory-grid { grid-template-columns:minmax(0,1fr); }
   .day-links { gap:8px; }
+/* #ifdef H5 */
 }
+/* #endif */
 </style>

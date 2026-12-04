@@ -45,7 +45,7 @@ defineOptions({ options: { virtualHost: true } })
       :style="point(planet.degree, 23)"
       >{{ planet.planet.slice(0, 1) }}</text
     >
-    <text class="wheel-title">{{ title }}</text>
+    <text class="wheel-title content-title">{{ title }}</text>
   </view>
 </template>
 

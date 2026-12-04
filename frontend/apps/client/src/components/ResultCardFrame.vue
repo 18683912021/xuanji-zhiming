@@ -25,7 +25,7 @@ const stateLabel = computed(() => {
   <view class="result-card" :class="[state && 'is-' + state, { 'is-selected': selected }]" :aria-busy="state === 'loading'">
     <view class="result-heading">
       <view class="result-title-group">
-        <text class="result-title">{{ title }}</text>
+        <text class="result-title content-title">{{ title }}</text>
         <text v-if="date" class="muted small">{{ date }}</text>
       </view>
       <view v-if="stateLabel || selected" class="result-status" role="status">

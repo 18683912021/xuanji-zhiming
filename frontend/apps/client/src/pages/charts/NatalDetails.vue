@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { timeZoneLabel } from '../../shared/beijingTime'
 import { usePageAnchor } from '../../shared/listViewport'
 import ScrollRegion from '../../components/ScrollRegion.vue'
 import { computed, nextTick, ref, watch, type ComponentPublicInstance } from 'vue'
@@ -93,7 +94,7 @@ function inspectAspect(item?: AstroAspect) {
       <text class="planet-evidence" :data-planet="planet.id">{{ planetPosition(planet) }}</text>
       <text v-if="planet.house">第 {{ planet.house }} 宫 · {{ houseSystem }}</text>
       <text v-if="planet.speed != null">黄经速度 {{ planet.speed.toFixed(6) }}° / 日</text>
-      <text class="muted small">{{ chart.ephemeris_version || '历史星历快照' }} · {{ chart.timezone || '见原始档案' }}</text>
+      <text class="muted small">星体位置按出生资料计算 · {{ timeZoneLabel(chart.timezone) || '时区见原始档案' }}</text>
       <text class="gold">传统解读</text>
       <text v-if="planet.house">{{ planet.name }}常用来观察{{ planetSubjects[planet.id] }}。第 {{ planet.house }} 宫关联{{ houses[planet.house - 1] }}，可以回想这个领域中的一个具体例子。</text>
       <text v-else>{{ planet.name }}常用来观察{{ planetSubjects[planet.id] }}。<text v-if="planet.range">日期盘保留当日可能范围。</text></text>

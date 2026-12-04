@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { readingSource } from '../../shared/readingText'
+import { timeZoneLabel } from '../../shared/beijingTime'
 import InterpretationPanel from '../../features/divination/InterpretationPanel.vue'
 import { chartGuide } from '../../features/charts/chartInterpretation'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
@@ -444,7 +446,7 @@ const guide = computed(() => {
             <view class="ziwei-board" :class="{ 'ziwei-list': layout === 'list', 'ziwei-expanded': enlarged && layout === 'matrix' }">
               <view class="ziwei-center">
                 <text class="center-emblem" aria-hidden="true">斗</text>
-                <text class="gold center-title">{{ diagram.element }}</text>
+                <text class="gold center-title content-title">{{ diagram.element }}</text>
                 <text class="muted small">{{ diagram.lunar }}</text>
                 <text class="muted small">{{ diagram.year_stem }}{{ diagram.year_branch }}年 · {{ timeLabel }}</text>
               </view>
@@ -466,7 +468,6 @@ const guide = computed(() => {
             <text class="panel-head">{{ tabName }} · {{ ziweiPalaceName(currentPalaceName) }}解读</text>
             <ZiweiPalaceDetails :palace="palace" :chart="diagram" :period="period" :layer="layer"
               :marks="selectedTransformations" :scope="tabName" :expanded="details" @select="selection = $event" />
-            <text v-if="observation" class="ziwei-observation">{{ observation }}</text>
             <button class="link" :aria-expanded="details" @tap="details = !details">{{ details ? '收起本宫全文' : '展开本宫全文' }}</button>
             <view class="stack ziwei-facts">
               <text class="panel-head">盘面依据</text>
@@ -548,16 +549,16 @@ const guide = computed(() => {
   </DetailDialog>
   <DetailDialog v-if="showRules && diagram" title="紫微斗数排盘口径" category="规则与出处" return-label="返回紫微盘" @close="showRules = false">
     <view class="stack ziwei-rules">
-      <text class="gold">{{ diagram.rules.school }} · {{ diagram.version }}</text>
+      <text class="gold">{{ readingSource(diagram.rules.school) }}</text>
       <text>档案记录 · {{ diagram.input.calendar === 'lunar' ? '农历' + (diagram.input.input_leap ? '闰月 ' : ' ') : '公历 ' }}{{ diagram.input.input_date }}</text>
       <text>出生公历 {{ diagram.input.date }}，排盘取 {{ diagram.input.effective_date }}，对应农历{{ diagram.lunar }}<text v-if="diagram.lunar_parts?.isLeap">（闰月）</text>。</text>
-      <text class="muted small">当地记录时刻 {{ diagram.input.local_clock.replace('T', ' ') }} · {{ diagram.input.timezone }} · UTC {{ diagram.input.utc.replace('T', ' ') }}</text>
+      <text class="muted small">当地记录时刻 {{ diagram.input.local_clock.slice(0, 19).replace('T', ' ') }} · {{ timeZoneLabel(diagram.input.timezone) }}</text>
       <text>{{ diagram.input.time_precision === 'second' ? '档案时刻到秒' : diagram.input.time_precision === 'minute' ? '档案时刻到分钟' : '按已记录的当地时刻' }} · 紫微按时辰安星，年界为农历正月初一。</text>
       <text>{{ diagram.rules.day_boundary === 'late_zi' ? '23:00 起按次日早子时安星' : '午夜换日，晚子时仍属原日' }} · 记录为{{ timeLabel }}。</text>
       <text>{{ diagram.rules.leap_policy === 'split_after_15' ? '闰月十六日起按次月安命身宫' : '闰月沿用本月安宫' }}。本盘安命身使用农历 {{ diagram.palace_month }} 月。</text>
       <text>命宫纳音定五行局。按{{ diagram.input.gender === 'male' ? '男命' : '女命' }}{{ diagram.direction }}，以虚岁计大限，首限始于 {{ diagram.decade_start_age }} 岁。流年以{{ diagram.rules.year_start }}为界。</text>
       <text>生年四化取{{ diagram.year_stem }}干。大限和流年四化取各自天干，落宫用命盘上的对应星曜位置。</text>
-      <text class="muted">来源为《紫微斗数全书》卷二「安身命例」与本项目采用的 iztro 安星、运限实现。</text>
+      <text class="muted">命宫和身宫的排法可参看《紫微斗数全书》卷二〈安身命例〉。</text>
     </view>
   </DetailDialog>
 </template>
@@ -566,15 +567,15 @@ const guide = computed(() => {
 .ziwei-panel { border-color:#b6946b70; background:radial-gradient(ellipse at 12% 0,#5c3a537d,transparent 72%),#21162dda; box-shadow:inset 0 1px #e7bd8133,0 14px 36px #10091785; }
 .ziwei-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:13px; }
 .ziwei-heading { padding:16px 20px; gap:9px; }
-.ziwei-heading .panel-head { font:700 clamp(22px,3vw,32px)/1.2 var(--serif); text-shadow:0 2px 9px #08050f; }
+.ziwei-heading .panel-head { font:700 clamp(22px,3vw,32px)/1.2 var(--serif); }
 .ziwei-summary { gap:5px; padding:9px 0; }
 .ziwei-observation { line-height:1.5; }
 .ziwei-period { border-top:1px solid #ad875c72; padding-top:9px; }
-.ziwei-examples .btn { min-height:44px; }
+.ziwei-examples .btn { min-height: var(--control-height); }
 .ziwei-track, .ziwei-board-scroll { width:100%; min-width:0; }
 .ziwei-track-items { display:inline-flex; gap:6px; white-space:nowrap; padding:2px; }
-.ziwei-track-items .chip { min-height:40px; margin:0; }
-.ziwei-tabs .chip,.ziwei-track-items .ziwei-compact-palace { min-height:44px; }
+.ziwei-track-items .chip { min-height: var(--control-height); margin:0; }
+.ziwei-tabs .chip,.ziwei-track-items .ziwei-compact-palace { min-height: var(--control-height); }
 .ziwei-board.ziwei-expanded { min-width:560px; }
 .ziwei-zoom { display:none; }
 .ziwei-result-layout { display:grid; grid-template-columns:minmax(0,1.75fr) minmax(238px,.7fr); grid-template-areas:"board rail" "board evidence"; grid-template-rows:auto 1fr; gap:14px; align-items:start; }
@@ -592,7 +593,7 @@ const guide = computed(() => {
 .palace-stars,.palace-secondary { overflow-wrap:anywhere; }.palace-badges { display:flex; flex-wrap:wrap; gap:3px; }
 .palace-badge { display:inline-grid; place-items:center; min-width:19px; height:18px; padding:0 3px; font-size:10px; line-height:1; color:#ffe3a8; background:#522f3f; border:1px solid #cda47285; border-radius:3px; }
 .palace-transform { color:#fff0bb; background:#79543c75; }
-.ziwei-facts { gap:7px; font-size:14px; }.transformation-row { margin:0; display:flex; gap:7px; align-items:center; justify-content:start; min-height:33px; color:#f5dbab; }
+.ziwei-facts { gap:7px; font-size:14px; }.transformation-row { margin:0; display:flex; gap:7px; align-items:center; justify-content:start; min-height: var(--control-height); color:#f5dbab; }
 .ziwei-list { grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:none; }
 .ziwei-list .ziwei-center { grid-row:auto; grid-column:1 / -1; min-height:110px; }
 .ziwei-year { display:flex; align-items:center; gap:5px; color:#cdbed6; font-size:12px; }.ziwei-year .field { width:70px; padding:7px; }

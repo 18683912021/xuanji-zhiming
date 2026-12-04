@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { dismissDropdown } from './shared/dropdown'
 import { onHide, onLaunch, onShow } from '@dcloudio/uni-app'
 import { deferAccountRefresh } from './features/account/authFlow'
 import { avatarVisibilityRevision } from './features/account/portraits'
@@ -24,6 +25,7 @@ onShow(() => {
   void restoreIdentity().then(() => { if (foreground) checkEventReminders() })
 })
 onHide(() => {
+  dismissDropdown()
   pauseTodayClock()
   foreground = false
   clearInterval(reminders)

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { readingSource } from '../../shared/readingText'
 import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useReducedMotion } from '../../shared/reducedMotion'
 import { useAnswerDraft } from './answerDraft'
@@ -99,7 +100,7 @@ async function stop() {
         <text v-if="visible || message?.answer || message?.partial" selectable>{{ message?.answer || visible || message?.partial }}</text>
         <text v-if="announcement" class="reader-only" aria-live="polite">{{ announcement }}</text>
         <text v-for="point in message?.points || []" :key="point.text">{{ point.text }}</text>
-        <view v-for="item in message?.citations || []" :key="item.id" class="stack"><text class="gold">{{ item.title }}</text><text selectable>{{ item.excerpt || item.source }}</text></view>
+        <view v-for="item in message?.citations || []" :key="item.id" class="stack"><text class="gold">{{ item.title }}</text><text selectable>{{ item.excerpt || readingSource(item.source) }}</text></view>
       </view>
     </DetailDialog>
   </view>

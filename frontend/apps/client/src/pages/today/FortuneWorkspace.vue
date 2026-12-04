@@ -19,7 +19,7 @@ import { todayMoment, zonedDay } from '../../features/calendar/todayClock'
 import { supportedCalendarDate } from '../../features/calendar/calendar'
 import { useFortunePeriod, type FortunePeriod } from '../../features/catalog/remote'
 import { recordHomeStage } from '../../features/catalog/contentOps'
-import { signById } from '../../features/catalog/zodiac'
+import { signById, signOptions } from '../../features/catalog/zodiac'
 import FortuneSignPicker from '../../features/catalog/FortuneSignPicker.vue'
 import ZodiacBadge from '../../features/catalog/ZodiacBadge.vue'
 import { live, restoreIdentity } from '../../shared/api'
@@ -40,7 +40,6 @@ const requestedZone = ref(validZone(props.query.timezone) ? props.query.timezone
 const date = ref(supportedCalendarDate(props.query.date) ? ((revision.value || contentRevision.value) && period.value === 'tomorrow' ? offsetDate(props.query.date, -1) : props.query.date) : '')
 const browsing = ref(false)
 const showSource = ref(false)
-const showSigns = ref(false)
 const expanded = ref(false)
 const stagesOpen = ref(false)
 const { result, loading, failed, timezone, readAt, retry } = useFortunePeriod(zodiac, date, period, { timezone: requestedZone, revision, contentRevision, keepPublished: true })
@@ -77,8 +76,8 @@ const range = computed(() => result.value?.start_date ? [result.value.start_date
 const dateLabel = computed(() => range.value[0] === range.value[1]
   ? displayDate(range.value[0]) : displayDate(range.value[0]) + ' 至 ' + displayDate(range.value[1]))
 const periodLabel = computed(() => periods.find(item => item.value === period.value)?.label)
-const source = computed(() => result.value?.source || '玄机知命星座基础图鉴')
-const sourceType = computed(() => result.value?.content_kind === 'period_editorial' ? '周期编辑稿'
+const source = computed(() => result.value?.source || '命盘说-万象有解星座基础图鉴')
+const sourceType = computed(() => result.value?.content_kind === 'period_editorial' ? '本期星座运势'
   : result.value?.content_kind === 'transit_theme' ? '天象主题' : '基础资料')
 const sections = computed(() => result.value?.sections || [
   { id: 'general', title: '基础观察', content: zodiac.value.prompt },
@@ -112,7 +111,6 @@ function browse() {
 }
 
 function chooseSign(value: string) {
-  showSigns.value = false
   if (sign.value === value) return
   browse()
   sign.value = value
@@ -178,10 +176,9 @@ async function favorite() {
       <view class="panel reading-panel stack fortune-head">
         <view class="fortune-sign">
           <view class="fortune-desktop-badge"><ZodiacBadge :sign="zodiac" small /></view>
-          <button class="fortune-sign-trigger" :aria-label="'选择星座，当前' + zodiac.name" aria-haspopup="dialog" role="button" tabindex="0"
-            @tap="showSigns = true" @keydown.enter.prevent="showSigns = true" @keydown.space.prevent="showSigns = true">
-            <ZodiacBadge :sign="zodiac" contrast />
-          </button>
+          <view class="fortune-mobile-sign"><SelectField hide-label label="选择星座" :model-value="sign" :options="signOptions" @update:model-value="chooseSign">
+            <template #trigger><view class="fortune-sign-trigger"><ZodiacBadge :sign="zodiac" contrast /></view></template>
+          </SelectField></view>
           <view class="stack fortune-heading">
             <text class="panel-head">{{ zodiac.name }} · {{ periodLabel }}</text>
             <text class="gold">{{ dateLabel }}</text>
@@ -202,13 +199,13 @@ async function favorite() {
             <button class="link" @tap="retry">重试读取</button>
           </view>
           <view v-else-if="!live || result?.availability === 'missing'" class="notice stack" role="status">
-            <text>{{ revision ? '该发布版次当前不可读取。' : live ? '当期暂无稿 · 以下为星座图鉴的常驻观察。' : '本机展示星座图鉴的常驻观察。' }}</text>
+            <text>{{ revision ? '这次保存的运势暂时打不开。' : live ? '本期运势暂未更新，先看看这个星座平时可以留意什么。' : '下面是这个星座的日常建议。' }}</text>
             <button v-if="revision" class="link" @tap="chooseCurrentEdition">查看该期当前版次</button>
             <button v-else-if="result?.previous_published_start" class="link" role="button" tabindex="0"
               @tap="previousPublished" @keydown.enter.prevent="previousPublished">查看上一期已发布稿</button>
           </view>
           <view class="row fortune-source-line">
-            <text class="gold small">{{ sourceType }} · {{ source }}<text v-if="result?.revision"> · 第 {{ result.revision }} 版</text></text>
+            <text class="gold small">{{ sourceType }} · {{ source }}</text>
             <ActionDock label="运势依据">
               <button class="btn" aria-haspopup="dialog" role="button" tabindex="0" @tap="showSource = true"
                 @keydown.enter.prevent="showSource = true" @keydown.space.prevent="showSource = true">查看解读依据</button>
@@ -232,10 +229,10 @@ async function favorite() {
             <button v-if="date || requestedZone" class="link" @tap="resetDate">回到当前</button>
           </view>
           <view v-if="summary !== action" class="fortune-section">
-            <text class="fortune-section-title">综合</text><text>{{ summary }}</text>
+            <text class="fortune-section-title content-title">综合</text><text>{{ summary }}</text>
           </view>
           <view v-if="focus" class="fortune-section">
-            <text class="fortune-section-title">{{ focus.title }}</text>
+            <text class="fortune-section-title content-title">{{ focus.title }}</text>
             <text>{{ focus.content }}</text>
           </view>
         </template>
@@ -247,7 +244,7 @@ async function favorite() {
         </button>
         <text v-else class="panel-head">{{ stageTitle }}</text>
         <view v-for="point in stagesOpen ? reviewPoints : reviewPoints.slice(0, 1)" :key="point.label" class="fortune-section">
-          <text class="fortune-section-title">{{ point.label }}</text><text>{{ point.content }}</text>
+          <text class="fortune-section-title content-title">{{ point.label }}</text><text>{{ point.content }}</text>
         </view>
       </view>
       <view v-if="(!loading || result) && otherTopics.length" class="panel stack fortune-content">
@@ -257,7 +254,7 @@ async function favorite() {
         </button>
         <template v-if="expanded">
           <view v-for="item in otherTopics" :key="item.id" class="fortune-section">
-            <text class="fortune-section-title">{{ item.title }}</text><text>{{ item.content }}</text>
+            <text class="fortune-section-title content-title">{{ item.title }}</text><text>{{ item.content }}</text>
           </view>
         </template>
       </view>
@@ -276,17 +273,15 @@ async function favorite() {
       </view>
     </view>
   </view>
-  <DetailDialog v-if="showSigns" title="选择星座" category="太阳星座" return-label="返回运势" @close="showSigns = false">
-    <FortuneSignPicker :selected="sign" grid compact @select="chooseSign" />
-  </DetailDialog>
+
   <DetailDialog v-if="showSource" title="解读依据" category="星座运势" return-label="返回运势" @close="showSource = false">
     <view class="stack">
       <text class="gold">{{ source }}</text>
-      <text>{{ sourceType }}<text v-if="result?.content_version"> · {{ result.content_version }}</text></text>
-      <text v-if="result?.published_at">第 {{ result.revision }} 版 · {{ result.published_at.slice(0, 10) }} {{ result.published_at.slice(11, 16) }} UTC 发布</text>
+      <text>{{ sourceType }}</text>
+      <text v-if="result?.published_at">更新于 {{ beijingStamp(result.published_at, true) }}（北京时间）</text>
       <text>{{ dateLabel }} · {{ timezoneName }}</text>
       <text v-if="sourceType === '基础资料'">星座图鉴内容全年可读，供了解相应星座的常驻条目。</text>
-      <template v-else-if="sourceType === '周期编辑稿'">
+      <template v-else-if="sourceType === '本期星座运势'">
         <text v-if="result?.basis">{{ result.basis }}</text>
         <text>这是按太阳星座和周期整理的编辑内容。个人星盘行运另用出生档案计算。</text>
       </template>
@@ -299,13 +294,13 @@ async function favorite() {
 .fortune-workspace { display: grid; grid-template-columns: minmax(224px, .34fr) minmax(0, 1fr); align-items: start; gap: clamp(16px, 3vw, 30px); }
 .fortune-controls, .fortune-content { border-color: #c6a36e59; background: var(--reading-fill); box-shadow: var(--gilt-inset); }
 .fortune-sign { display: flex; align-items: center; gap: 17px; }
-.fortune-sign-trigger { display: none; }
+.fortune-mobile-sign { display: none; }
 .fortune-heading { gap: 4px; }
-.fortune-heading .panel-head { font-family: var(--serif); font-size: clamp(25px, 3vw, 38px); text-shadow: 0 2px 8px #0c0718; }
+.fortune-heading .panel-head { font-family: var(--serif); font-size: clamp(25px, 3vw, 38px); }
 .period-options { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); max-width: 430px; gap: 5px; }
-.period-options .chip { min-height: 44px; min-width: 0; margin: 0; padding: 4px 2px; }
+.period-options .chip { min-height: var(--control-height); min-width: 0; margin: 0; padding: 4px 2px; }
 .fortune-date-settings { padding: 8px 0; }
-.fortune-navigation .btn, .fortune-more { min-height: 44px; }
+.fortune-navigation .btn, .fortune-more { min-height: var(--control-height); }
 .fortune-source-line { align-items: start; gap: 10px; }
 .fortune-source-line .link { flex: 0 0 auto; }
 .fortune-summary { color: #fff0d7; font: 640 clamp(18px, 2.1vw, 28px)/1.55 var(--serif); }
@@ -317,7 +312,8 @@ async function favorite() {
   .fortune-workspace { display: flex; flex-direction: column; }
   .fortune-workspace > view { width: 100%; }
   .fortune-controls, .fortune-desktop-badge { display: none; }
-  .fortune-sign-trigger { display: inline-flex; flex: none; align-items: center; gap: 5px; min-height: 44px; padding: 4px 7px; margin: 0; border: 1px solid #aa8956; border-radius: 10px; color: #f4d9a1; background: #21172d; }
+  .fortune-mobile-sign { display: block; flex: 0 0 6.5em; min-width: 0; }
+  .fortune-sign-trigger { box-sizing: border-box; display: flex; width: 100%; align-items: center; min-height: 44px; padding: 4px var(--select-arrow-space) 4px 7px; margin: 0; border: 1px solid #aa8956; border-radius: 10px; color: #f4d9a1; background: #21172d; }
   .fortune-source-line { flex-wrap: wrap; }
 }
 

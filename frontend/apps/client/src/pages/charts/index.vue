@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { timeZoneLabel } from '../../shared/beijingTime'
 import { computed, ref, watch } from 'vue'
 import { onLoad, onPageScroll, onShow } from '@dcloudio/uni-app'
 import AppShell from '../../components/AppShell.vue'
@@ -37,7 +38,6 @@ import { flowLayers, type FlowLayer } from '../../features/charts/study'
 import BaziStudyWorkspace from './BaziStudyWorkspace.vue'
 import BaziWorkspace from './BaziWorkspace.vue'
 import BaziPairWorkspace from './BaziPairWorkspace.vue'
-import ColumnPicker from '../../components/ColumnPicker.vue'
 import {
   astroTypes,
   baseSettings,
@@ -199,7 +199,8 @@ onLoad(async (value) => {
     time: decodeRouteValue(value?.time), period: decodeRouteValue(value?.period) }
   routeLoaded.value = true
   if (studyRoute.value) {
-    uni.setNavigationBarTitle({ title: view.value === 'match-bazi' || query.value.chapter === 'relations' ? '八字合盘' : '八字运势' })
+    const name = view.value === 'match-bazi' || query.value.chapter === 'relations' ? '八字合盘' : '八字运势'
+    uni.setNavigationBarTitle({ title: name + ' · 命盘说-万象有解' })
     return
   }
   if (pairRoute.value || ['astro', 'transit', 'mansion', 'advanced', 'ziwei'].includes(view.value)) return
@@ -493,10 +494,10 @@ function jumpToToday() {
         : view === 'astro' && query.from === 'home' ? '返回首页' : westernSettingsSource ? '返回西洋星盘' : skySource ? '返回当日星象' : mansionCalendar ? '返回原日历' : query.daily === '1' ? '返回个人每日' : primaryChart ? '返回命盘' : undefined" detail>
     <view v-if="primaryChart" class="content-width chips chart-type-nav" aria-label="切换盘型">
       <template v-for="chart in chartTypes" :key="chart.view">
-        <text v-if="view === chart.view" class="chip selected" aria-current="page">{{ chart.title }}</text>
-        <NavLink v-else class="chip" :to="chartTabTarget(chart, query.id)" mode="redirect">{{ chart.title }}</NavLink>
+        <text v-if="view === chart.view" class="chip compact-chip selected" aria-current="page">{{ chart.title }}</text>
+        <NavLink v-else class="chip compact-chip" :to="chartTabTarget(chart, query.id)" mode="redirect">{{ chart.title }}</NavLink>
       </template>
-      <NavLink class="chip" :to="destination('explore', 'collection', { id: 'astrology' })">更多盘型</NavLink>
+      <NavLink class="chip compact-chip" :to="destination('explore', 'collection', { id: 'astrology' })">更多盘型</NavLink>
     </view>
     <template v-if="['bazi', 'match-bazi', 'cycles', 'astro', 'advanced', 'knowledge', 'transit', 'mansion', 'ziwei'].includes(view) || baziSettings || pairRoute" #backdrop>
       <view v-if="['astro', 'advanced', 'knowledge', 'transit'].includes(view) || pairRoute" class="natal-backdrop"><SceneImage scene="natal" /></view>
@@ -548,8 +549,8 @@ function jumpToToday() {
       <view v-if="baziSettings" class="panel stack">
         <text class="panel-head">影响计算</text>
         <text class="field-label">默认子时口径</text>
-        <ColumnPicker label="默认子时口径" :display="baziBoundaryChoices.find((item) => item.value === settingsBoundary)?.label || ''"
-          :options="baziBoundaryChoices" :value="settingsBoundary" @update:model-value="selectBoundary" />
+        <SelectField hide-label label="默认子时口径"
+          :options="baziBoundaryChoices" :model-value="settingsBoundary" @update:model-value="selectBoundary" />
         <view class="switch-row">
           <text>默认采用真太阳时（近似）</text>
           <AppSwitch label="默认采用真太阳时" :checked="edits.solar" @change="edits.solar = $event" />
@@ -591,7 +592,7 @@ function jumpToToday() {
         </view>
         <view v-for="item in atlasMatches" :key="item.id" class="panel stack">
           <text class="panel-head">{{ item.title }}</text>
-          <view v-for="row in item.rows" :key="row.id" class="stack atlas-entry"><text class="gold">{{ row.title }}</text><text>{{ row.body }}</text></view>
+          <view v-for="row in item.rows" :key="row.id" class="stack atlas-entry"><text class="gold content-title">{{ row.title }}</text><text>{{ row.body }}</text></view>
         </view>
         <text v-if="!atlasMatches.length" class="notice" role="status">未找到相关术语。</text>
         <view class="actions"><NavLink class="btn" :to="destination('charts', 'astro')">打开本命盘</NavLink><NavLink class="link" :to="destination('ai', 'new', { role: 'astrologer' })">问观澜（AI 星盘）</NavLink></view>
@@ -768,7 +769,7 @@ function jumpToToday() {
                     {{ majorCycles.age[0] }}岁 {{ majorCycles.age[1] }}月 {{ majorCycles.age[2] }}天
                     {{ majorCycles.age[3] ? majorCycles.age[3] + '小时' : '' }}起运
                   </text>
-                  <text class="muted small">按年干阴阳及所填性别定顺逆，按距离交节的时长折算，三日折一岁。交运时间以 UTC+08:00 显示。</text>
+                  <text class="muted small">按年干阴阳及所填性别定顺逆，按距离交节的时长折算，三日折一岁。交运时间按北京时间显示。</text>
                   <view v-for="period in majorCycles.periods" :key="period.start" class="row">
                     <text :class="{ gold: period.start <= majorAt && majorAt < period.end }">{{ period.ganzhi }}</text>
                     <text class="muted small">{{ period.start }} 起</text>
@@ -788,7 +789,7 @@ function jumpToToday() {
               <text v-else-if="cycleCalculation && !cycleCalculation.ok" class="error">{{ cycleCalculation.error }}</text>
               <template v-else-if="cycleChart">
                 <text class="muted">
-                  {{ schedule }} {{ selectedCycle?.sound ? selectedCycle.text : '待定' }} · {{ cycleOrigin.timezone || 'Asia/Shanghai' }}
+                  {{ schedule }} {{ selectedCycle?.sound ? selectedCycle.text : '待定' }} · {{ timeZoneLabel(cycleOrigin.timezone || 'Asia/Shanghai') }}
                 </text>
                 <text v-if="cycleTenGod" class="gold">{{ schedule }}天干对日主 {{ cycleOrigin.dayMaster }} 为{{ cycleTenGod }}</text>
                 <text v-if="cycleChart.candidates?.[pillarKeys[cycleIndex]!]">
@@ -822,6 +823,11 @@ function jumpToToday() {
 </template>
 
 <style scoped>
+.chart-type-nav { margin-bottom: 8px; }
+@media (max-width: 767px) {
+  .chart-type-nav { gap: 4px; }
+  .chart-type-nav .chip { flex: 1 0 auto; }
+}
 .natal-backdrop { position:absolute; inset:0; }
 .natal-backdrop::after { content:''; position:absolute; inset:0; background:linear-gradient(180deg,#120b1a32,#100b1c67 72%,#100b1ca8); }
 .atlas-entry { border-top:1px solid #a6806759; padding:12px 0 4px; gap:5px; max-width:44em; overflow-wrap:anywhere; }
@@ -830,7 +836,6 @@ function jumpToToday() {
   :global(.natal-route .shell-heading) { display:flex; align-items:center; min-height:66px; gap:14px; }
   :global(.natal-route .page-heading) { min-height:0; margin:0; padding:0; }
   :global(.natal-route .page-title) { font-size:30px; }
-  :global(.natal-route .western-navigation) { padding-block:8px; }
 }
 /* #endif */
 </style>

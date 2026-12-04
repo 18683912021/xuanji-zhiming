@@ -85,7 +85,7 @@ def fortune_for(sign: str, base: dict, base_version: str, period: FortunePeriod,
                     and any(published_at <= now for published_at, _ in editions)), default=None)
     return {
         **content, "availability": "missing", "content_kind": "base_editorial",
-        "source": "玄机知命星座基础图鉴", "content_version": base_version,
+        "source": "命盘说-万象有解星座基础图鉴", "content_version": base_version,
         "summary": base["prompt"], "relationship": base["relationship"],
         "sections": [
             {"id": "general", "title": "基础观察", "content": base["prompt"]},
@@ -114,7 +114,7 @@ def culture_for(sign: str | None, day: date, fields: dict | None = None) -> dict
     flower, stone = CULTURAL_OBJECTS[sign]
     fields = fields or {}
     color = fields.get("color")
-    values = {"flower": flower, "stone": stone, "source": "玄机知命星座文化条目",
+    values = {"flower": flower, "stone": stone, "source": "命盘说-万象有解星座文化条目",
               "version": CULTURE_VERSION, "sign": sign, "date": day.isoformat(), **fields}
     if color in COLOR_SWATCHES:
         values["color_hex"] = COLOR_SWATCHES[color]

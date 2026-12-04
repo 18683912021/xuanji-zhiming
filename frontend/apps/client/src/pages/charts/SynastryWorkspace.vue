@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { timeZoneLabel } from '../../shared/beijingTime'
 import ResultQuestion from '../../features/ai/ResultQuestion.vue'
 import InterpretationPanel from '../../features/divination/InterpretationPanel.vue'
 import { chartGuide } from '../../features/charts/chartInterpretation'
@@ -62,7 +63,7 @@ const calculatedInput = ref('')
 const slots: PairSlot[] = ['A', 'B']
 const views = [{ id: 'both', label: '双方共同项' }, { id: 'A', label: 'A 视角' }, { id: 'B', label: 'B 视角' }] as const
 const filters = [{ id: 'all', label: '全部相位' }, { id: 'common', label: '共性' }, { id: 'difference', label: '差异' }] as const
-const zodiacOptions = [{ value: 'tropical', label: '回归黄道' }, { value: 'sidereal', label: '恒星黄道 · Lahiri' }]
+const zodiacOptions = [{ value: 'tropical', label: '回归黄道' }, { value: 'sidereal', label: '恒星黄道 · 拉希里岁差' }]
 const houseOptions = Object.entries(houseLabels).map(([value, label]) => ({ value, label }))
 const options = (slot: PairSlot) => savedProfiles.value.filter(item => item.id !== selection[other(slot)])
 const other = (slot: PairSlot): PairSlot => slot === 'A' ? 'B' : 'A'
@@ -496,7 +497,7 @@ const guide = computed(() => {
               <view class="pair-members">
                 <view v-for="item in receiver ? [receiver] : result.members" :key="item.slot" class="member-card stack" :class="'slot-' + item.slot">
                   <text :class="'person-' + item.slot.toLowerCase()">{{ item.slot }} · {{ item.name }}</text>
-                  <text class="muted small">{{ item.birth.year }}-{{ item.birth.month }}-{{ item.birth.day }}{{ item.birth.calendar === 'lunar' ? '（农历）' : '' }} · {{ item.birth.birth_time || '时间不详' }} · {{ item.chart.timezone }}</text>
+                  <text class="muted small">{{ item.birth.year }}-{{ item.birth.month }}-{{ item.birth.day }}{{ item.birth.calendar === 'lunar' ? '（农历）' : '' }} · {{ item.birth.birth_time || '时间不详' }} · {{ timeZoneLabel(item.chart.timezone) }}</text>
                   <text v-if="item.missing_houses" class="muted small">{{ item.missing_houses }}</text>
                   <NavLink v-if="item.natal_snapshot_id" class="link" :to="natalDestination({ kind: 'snapshot', id: item.natal_snapshot_id })">打开{{ item.slot }} 的本命快照</NavLink>
                   <view v-for="body in item.chart.planets" :key="body.id" class="pair-planet small">
@@ -508,9 +509,9 @@ const guide = computed(() => {
           </view>
         </view>
         <view class="panel stack">
-          <text class="muted small">{{ result.settings.zodiac === 'sidereal' ? '恒星黄道 · Lahiri' : '回归黄道' }} · {{ houseLabels[result.settings.house_system] }} · 容许度 ±{{ result.settings.orb }}°</text>
+          <text class="muted small">{{ result.settings.zodiac === 'sidereal' ? '恒星黄道 · 拉希里岁差' : '回归黄道' }} · {{ houseLabels[result.settings.house_system] }} · 容许度 ±{{ result.settings.orb }}°</text>
           <AstroTermNotes :terms="[result.settings.zodiac, result.settings.house_system]" />
-          <text class="muted small">比较盘 {{ result.version }} · 本命盘 {{ result.natal_version }}</text>
+          <text class="muted small">逐一比较两人出生盘中的星体位置，再看彼此形成的角度。</text>
           <InterpretationPanel :document="guide" label="结合这两个人的关系深入看" button-only />
           <view class="actions">
             <NavLink class="btn" :to="destination('account', 'result', { id: reading.id })">体验记录</NavLink>

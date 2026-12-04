@@ -230,7 +230,7 @@ def seed_entries() -> list[dict]:
             "title": title,
             "text": text,
             "tags": tags,
-            "source": "玄机知命知识条目 · " + ROLES[role]["name"],
+            "source": "命盘说-万象有解知识条目 · " + ROLES[role]["name"],
             "version": "1.0.0",
         }
         for identifier, role, title, text, tags in SEED_CHUNKS

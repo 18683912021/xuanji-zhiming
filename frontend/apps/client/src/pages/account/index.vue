@@ -22,9 +22,9 @@ onLoad((value) => {
 onShareAppMessage(() => {
   const id = query.value?.id
   if (query.value?.view === 'share' && id && /^[0-9a-f-]{36}$/i.test(id)) {
-    return { title: '玄机知命 · 分享摘要', path: urlFor(destination('account', 'share', { id })) }
+    return { title: '命盘说-万象有解 · 分享摘要', path: urlFor(destination('account', 'share', { id })) }
   }
-  return { title: '玄机知命', path: urlFor(destination('home')) }
+  return { title: '命盘说-万象有解', path: urlFor(destination('home')) }
 })
 // #endif
 </script>

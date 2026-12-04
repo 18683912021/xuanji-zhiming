@@ -58,7 +58,7 @@ function choose() {
               <image v-for="pos in item.positions" :key="pos" :src="back" mode="aspectFit" />
             </view>
             <view class="spread-copy">
-              <text class="spread-title">{{ item.name }} · {{ item.positions.length }} 张</text>
+              <text class="spread-title content-title">{{ item.name }} · {{ item.positions.length }} 张</text>
               <text>{{ item.guide }}</text><text class="muted small">{{ item.positions.join(' · ') }}</text>
             </view>
           </button>
@@ -89,7 +89,7 @@ function choose() {
 <style scoped>
 .spread-library { display:grid; gap:14px; min-width:0; }
 .spread-tabs { display:inline-flex; gap:8px; padding:2px; white-space:nowrap; }
-.spread-tabs .chip { flex:none; min-width:82px; min-height:44px; margin:0; }
+.spread-tabs .chip { flex:none; min-width:82px; min-height: var(--control-height); margin:0; }
 .spread-groups { height:40vh; max-height:330px; }
 .spread-group { display:grid; gap:5px; padding:6px 2px 12px; }
 .spread-card { display:flex; gap:12px; align-items:center; width:100%; margin:0; padding:12px; text-align:left; line-height:1.5; color:var(--ink, #f2e7dc); border:1px solid var(--gilt-edge, #846748); border-radius:9px; background:var(--control-surface, #2d2039); }

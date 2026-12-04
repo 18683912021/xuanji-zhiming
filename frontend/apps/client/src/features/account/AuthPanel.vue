@@ -121,7 +121,7 @@ async function submit(withWechat = false) {
 <template>
   <AuthLayout :title="live ? title : '体验登录'"
     :description="profileTask ? '登录后继续' + profileTask + '，使用自己的出生档案。' : live ? (registering ? '创建后即可用用户名登录，邮箱可稍后绑定。' : '登录后继续查看你的档案、测算和对话。') : '体验数据保存在当前设备。'">
-    <button v-if="profileTask" class="auth-text-link" :disabled="pending" @tap="returnFromProfileEditor(query)">{{ query.returnSample ? '返回公开示例' : '返回' + profileTask }}</button>
+    <button v-if="profileTask" class="auth-text-link action-button" :disabled="pending" @tap="returnFromProfileEditor(query)">{{ query.returnSample ? '返回公开示例' : '返回' + profileTask }}</button>
     <view v-if="live && member && (registering || !switching)" class="credential-form">
       <text class="auth-advice">已登录 {{ member.display_name }}{{ member.username ? ' · ' + member.username : '' }}</text>
       <button class="auth-submit" @tap="finishAuth(query)">继续使用当前账号</button>
@@ -152,7 +152,7 @@ async function submit(withWechat = false) {
             kind="password" label="确认密码" placeholder="再输入一次密码" @confirm="submit()" />
           <view v-else class="auth-options">
             <text v-if="query.reset === 'done'" class="auth-advice">密码已更新。</text>
-            <NavLink class="auth-text-link" :to="destination('security', 'reset', redirectQuery)">忘记密码</NavLink>
+            <NavLink class="auth-text-link action-button" :to="destination('security', 'reset', redirectQuery)">忘记密码</NavLink>
           </view>
           <view v-if="canCarry" class="switch-row">
             <view>
@@ -171,12 +171,12 @@ async function submit(withWechat = false) {
           @tap="submit(true)">{{ registering ? '使用微信继续' : '微信登录' }}</button>
         <view v-else-if="live && !registering && !statusPending" class="auth-options">
           <text class="auth-advice">{{ statusProblem ? '暂时无法检查微信登录状态。' : '微信登录暂不可用，可使用账号密码。' }}</text>
-          <button v-if="statusProblem" class="auth-text-link" @tap="checkStatus">重新检查</button>
+          <button v-if="statusProblem" class="auth-text-link action-button" @tap="checkStatus">重新检查</button>
         </view>
         <!-- #endif -->
         <view v-if="live" class="auth-options auth-footer">
           <text>{{ registering ? '已有账号？' : '还没有账号？' }}</text>
-          <NavLink class="auth-text-link" mode="redirect" :to="destination(registering ? 'login' : 'register', undefined, redirectQuery)">
+          <NavLink class="auth-text-link action-button" mode="redirect" :to="destination(registering ? 'login' : 'register', undefined, redirectQuery)">
             {{ registering ? '直接登录' : '注册账号' }}
           </NavLink>
         </view>

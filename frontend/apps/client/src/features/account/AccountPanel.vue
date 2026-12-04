@@ -4,7 +4,7 @@ import AppSwitch from '../../components/AppSwitch.vue'
 import NavLink from '../../components/NavLink.vue'
 import { usePageAnchor } from '../../shared/listViewport'
 import ActionDock from '../../components/ActionDock.vue'
-import BirthDateTimeField from './BirthDateTimeField.vue'
+import DateField from '../../components/DateField.vue'
 import SelectField from '../../components/SelectField.vue'
 import ToolCard from '../../components/ToolCard.vue'
 import AvatarPicker from './AvatarPicker.vue'
@@ -416,11 +416,11 @@ async function saveAccount() {
       <view v-if="account.state.value" class="panel stack account-reports">
         <text class="panel-head">我的报告</text>
         <template v-if="latestReport">
-          <text class="gold">{{ latestReport.title }}</text>
+          <text class="gold content-title">{{ latestReport.title }}</text>
           <text class="recent-report-copy">{{ latestReport.sections[0]?.content || latestReport.sourceMeta?.summary }}</text>
           <view class="actions">
             <NavLink class="btn primary" :to="destination('ai', 'report', { id: latestReport.id })">继续阅读</NavLink>
-            <NavLink class="link" :to="destination('ai', 'my-reports')">查看全部</NavLink>
+            <NavLink class="btn" :to="destination('ai', 'my-reports')">查看全部</NavLink>
           </view>
         </template>
         <text v-else-if="reportsLoading" class="muted" role="status">正在读取最近报告…</text>
@@ -619,7 +619,7 @@ async function saveAccount() {
             <button class="chip" :class="{ selected: calendar === 'solar' }" :aria-pressed="calendar === 'solar'" @tap="useCalendar('solar')">公历</button>
             <button class="chip" :class="{ selected: calendar === 'lunar' }" :aria-pressed="calendar === 'lunar'" @tap="useCalendar('lunar')">农历</button>
           </view>
-          <BirthDateTimeField v-if="calendar === 'solar'" :model-value="profile.date" label="公历出生日期" start="1901-01-01" :end="dateKey()"
+          <DateField v-if="calendar === 'solar'" :model-value="profile.date" label="公历出生日期" start="1901-01-01" :end="dateKey()"
             @update:model-value="profile.date = $event; profile.occurrence = ''; if (issueField === 'date') error = ''" />
           <LunarBirthField v-else :model-value="lunar" :last-year="maxBirthYear"
             @update:model-value="lunar = $event; profile.occurrence = ''; needsBirthOccurrence = false" />
@@ -627,7 +627,7 @@ async function saveAccount() {
           <text v-else-if="issueField === 'date' && error" class="error" role="alert">{{ error }}</text>
         </view>
         <view id="birth-clock" class="cols-2">
-          <BirthDateTimeField
+          <DateField
             :model-value="approximate ? profile.approximateTime || '' : profile.time.slice(0, 5)"
             @update:model-value="changeBirthTime"
             :label="approximate ? '大约出生时间（仅作备注）' : '出生时间（可选）'"

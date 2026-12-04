@@ -1,4 +1,5 @@
 import { beijingStamp } from '../../shared/beijingTime'
+import { reportSectionText } from '../../shared/readingText'
 import { api, ApiError, identity, live } from '../../shared/api'
 import { natalDestination } from '../charts/natal'
 import { destination, type Page } from '../../shared/navigation'
@@ -103,7 +104,7 @@ function project(value: ApiReport): Report {
     } : undefined,
     sourceMeta: value.source,
     polish: value.polish?.notes,
-    sections: value.sections,
+    sections: value.sections.map(part => ({ ...part, content: reportSectionText(part) })),
     createdAt: beijingStamp(value.created_at, true).slice(0, 10),
     createdTime: value.created_at, online: true,
   }

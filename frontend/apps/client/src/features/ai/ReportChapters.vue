@@ -1,4 +1,5 @@
 <script lang="ts">
+import { reportEvidenceRows, reportSectionText } from '../../shared/readingText'
 const chapterReturns = new Map<string, { index: number; top: number; opened: number[] }>()
 </script>
 <script setup lang="ts">
@@ -100,7 +101,7 @@ function showChapter(part: ReportSection) {
         <text class="panel-head">{{ part.title }}</text><text class="gold small">{{ opened.includes(index) ? '收起' : '展开' }}</text>
       </button>
       <view class="chapter-body" :class="{ 'chapter-open': opened.includes(index) }">
-        <text class="chapter-copy" selectable>{{ part.content }}</text>
+        <text class="chapter-copy" selectable>{{ reportSectionText(part) }}</text>
         <text v-if="!part.evidence?.length && !part.insight_id" class="muted small">这一版保留了章节原文，可核对的逐项引用尚未收录。</text>
         <button v-if="part.evidence?.length || part.insight_id" class="link chapter-link" role="button" tabindex="0" aria-haspopup="dialog"
           @tap="showChapter(part)" @keydown.enter.prevent="showChapter(part)" @keydown.space.prevent="showChapter(part)">查看依据</button>
@@ -110,8 +111,7 @@ function showChapter(part: ReportSection) {
     </view>
     <DetailDialog v-if="evidenceView" :title="evidenceView.title" category="报告依据" return-label="返回报告" @close="evidenceView = undefined">
       <view class="stack">
-        <text v-if="version" class="small gold">来源规则版本 {{ version }}</text>
-        <view v-for="item in evidenceView.items" :key="item.id" class="stack evidence-item">
+        <view v-for="item in reportEvidenceRows(evidenceView.items)" :key="item.id" class="stack evidence-item">
           <text class="gold">{{ item.label }}</text><text class="chapter-copy" selectable>{{ item.excerpt }}</text>
           <NavLink v-if="source && (item.path || item.insight_id)" class="link chapter-link"
             :to="reportEvidenceTarget(source, reportId, item)" @tap="leave(item)" @click="leave(item)">在原记录核对这条依据</NavLink>
@@ -133,7 +133,6 @@ function showChapter(part: ReportSection) {
 .chapter-copy { display:block; line-height:1.75; white-space:pre-line; overflow-wrap:anywhere; }
 .chapter-link { justify-self:start; text-align:left; }
 .evidence-item,.ai-note { padding-top:12px; border-top:1px solid #bc9a6550; }
-.chapter-desktop,.chapter-toggle { text-shadow:0 2px 8px #0009; }
 /* #ifdef H5 */
 @media (min-width: 768px) {
   .chapter-desktop { display:block; }

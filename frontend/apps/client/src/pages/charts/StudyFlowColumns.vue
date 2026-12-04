@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { timeZoneLabel } from '../../shared/beijingTime'
 import { computed, ref } from 'vue'
 import DateField from '../../components/DateField.vue'
 import { baziStemRelation, calculateBazi, pillarKeys } from '../../features/charts/bazi'
@@ -32,7 +33,7 @@ const columns = computed(() => flowLayers.filter(layer => props.layers.includes(
 <template>
   <view v-if="layers.length" class="selected-columns">
     <text class="panel-head">流月、流日与流时</text>
-    <text class="muted small">{{ chart.timezone }} · 月、日核对整天，时柱按所选分钟。十神参照本命日干。</text>
+    <text class="muted small">{{ timeZoneLabel(chart.timezone) }} · 月、日核对整天，时柱按所选分钟。十神参照本命日干。</text>
     <DateField v-model="date" label="流盘对照日期" :start="start" :end="end" />
     <DateField v-if="layers.includes('hour')" v-model="time" label="流盘当地时刻" mode="time" />
     <text v-if="!supported" class="muted">流月、流日、流时的日期对照支持 1901–2099 年。</text>

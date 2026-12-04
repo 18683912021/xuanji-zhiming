@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { timeZoneLabel } from '../../shared/beijingTime'
 import CopyButton from '../../components/CopyButton.vue'
 import { computed, ref } from 'vue'
 import DetailDialog from '../../components/DetailDialog.vue'
@@ -97,7 +98,7 @@ function inspectCandidate(line: LiuyaoLine) {
         <text class="muted small">参见《增删卜易·用神章》。这些是本卦的观察候选，供文化解读与对照。</text>
       </view>
       <view v-else-if="detail === 'time'" class="stack">
-        <text>{{ chart.time.timezone }} · {{ clock(chart.time.local) }}</text>
+        <text>{{ timeZoneLabel(chart.time.timezone) }} · {{ clock(chart.time.local) }}</text>
         <text class="muted small">存档时刻 {{ clock(chart.time.utc) }}</text>
         <text class="gold">月建 {{ chart.time.month_pillar }} · 日辰 {{ chart.time.day_pillar }}</text>
         <text>旬空 {{ chart.time.void_branches.join('、') }}</text>
@@ -105,10 +106,9 @@ function inspectCandidate(line: LiuyaoLine) {
         <view v-for="term in chart.time.terms" :key="term.time" class="row">
           <text>{{ term.name }}</text><text>{{ clock(term.time) }}</text>
         </view>
-        <text class="muted small">历法计算 · lunar-python {{ chart.calendar_version }}</text>
+        <text class="muted small">月建和日辰按起卦日期与交节时刻确定。</text>
       </view>
       <view v-else class="stack">
-        <text>规则版本 · {{ chart.version }}</text>
         <text>以八宫卦序定位世应，纳甲按上下卦各自的装支表。六亲按本卦宫五行推定。</text>
         <text>月破、日冲、六合与旬空分别显示触发条件。用神候选依据所选事项及本卦六亲列出。</text>
         <view v-for="source in chart.sources" :key="source.url" class="stack">

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { readingSource } from '../../shared/readingText'
+import SelectField from '../../components/SelectField.vue'
 import { useAnswerDraft } from '../../features/ai/answerDraft'
 import { useReducedMotion } from '../../shared/reducedMotion'
 import { restorePageViewport, useListViewport } from '../../shared/listViewport'
@@ -105,29 +107,22 @@ const input = ref('')
 const chatDrafts = accountStore<Record<string, string>>('chat-drafts', {})
 const promptPage = ref(0)
 const creating = ref(false)
-const firstSettings = ref<'role' | 'reading'>()
-const selectedForDrawer = ref('')
+const roleOptions = computed(() => officialRoles.map(item => ({
+  value: item.id, label: item.name,
+  description: [remoteRoles.value[item.id]?.scope || item.specialty,
+    remoteRoles.value[item.id]?.model_available === false ? '模型暂不可用' : ''].filter(Boolean).join(' · '),
+})))
 const referenceChoices = ref<Reading[]>([])
 const referenceLoading = ref(false)
 const referenceError = ref('')
 const detachingReference = ref(false)
-function openRolePicker() {
-  selectedForDrawer.value = sessionRole.value?.domain || sessionRole.value?.id || roleId.value
-  firstSettings.value = 'role'
-}
-function useSelectedRole() {
-  if (view.value === 'chat') {
-    firstSettings.value = undefined
-    void go(destination('ai', 'new', { role: selectedForDrawer.value }))
-  } else {
-    roleId.value = selectedForDrawer.value
-    firstSettings.value = undefined
-  }
+function selectRole(id: string) {
+  if (view.value === 'chat') void go(destination('ai', 'new', { role: id }))
+  else roleId.value = id
 }
 async function openReferences() {
   const current = session.value
   if (!current) return
-  firstSettings.value = 'reading'
   referenceChoices.value = []
   referenceError.value = ''
   referenceLoading.value = true
@@ -441,7 +436,6 @@ watch(() => identity.value?.id, (owner, previous) => {
   roomId.value = ''; archivedRoomId.value = ''
   linkedReading.value = undefined
   sourceRemoved.value = false
-  firstSettings.value = undefined
   readDraft()
   creating.value = false
   chatOffline.value = false
@@ -1010,7 +1004,8 @@ async function saveTitle(id: string) {
     :conversation="view === 'new' || (view === 'chat' && !!session)"
   >
     <template v-if="view === 'new' || (view === 'chat' && session)" #detail-actions>
-      <button v-if="view === 'new'" class="btn mobile-role-picker" :disabled="creating" @tap="openRolePicker">换角色</button>
+      <view v-if="view === 'new'" class="mobile-role-picker"><SelectField hide-label label="更换 AI 角色" display="换角色"
+        :model-value="roleId" :options="roleOptions" :disabled="creating" @update:model-value="selectRole" /></view>
       <button v-else class="btn mobile-chat-more" aria-label="更多会话操作" :aria-expanded="chatOptionsOpen" @tap="chatOptionsOpen = !chatOptionsOpen">···</button>
     </template>
     <view class="content-width stack" :class="{ 'conversation-content': view === 'new' || (view === 'chat' && session) }">
@@ -1073,7 +1068,7 @@ async function saveTitle(id: string) {
                 <AppIcon :glyph="item.roleSnapshot?.glyph || officialRoles.find(role => role.id === item.roleId)?.glyph || '✦'" />
               </ArtworkThumbnail>
               <view class="history-copy">
-                <text class="history-title">{{ item.title }}</text>
+                <text class="history-title content-title">{{ item.title }}</text>
                 <text class="history-summary muted small">{{ lastActivity(item) || item.roleName }}</text>
               </view>
             </NavLink>
@@ -1093,7 +1088,8 @@ async function saveTitle(id: string) {
               <ArtworkThumbnail v-if="promptRole" round eager class="chat-role-icon role-icon" :src="portrait(promptRole)"><AppIcon :glyph="promptRole.glyph" /></ArtworkThumbnail>
               <view><text class="panel-head block">{{ promptRole?.name || '对话' }}</text><text class="gold small">{{ promptRole?.privateRole ? '私有 AI 角色' : 'AI 角色' }}</text></view>
             </view>
-            <button class="btn first-action" :disabled="creating" @tap="openRolePicker">换角色</button>
+            <SelectField hide-label label="更换 AI 角色" display="换角色" :model-value="roleId" :options="roleOptions"
+              :disabled="creating" @update:model-value="selectRole" />
           </view>
           <view class="panel chat-main">
             <image class="chat-texture" aria-hidden="true" :src="silkTexture" mode="aspectFill" />
@@ -1168,8 +1164,15 @@ async function saveTitle(id: string) {
               <text class="muted small">{{ session.context.provenance }}</text>
             </view>
             <button v-if="session.online && session.readingId && !resultHistory" class="link" :disabled="chatBusy" @tap="detachReference">移除当前引用</button>
-            <button v-if="session.online && !resultHistory" class="link" :disabled="chatBusy" @tap="openReferences">换一份记录开新会话</button>
-            <button class="link" :disabled="chatBusy" @tap="openRolePicker">换角色开新会话</button>
+            <SelectField v-if="session.online && !resultHistory" hide-label label="选择另一份已保存的结果" display="换一份记录开新会话"
+              :options="referenceChoices.map(item => ({value: item.id, label: item.profileName || item.title, description: item.date + ' · ' + item.title}))"
+              :empty-text="referenceLoading ? '正在读取你的记录…' : referenceError || '还没有其他可用于这个角色的记录。'" :disabled="chatBusy"
+              @open="openReferences" @update:model-value="go(destination('ai', 'new', { source: $event, role: session?.roleId }))">
+              <template #footer><text class="muted small">原会话保留在历史对话中。</text>
+                <button v-if="referenceError" class="btn" @tap="openReferences">重新读取</button></template>
+            </SelectField>
+            <SelectField hide-label label="更换 AI 角色" display="换角色开新会话" :model-value="sessionRole?.domain || session.roleId"
+              :options="roleOptions" :disabled="chatBusy" @update:model-value="selectRole" />
             <NavLink class="btn" :to="destination('ai', 'new', { role: sessionRoleAvailable ? session.roleId : session.roleSnapshot?.domain })">打开角色会话</NavLink>
             <button class="link" @tap="toggleRename(session.title)">重命名</button>
             <view v-if="renaming" class="stack"
@@ -1287,36 +1290,11 @@ async function saveTitle(id: string) {
         <button class="btn danger" @tap="removeSession(historyMenu.id); historyMenu = undefined">删除</button>
       </view>
     </DetailDialog>
-    <DetailDialog v-if="firstSettings === 'role'" title="选择 AI 角色" return-label="返回对话" start-expanded @close="firstSettings = undefined">
-      <view class="stack">
-        <button v-for="item in officialRoles" :key="item.id" class="btn role-choice" :aria-pressed="selectedForDrawer === item.id"
-          @tap="selectedForDrawer = item.id">
-          <text class="gold">{{ item.name }} · AI 角色</text>
-          <text>{{ remoteRoles[item.id]?.scope || item.specialty }}</text>
-          <text class="muted small">{{ remoteRoles[item.id]?.model_available === false ? '模型暂不可用' : '可查看角色说明及历史' }}</text>
-        </button>
-        <button class="btn primary" @tap="useSelectedRole">{{ view === 'chat' ? '用所选角色新开' : '确认角色' }}</button>
-      </view>
-    </DetailDialog>
-    <DetailDialog v-if="firstSettings === 'reading'" title="选择另一份已保存的结果" return-label="返回对话" start-expanded @close="firstSettings = undefined">
-      <view class="stack">
-        <text class="muted small">原会话及已发送消息保留在历史对话中。</text>
-        <text v-if="referenceLoading" role="status">正在读取你的记录…</text>
-        <template v-else-if="referenceError">
-          <text role="alert">{{ referenceError }}</text><button class="btn" @tap="openReferences">重新读取</button>
-        </template>
-        <NavLink v-for="item in referenceChoices" :key="item.id" class="row-link reference-choice"
-          :to="destination('ai', 'new', { source: item.id, role: session?.roleId })" @tap="firstSettings = undefined" @click="firstSettings = undefined">
-          <text class="gold">{{ item.profileName || item.title }}</text><text>{{ item.date }} · {{ item.title }}</text>
-        </NavLink>
-        <text v-if="!referenceLoading && !referenceError && !referenceChoices.length" class="muted">还没有其他可用于这个角色的记录。</text>
-      </view>
-    </DetailDialog>
     <DetailDialog v-if="visibleCitation" :title="visibleCitation.title" :category="citationTarget ? '原始快照依据' : '知识条目'"
       return-label="返回这条消息" @close="closeCitation">
       <view class="stack">
         <text v-if="visibleCitation.excerpt" class="agent-excerpt" selectable>{{ visibleCitation.excerpt }}</text>
-        <text class="muted small">{{ visibleCitation.source }} · {{ visibleCitation.version }}</text>
+        <text class="muted small">{{ readingSource(visibleCitation.source) }}</text>
         <text v-if="visibleCitation.method" class="muted small">{{ visibleCitation.method }}</text>
         <button v-if="citationTarget && citationAuthorized" class="btn" @tap="openCitationSource">打开原始记录</button>
         <text v-if="citationLoading" class="muted small" role="status">正在核对原始依据…</text>
@@ -1331,6 +1309,7 @@ async function saveTitle(id: string) {
 .streaming-answer.writing::after { content:''; display:inline-block; width:2px; height:1em; margin-left:3px; vertical-align:text-bottom; background:var(--gold); }
 .role-background { grid-column:2; justify-self:start; }
 .agent-point { display:grid; gap:6px; margin-top:10px; padding-top:8px; border-top:1px solid #d6b66c35; }
+.agent-follow-up.link { height: auto; white-space: normal; }
 .agent-sources,.agent-follow-up { margin-top:10px; }
 .agent-citation { max-width:100%; margin-inline:0; white-space:normal; text-align:left; }
 .agent-excerpt { white-space:pre-line; overflow-wrap:anywhere; }
@@ -1345,7 +1324,7 @@ async function saveTitle(id: string) {
 .history-more { min-width:44px; padding:6px; }
 @media (max-width:767px) { .history-actions { display:grid; max-width:9em; justify-items:end; } }
 .role-shortcuts, .role-line { display:flex; align-items:center; flex-wrap:wrap; gap:8px 16px; }
-.role-shortcuts .link, .first-action { min-height:44px; display:inline-flex; align-items:center; }
+.role-shortcuts .link, .first-action { min-height: var(--control-height); display:inline-flex; align-items:center; }
 .role-roster { position:relative; isolation:isolate; display:grid; gap:10px; }
 .roster-art { position:absolute; z-index:-1; inset:0 0 auto auto; width:min(100%, 760px); height:166px; background:#23182f; opacity:.72; }
 .role-opening { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
@@ -1368,7 +1347,7 @@ async function saveTitle(id: string) {
 .first-examples { gap:10px; padding:2px 0; }
 .first-examples .response { justify-self:start; }
 .first-suggestions { display:flex; align-items:center; flex-wrap:wrap; gap:4px 8px; }
-.first-suggestions .chip { min-height:44px; text-align:left; white-space:normal; }
+.first-suggestions .chip { min-height: var(--control-height); text-align:left; white-space:normal; }
 .first-source { display:flex; min-width:0; align-items:center; gap:8px; }
 .first-source .source-caption { min-width:0; min-height:44px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; text-align:left; }
 .first-source .first-action { flex:none; }
@@ -1391,9 +1370,6 @@ async function saveTitle(id: string) {
 .chat-source-name { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .chat-options { min-height: 0; overflow: auto; align-content: start; }
 .reading-reference { overflow-wrap:anywhere; }
-.role-choice { display:grid; justify-items:start; padding:12px; text-align:left; white-space:normal; }
-.role-choice[aria-pressed="true"] { border-color:var(--gold); }
-.reference-choice { display:grid; gap:4px; padding:10px 0; }
 .chat-settings-toggle { display: none; }
 .chat-main { display: flex; flex-direction: column; min-height: 0; min-width: 0; gap: 12px; position: relative; overflow: hidden; isolation: isolate; }
 .chat-texture { position:absolute; inset:0; width:100%; height:100%; opacity:.12; z-index:-1; pointer-events:none; }
@@ -1452,7 +1428,7 @@ async function saveTitle(id: string) {
 .room-astrologer { box-shadow:inset 2px 0 #8e88b6; }
 .room-dream { box-shadow:inset 2px 0 #89989c; }
 .room-report { box-shadow:inset 2px 0 #ab996b; }
- .mobile-chat-more { width:44px; min-height:44px; padding:0; }
+ .mobile-chat-more { width:44px; min-height: var(--control-height); padding:0; }
 .mobile-role-picker { display:none; }
 @media (max-width:767px) {
   .mobile-role-picker { display:block; }

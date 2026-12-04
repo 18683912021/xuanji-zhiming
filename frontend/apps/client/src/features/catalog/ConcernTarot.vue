@@ -174,7 +174,7 @@ const reportTarget = computed(() => target(destination('ai', 'preview', { id: co
 .concern-question { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
 .concern-question-copy { min-width: 0; gap: 8px; line-height: 1.55; }
 .concern-question-copy .panel-head { font: 650 clamp(20px, 2.2vw, 29px)/1.35 var(--serif); color: #fff0d7; }
-.concern-scene { min-height: 44px; }
+.concern-scene { min-height: var(--control-height); }
 .choice-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
 .choice-field { display: grid; gap: 4px; min-width: 0; }
 .choice-field .field { width: 100%; min-width: 0; }

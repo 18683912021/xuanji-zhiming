@@ -15,6 +15,6 @@ function toggle(key: FlowLayer) {
 <style scoped>
 .layer-picker { display:grid; gap:6px; }
 .layer-options { display:flex; gap:8px; flex-wrap:wrap; }
-.layer-options .btn { min-height:44px; }
+.layer-options .btn { min-height: var(--control-height); }
 .layer-options .chosen { color:var(--gold); border-color:var(--gilt-edge); background:var(--reading-contrast); }
 </style>

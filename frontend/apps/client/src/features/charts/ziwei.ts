@@ -25,7 +25,7 @@ export interface ZiweiResult {
 export const palaceThemes: Record<string, string> = {
   命宫: '个人习惯和自我表达', 兄弟: '手足同辈与互助', 夫妻: '亲密关系与承诺',
   子女: '养育、照顾与传承', 财帛: '收入与资源管理', 疾厄: '生活作息与感受',
-  迁移: '外出和新环境', 仆役: '朋友圈与协作', 官禄: '工作角色和职责',
+  迁移: '外出和新环境', 仆役: '朋友圈与协作', 交友: '朋友圈与协作', 官禄: '工作角色和职责',
   田宅: '居住环境与家庭资源', 福德: '休息方式与心绪', 父母: '长辈与家庭支持',
 }
 
@@ -46,5 +46,6 @@ export const palaceObservations: Record<string, string> = {
 }
 
 export function ziweiPalaceName(value: string) {
+  if (!value) return '宫名未记录'
   return value.endsWith('宫') ? value : value + '宫'
 }

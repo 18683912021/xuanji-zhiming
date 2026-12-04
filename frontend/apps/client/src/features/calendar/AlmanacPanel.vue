@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { readingSource } from '../../shared/readingText'
+import { timeZoneLabel } from '../../shared/beijingTime'
 import CopyButton from '../../components/CopyButton.vue'
 import { computed, ref, watch } from 'vue'
 import DetailDialog from '../../components/DetailDialog.vue'
@@ -88,8 +90,8 @@ function formatEntries(items: string[]) {
     <template v-else-if="almanac">
       <view class="almanac-row"><text class="entry-label">宜</text><text>{{ formatEntries(almanac.yi) }}</text></view>
       <view class="almanac-row"><text class="entry-label">忌</text><text>{{ formatEntries(almanac.ji) }}</text></view>
-      <text v-if="!summary || preview" class="muted small">传统宜忌按 {{ almanac.source.timezone }} 同名公历日</text>
-      <text v-if="rule && rule !== almanac.source.rule_version" class="notice">原查询采用 {{ rule }}。当前黄历采用 {{ almanac.source.rule_version }}。</text>
+      <text v-if="!summary || preview" class="muted small">传统宜忌按{{ timeZoneLabel(almanac.source.timezone) }}的公历日期查取</text>
+      <text v-if="rule && rule !== almanac.source.rule_version" class="notice">黄历的计算方法已更新，本页展示按现行方法查到的结果。</text>
       <view v-if="!summary" class="actions">
         <button class="btn" aria-haspopup="dialog" role="button" tabindex="0" @tap="drawer = 'source'"
           @keydown.enter.prevent="drawer = 'source'" @keydown.space.prevent="drawer = 'source'">查看传统规则</button>
@@ -98,7 +100,7 @@ function formatEntries(items: string[]) {
       </view>
       <DetailDialog v-if="drawer === 'hours'" title="传统时辰" category="老黄历" return-label="返回黄历" @close="drawer = undefined">
         <view class="stack">
-          <text class="muted small">{{ displayDate(date) }} · {{ almanac.source.timezone }} 自然日</text>
+          <text class="muted small">{{ displayDate(date) }} · {{ timeZoneLabel(almanac.source.timezone) }} 自然日</text>
           <text v-if="hoursPending" role="status">正在读取时辰…</text>
           <view v-else-if="hoursError" class="stack">
             <text class="notice error">{{ hoursError }}</text>
@@ -127,8 +129,8 @@ function formatEntries(items: string[]) {
           <view class="almanac-row"><text class="entry-label">宜</text><text>{{ almanac.yi.join('、') || '无条目' }}</text></view>
           <view class="almanac-row"><text class="entry-label">忌</text><text>{{ almanac.ji.join('、') || '无条目' }}</text></view>
           <text class="muted small">值神是传统历书对当天的分类。冲煞条目列所冲生肖与煞方。</text>
-          <text class="gold">{{ almanac.source.rule_version }}</text>
-          <text>{{ almanac.source.basis }}</text>
+          <text class="gold">宜忌的出处</text>
+          <text>{{ readingSource(almanac.source.basis) }}</text>
           <text>宜忌、冲煞和方位是传统历书条目。时辰取当天 00:00 至 23:59 的分段。</text>
           <!-- #ifdef H5 -->
           <a class="link" :href="almanac.source.url" target="_blank" rel="noopener noreferrer">查看历法库</a>

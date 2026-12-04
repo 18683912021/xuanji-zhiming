@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { timeZoneLabel } from '../../shared/beijingTime'
 import MansionDetail from '../charts/MansionDetail.vue'
 import { mansionForDate } from '../charts/mansions'
 import { computed, ref, watch } from 'vue'
@@ -112,9 +113,9 @@ async function lookup() {
       <view v-if="result" class="stack" aria-live="polite">
         <text class="panel-head">{{ result.signs.length > 1 ? '所选时段跨越两个星座' : '太阳位于' + signById(result.signs[0]).name }}</text>
         <text v-if="result.signs.length > 1" class="muted">当前资料只能确定在这两个候选之间。知道更精确的出生时刻可再核对。</text>
-        <text class="muted small">{{ result.time_precision === 'day' ? '按当地全天核对' : result.time_precision === 'minute' ? '按整分钟核对' : '按所填时刻核对' }} · {{ result.timezone }}</text>
+        <text class="muted small">{{ result.time_precision === 'day' ? '按当地全天核对' : result.time_precision === 'minute' ? '按整分钟核对' : '按所填时刻核对' }} · {{ timeZoneLabel(result.timezone) }}</text>
         <text>回归黄道太阳黄经 · {{ degrees(result.longitude_start) }}{{ result.start !== result.end ? ' → ' + degrees(result.longitude_end) : '' }}</text>
-        <text class="muted small">{{ clock(result.start) }}{{ result.start !== result.end ? ' 至 ' + clock(result.end) : '' }} · {{ result.ephemeris_version }}</text>
+        <text class="muted small">{{ clock(result.start) }}{{ result.start !== result.end ? ' 至 ' + clock(result.end) : '' }}（按太阳位置计算）</text>
         <view class="chips">
           <button v-for="id in result.signs" :key="id" class="chip" role="button" tabindex="0" @tap="emit('inspect', id)"
             @keydown.enter.prevent="emit('inspect', id)">{{ signById(id).name }}</button>

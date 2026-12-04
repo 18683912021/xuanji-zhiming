@@ -252,6 +252,6 @@ function selectDream(item: (typeof dreamTopics)[number]) {
 .dream-excerpt { white-space: pre-wrap; overflow-wrap: anywhere; }
 .dream-pending-excerpt { overflow-wrap: anywhere; }
 .dream-count { margin-top:4px; text-align:right; }
-.dream-review-action,.dream-save { min-height:44px; }
+.dream-review-action,.dream-save { min-height: var(--control-height); }
 @media (max-width: 767px) { .dream-original { min-height: 105px; } }
 </style>

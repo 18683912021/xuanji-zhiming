@@ -26,7 +26,7 @@ const article = computed(() => articles[props.topic || ''])
     <template v-if="article">
       <text class="panel-head">{{ article.title }}</text>
       <view v-for="part in article.parts" :key="part.title" class="stack help-part">
-        <text class="gold">{{ part.title }}</text><text>{{ part.copy }}</text>
+        <text class="gold content-title">{{ part.title }}</text><text>{{ part.copy }}</text>
       </view>
       <NavLink class="link" :to="destination('account', 'support')">需要帮助？联系客服与反馈</NavLink>
     </template>

@@ -296,7 +296,7 @@ def base_sections(template: Template, reading: Reading) -> list[dict]:
                         f"{period['ganzhi']} 自 {period['start'][:10]}"
                         for period in cycles["periods"]
                     )
-                    + "。交运日按 UTC+08:00 列出。",
+                    + "。交运日期按北京时间列出。",
                 )
             )
     elif template == "match-bazi":
@@ -327,7 +327,7 @@ def base_sections(template: Template, reading: Reading) -> list[dict]:
         )
     elif template == "astro" and data.get("mode") == "date":
         parts = [
-            ("资料范围", f"出生当地一天的星体活动范围（UTC {data['utc_start']} 至 {data['utc_end']}）。"),
+            ("资料范围", "这份盘按出生地的一整天计算，每颗星体都列出当天走过的范围。"),
             ("星体黄经范围", "\n".join(
                 f"{body['name']} · {body['range']['from']:.3f}° 至 {body['range']['to']:.3f}°"
                 + ("（跨 0°）" if body["range"]["wraps_zero"] else "") for body in data["planets"]
@@ -399,7 +399,7 @@ def base_sections(template: Template, reading: Reading) -> list[dict]:
         sections[0]["evidence"] = [
             fact("日柱", day["ganzhi"] if day else "待确定", "/pillars/day"),
             fact("五行明字", "、".join(f"{key} {value}" for key, value in data["elements"].items()), "/elements"),
-            fact("换日口径", data["day_boundary"], "/day_boundary"),
+            fact("换日口径", "当地晚上十一点换日" if data["day_boundary"] == "local_23" else "当地午夜换日", "/day_boundary"),
         ]
         if periods := data.get("major_cycles", {}).get("periods"):
             sections[0]["evidence"].append(fact("首段大运", periods[0]["start"] + " 起 · 北京时间", "/major_cycles/periods/0"))

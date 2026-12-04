@@ -16,7 +16,6 @@ import { createReading, performReading, updateReading, type Reading } from '../.
 import { baziProfileLongitude, parseLongitude } from '../../features/charts/astro'
 import { baziBoundaryChoices, baziGender, calculateBazi, type BaziInput, type BaziReading } from '../../features/charts/bazi'
 import BaziBoard from '../../features/charts/BaziBoard.vue'
-import ColumnPicker from '../../components/ColumnPicker.vue'
 
 const props = defineProps<{ profileId?: string; initialSample?: boolean; lateZiDefault: boolean; splitZiDefault: boolean; solarDefault: boolean }>()
 const profileOverride = ref('')
@@ -28,7 +27,6 @@ const selected = computed(() => {
 })
 const temporaryGender = ref('')
 const boundary = ref(props.lateZiDefault ? 'late' : props.splitZiDefault ? 'split' : 'midnight')
-const boundaryLabel = computed(() => baziBoundaryChoices.find((item) => item.value === boundary.value)?.label || '')
 const solarTime = ref(props.solarDefault)
 const manualLongitude = ref('')
 const savedLongitude = computed(() => baziProfileLongitude(selected.value))
@@ -160,17 +158,17 @@ async function saveChart() {
   <view class="bazi-page content-width" :class="{ 'reduce-motion': reducedMotion }">
     <view class="bazi-hero">
       <view class="bazi-intro">
-        <button class="bazi-back" role="button" tabindex="0" @tap="returnToBazi"
+        <button class="bazi-back action-button" role="button" tabindex="0" @tap="returnToBazi"
           @keydown.enter.prevent="returnToBazi" @keydown.space.prevent="returnToBazi"><text aria-hidden="true">‹</text> 返回</button>
         <AppIcon class="bazi-emblem" name="bazi" />
-        <text class="bazi-title" role="heading" aria-level="1">八字命盘</text>
+        <text class="bazi-title content-title" role="heading" aria-level="1">八字命盘</text>
         <text class="bazi-lead">查四柱、识日主，查看命盘中的五行与藏干。</text>
       </view>
 
       <view class="bazi-panel chart-control">
         <view class="control-links">
-          <NavLink v-if="selected" class="text-button" :to="destination('account', 'profiles')">档案管理</NavLink>
-          <NavLink class="text-button" :to="destination('account', 'records', { kind: 'bazi' })">排盘记录</NavLink>
+          <NavLink v-if="selected" class="text-button action-button" :to="destination('account', 'profiles')">档案管理</NavLink>
+          <NavLink class="text-button action-button" :to="destination('account', 'records', { kind: 'bazi' })">排盘记录</NavLink>
         </view>
         <ProfileRequired v-if="!selected" :add="editProfile" :sample="showSample" />
 
@@ -180,11 +178,11 @@ async function saveChart() {
             :model-value="selected.id" :disabled="busy" @update:model-value="profileOverride = $event" />
 
           <view class="control-actions">
-            <button class="bazi-submit" :disabled="busy || missingLongitude"
+            <button class="bazi-submit action-button" :disabled="busy || missingLongitude"
               @tap="calculate" @keydown.enter.prevent="calculate" @keydown.space.prevent="calculate">
               {{ pending ? '正在排盘…' : currentResult ? '查看命盘' : '开始排盘' }}
             </button>
-            <button class="settings-button" aria-label="排盘设置" :aria-expanded="showSettings"
+            <button class="settings-button action-button" aria-label="排盘设置" :aria-expanded="showSettings"
               @tap="showSettings = !showSettings" @keydown.enter.prevent="showSettings = !showSettings">
               <AppIcon name="settings" /><text>设置</text>
             </button>
@@ -197,7 +195,7 @@ async function saveChart() {
           <view v-if="showSettings" class="settings-panel">
             <view class="settings-choice">
               <text class="field-label">子时口径</text>
-              <ColumnPicker label="子时口径" :value="boundary" :display="boundaryLabel"
+              <SelectField hide-label label="子时口径" :model-value="boundary"
                 :options="baziBoundaryChoices" :disabled="busy" @update:model-value="boundary = $event" />
             </view>
             <view class="settings-line">
@@ -214,7 +212,7 @@ async function saveChart() {
             {{ manualLongitude.trim() ? '经度范围为 −180 至 180 度。' : '使用真太阳时，请在排盘设置填写经度。' }}
           </text>
           <text v-else-if="error" class="form-error" role="alert">{{ error }}</text>
-          <button v-if="error && !sample" class="text-button fix-profile" @tap="editProfile(selected.id)">检查出生档案</button>
+          <button v-if="error && !sample" class="text-button fix-profile action-button" @tap="editProfile(selected.id)">检查出生档案</button>
         </template>
       </view>
     </view>
@@ -223,9 +221,9 @@ async function saveChart() {
       <view id="bazi-result" class="page-scroll-anchor" aria-hidden="true" />
       <view class="result-heading">
         <view class="result-emblem"><AppIcon name="chart" /></view>
-        <text class="panel-title" role="heading" aria-level="2">四柱与五行</text>
-        <text v-if="currentResult && selected" class="result-name">{{ selected.name }}</text>
-        <button v-if="currentResult && selected && !sample" class="text-button result-edit" @tap="editProfile(selected.id)">编辑档案</button>
+        <text class="panel-title content-title" role="heading" aria-level="2">四柱与五行</text>
+        <text v-if="currentResult && selected" class="result-name content-title">{{ selected.name }}</text>
+        <button v-if="currentResult && selected && !sample" class="text-button result-edit action-button" @tap="editProfile(selected.id)">编辑档案</button>
       </view>
       <view v-if="currentResult" :key="currentResult.key" class="result-content">
         <BaziBoard :reading="currentResult.reading" compact />
@@ -234,9 +232,9 @@ async function saveChart() {
             {{ saving ? '正在保存…' : '保存命盘' }}
           </button>
           <NavLink v-else class="btn primary" :to="destination('account', 'result', { id: currentResult.record.id })">查看已保存命盘</NavLink>
-          <NavLink v-if="currentResult.record" class="text-button"
+          <NavLink v-if="currentResult.record" class="text-button action-button"
             :to="destination('charts', 'cycles', { source: currentResult.record.id })">查看流盘</NavLink>
-          <NavLink v-if="currentResult.record" class="text-button"
+          <NavLink v-if="currentResult.record" class="text-button action-button"
             :to="destination('ai', 'preview', { id: 'bazi', source: currentResult.record.id })">查看八字报告</NavLink>
         </view>
       </view>
@@ -269,8 +267,8 @@ async function saveChart() {
   font-size: 13px;
   text-shadow: 0 2px 5px #110918;
 }
-.bazi-back { display: inline-flex; align-items: center; justify-self: start; gap: 4px; min-width: 44px; min-height: 44px; }
-.text-button { display: inline-flex; align-items: center; min-height: 36px; }
+.bazi-back { display: inline-flex; align-items: center; justify-self: start; gap: 4px; min-width: 44px; min-height: var(--control-height); }
+.text-button { display: inline-flex; align-items: center; min-height: var(--control-height); }
 .bazi-hero {
   display: grid;
   grid-template-columns: minmax(0, 1.3fr) minmax(315px, .85fr);
@@ -285,8 +283,7 @@ async function saveChart() {
   color: #fff0d7;
   font: 700 clamp(45px, 6vw, 83px)/1.16 var(--serif);
   letter-spacing: .095em;
-  text-shadow: 0 1px #af7959bc, 0 3px 1px #190c1b,
-    0 0 3px #000, 0 0 9px #000, 0 0 19px #000, 0 0 33px #000, 0 0 48px #000e;
+
 }
 .bazi-lead {
   max-width: 24em;
@@ -329,7 +326,7 @@ async function saveChart() {
 .bazi-submit, .settings-button {
   display: flex;
   min-width: 0;
-  min-height: 48px;
+  min-height: var(--control-height);
   align-items: center;
   justify-content: center;
   gap: 8px;
@@ -368,7 +365,7 @@ async function saveChart() {
   box-shadow: inset 0 1px #eec58c26, 0 3px 8px #14091b;
 }
 .result-emblem .app-icon { width: 25px; height: 25px; }
-.panel-title { color: #fce6c6; font: 650 clamp(22px, 2.7vw, 29px)/1.3 var(--serif); text-shadow: 0 2px 8px #0f0718; }
+.panel-title { color: #fce6c6; font: 650 clamp(22px, 2.7vw, 29px)/1.3 var(--serif); }
 .result-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--bazi-muted); font-size: 13px; }
 .result-edit { margin-left: auto; }
 .panel-title, .result-edit { flex-shrink: 0; }

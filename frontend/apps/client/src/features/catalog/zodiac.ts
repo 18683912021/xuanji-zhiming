@@ -1,4 +1,4 @@
-import { reactive } from 'vue'
+import { computed, reactive } from 'vue'
 import { offsetDate } from '../../shared/storage'
 
 export const signs = reactive([
@@ -147,6 +147,8 @@ export const signs = reactive([
     relationship: '听完对方的感受，再复述一次你听见的重点。',
   },
 ])
+export const signOptions = computed(() => signs.map(sign => ({ value: sign.id, label: sign.name, description: sign.range })))
+
 export type Zodiac = (typeof signs)[number] & { editorial_version?: string }
 export const zodiacEditorialVersion = '1.0.0'
 export function signById(id?: string): Zodiac {

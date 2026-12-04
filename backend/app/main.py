@@ -69,7 +69,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await engine.dispose()
 
     api = FastAPI(
-        title="玄机知命 API",
+        title="命盘说-万象有解 API",
         version="0.1.0",
         lifespan=lifespan,
         docs_url="/api/docs",

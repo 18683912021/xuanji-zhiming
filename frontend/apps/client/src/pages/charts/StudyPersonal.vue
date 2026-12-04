@@ -1,10 +1,11 @@
 <script setup lang="ts">
+import { timeZoneLabel } from '../../shared/beijingTime'
 import InterpretationPanel from '../../features/divination/InterpretationPanel.vue'
 import { studyInterpretation } from '../../features/charts/studyInterpretation'
 import { computed, nextTick, ref, watch } from 'vue'
 import StudyFlowColumns from './StudyFlowColumns.vue'
 import BaziBoard from '../../features/charts/BaziBoard.vue'
-import ColumnPicker from '../../components/ColumnPicker.vue'
+import SelectField from '../../components/SelectField.vue'
 import StudyCard from './StudyCard.vue'
 import { pillarKeys, projectBazi } from '../../features/charts/bazi'
 import { placePrecision } from '../../features/charts/chartBirth'
@@ -134,23 +135,23 @@ const guide = computed(() => {
       <text class="kicker">{{ sample ? '公开示例 · ' : '' }}{{ member.name }}</text>
       <text class="section-title">{{ result.year ? result.year + ' 年 · ' + result.annual + '流年' : result.title }}</text>
     </view>
-    <text class="range">{{ board.birthDate || board.solarDate }} {{ board.birthTime || '' }} · {{ studyPrecision(member) }} · {{ board.timezone }}</text>
+    <text class="range">{{ board.birthDate || board.solarDate }} {{ board.birthTime || '' }} · {{ studyPrecision(member) }} · {{ timeZoneLabel(board.timezone) }}</text>
     <BaziBoard :reading="board" compact :summary="tab !== 'chart'" :pillar="pillar" @select="selectPillar" />
     <text v-if="mainInsight?.evidence[0]" class="range basis-line">{{ mainInsight.evidence[0].value }}</text>
     <view v-if="tab === 'flow'" class="brief-actions flow-mode" aria-label="岁运周期">
-      <button class="minor" :class="{active: result.chapter === 'decade'}" @tap="$emit('decade')">大运</button>
-      <button class="minor" :class="{active: result.chapter === 'annual'}" @tap="$emit('year', result.year || flowYear || result.current_year)">流年</button>
+      <button class="minor action-button" :class="{active: result.chapter === 'decade'}" @tap="$emit('decade')">大运</button>
+      <button class="minor action-button" :class="{active: result.chapter === 'annual'}" @tap="$emit('year', result.year || flowYear || result.current_year)">流年</button>
     </view>
     <view class="reading-intro">
       <view v-if="mainInsight" class="brief-copy">
-        <text class="brief-title">{{ mainInsight.title }}</text>
+        <text class="brief-title content-title">{{ mainInsight.title }}</text>
         <text>{{ mainInsight.text }}</text>
         <text class="brief-advice">{{ mainInsight.advice }}</text>
         <InterpretationPanel v-if="guide" :document="guide" button-only :label="result.chapter === 'annual' ? '按这一年的交运分段深入看' : result.chapter === 'decade' ? '对照当前与下一步大运' : '结合原局深入看'" />
         <view class="brief-actions">
-          <button class="minor" role="button" tabindex="0" aria-haspopup="dialog" @tap="$emit('inspect', mainInsight)"
+          <button class="minor action-button" role="button" tabindex="0" aria-haspopup="dialog" @tap="$emit('inspect', mainInsight)"
             @keydown.enter.prevent="$emit('inspect', mainInsight)" @keydown.space.prevent="$emit('inspect', mainInsight)">查看本段依据</button>
-          <button v-if="tab !== 'chart'" class="minor" :aria-expanded="detailed" @tap="$emit('toggle-detail')">
+          <button v-if="tab !== 'chart'" class="minor action-button" :aria-expanded="detailed" @tap="$emit('toggle-detail')">
             {{ detailed ? '收起详版' : '查看详版' }}
           </button>
         </view>
@@ -160,20 +161,19 @@ const guide = computed(() => {
       </text>
       <view v-if="precisionNotice" class="gap-note">
         <text>{{ precisionNotice }}</text>
-        <button v-if="editable" class="minor" @tap="$emit('edit')">补充档案</button>
+        <button v-if="editable" class="minor action-button" @tap="$emit('edit')">补充档案</button>
       </view>
     </view>
     <view v-if="tab === 'chart' || detailed" class="detailed-board">
-      <text class="segment-title">四柱与计算口径</text>
+      <text class="segment-title content-title">四柱与计算口径</text>
       <BaziBoard v-if="tab !== 'chart'" :reading="board" :pillar="pillar" @select="$emit('select', $event)" />
       <text v-if="chart.longitude != null" class="range">
         经度 {{ chart.longitude }}° · {{ chart.place_source ? placePrecision(chart.place_source) : '本次计算输入' }}
-        {{ chart.place_source?.version || '' }}
       </text>
       <view v-for="c in candidates" :key="c.start" class="candidate">
         <text>{{ c.start }} 至 {{ c.end }} 前</text><text>{{ c.text }}</text>
       </view>
-      <text class="range">规则版本 {{ result.version }} · 候选时段按出生地钟表时间，交节和运段按北京时间对照</text>
+      <text class="range">出生时段按出生地的钟表时间列出，节气交接和大运起止按北京时间对照。</text>
       <StudyCard v-for="item in technicalCards" :key="item.id" :insight="item" @inspect="$emit('inspect', $event)" />
     </view>
     <view class="reading-followup">
@@ -200,15 +200,15 @@ const guide = computed(() => {
       </view>
       </scroll-view>
       <view v-if="result.next_insight && result.period?.start !== nextCycle?.start" class="candidate next-brief">
-        <text class="brief-title">下一步 · {{ nextCycle?.ganzhi }}大运</text>
+        <text class="brief-title content-title">下一步 · {{ nextCycle?.ganzhi }}大运</text>
         <text>{{ result.next_insight.text }}</text>
-        <button class="minor" role="button" tabindex="0" aria-haspopup="dialog" @tap="$emit('inspect', result.next_insight)"
+        <button class="minor action-button" role="button" tabindex="0" aria-haspopup="dialog" @tap="$emit('inspect', result.next_insight)"
           @keydown.enter.prevent="$emit('inspect', result.next_insight)">查看下步大运依据</button>
       </view>
       <view v-if="result.period" class="period-info"
         ><text>{{ result.period.start }} 至 {{ result.period.end }} 前 · 北京时间</text
         ><button
-          class="minor"
+          class="minor action-button"
           @tap="
             $emit(
               'year',
@@ -223,32 +223,32 @@ const guide = computed(() => {
       >
     </template>
     <scroll-view v-if="result.chapter === 'annual' && yearOptions.length" scroll-x class="time-scroll" aria-label="流年时间条" :scroll-into-view="yearAnchor">
-      <view class="timeline years"><button v-for="y in ascendingYears" :key="y.value" :id="'bazi-year-' + y.value" class="minor year-chip"
+      <view class="timeline years"><button v-for="y in ascendingYears" :key="y.value" :id="'bazi-year-' + y.value" class="minor year-chip action-button"
         :aria-pressed="y.value === String(result.year)" :class="{active: y.value === String(result.year)}" @tap="$emit('year', Number(y.value))">{{ y.label }}</button></view>
     </scroll-view>
     <view v-if="result.chapter === 'annual'" class="annual-controls">
       <button
-        class="minor prev-year"
+        class="minor prev-year action-button"
         :disabled="result.year === result.bounds?.[0]"
         @tap="$emit('year', result.year! - 1)"
       >
         上一年
       </button>
-      <ColumnPicker
+      <SelectField hide-label
         label="选择流年"
         :display="result.year + ' 年'"
         :columns="yearColumns" @open="draftYear = String(result.year)" @pick="pickYear"
         @confirm="$emit('year', Number(draftYear))"
       />
       <button
-        class="minor next-year"
+        class="minor next-year action-button"
         :disabled="result.year === result.bounds?.[1]"
         @tap="$emit('year', result.year! + 1)"
       >
         下一年
       </button>
       <button
-        class="minor"
+        class="minor action-button"
         :disabled="result.year === result.current_year"
         @tap="$emit('year', result.current_year)"
       >
@@ -260,7 +260,7 @@ const guide = computed(() => {
       <button
         v-for="t in topics"
         :key="t.key"
-        class="minor topic"
+        class="minor topic action-button"
         :class="{ active: topic === t.key }"
         @tap="$emit('topic', t.key)"
       >
@@ -269,14 +269,14 @@ const guide = computed(() => {
     </view>
     <template v-if="result.chapter === 'annual'">
       <view v-for="s in segments" :key="s.start" class="time-segment">
-        <text class="segment-title">{{ s.stage }}<text v-if="s.start === result.active_segment_start" class="range"> · 当前阶段</text></text>
+        <text class="segment-title content-title">{{ s.stage }}<text v-if="s.start === result.active_segment_start" class="range"> · 当前阶段</text></text>
         <text class="range">{{ s.start }} 至 {{ s.end }} 前 · 北京时间</text>
         <StudyCard v-if="s.summary && s.summary.id !== mainInsight?.id" :insight="s.summary" @inspect="$emit('inspect', $event)" />
         <template v-if="topic || s.start === chosenStage?.start || expandedStages.includes(s.start)">
           <StudyCard v-for="item in s.cards" :key="item.id" :insight="item" @inspect="$emit('inspect', $event)" />
           <text v-if="topic && !s.cards.length" class="range">这一分项所需的柱位或起运资料待确认。</text>
         </template>
-        <button v-if="!topic && s.start !== chosenStage?.start && s.cards.length" class="minor" :aria-expanded="expandedStages.includes(s.start)"
+        <button v-if="!topic && s.start !== chosenStage?.start && s.cards.length" class="minor action-button" :aria-expanded="expandedStages.includes(s.start)"
           @tap="toggleStage(s.start)">{{ expandedStages.includes(s.start) ? '收起这一段分项' : '展开这一段分项' }}</button>
       </view>
     </template>
@@ -287,13 +287,13 @@ const guide = computed(() => {
       >
     </template>
     <view v-if="tab === 'birth'" class="gods-section">
-      <text class="segment-title">十神解读</text>
+      <text class="segment-title content-title">十神解读</text>
       <text class="range">{{ board.dayMaster ? '以日干' + board.dayMaster + '为参照，逐柱核对天干主星和地支藏干。' : '日干待定，十神须保留到出生时段确认后。' }}</text>
-      <button v-if="!godsExpanded" class="minor" :aria-expanded="false" @tap="godsExpanded = true">展开十神全文</button>
+      <button v-if="!godsExpanded" class="minor action-button" :aria-expanded="false" @tap="godsExpanded = true">展开十神全文</button>
       <template v-else><view v-for="item in board.pillars" :key="item.label" class="candidate">
         <text>{{ item.label }} · {{ item.text }}</text><text>天干十神 · {{ item.deity || '待定' }}</text>
         <text>藏干 · {{ item.hidden }}　藏干十神 · {{ item.hiddenDeities?.join('、') || '待定' }}</text>
-      </view><button class="minor close-gods" :aria-expanded="true" @tap="godsExpanded = false">收起十神全文</button></template>
+      </view><button class="minor close-gods action-button" :aria-expanded="true" @tap="godsExpanded = false">收起十神全文</button></template>
     </view>
     </view>
   </view>
@@ -344,12 +344,11 @@ const guide = computed(() => {
   font-size: clamp(25px, 3vw, 39px);
   line-height: 1.2;
   color: #fff2d9;
-  text-shadow: 0 2px 12px #170d1e;
 }
 .time-scroll { width:100%; min-width:0; white-space:nowrap; }
 .timeline { display:inline-flex; gap:8px; padding:3px 1px 8px; }
 .timeline .cycle-item { flex:0 0 162px; min-width:162px; }
-.timeline .year-chip { flex:none; min-width:78px; min-height:44px; }
+.timeline .year-chip { flex:none; min-width:78px; min-height: var(--control-height); }
 .gods-section { display:grid; gap:8px; margin-top:12px; }
 .flow-mode { margin-block:10px; }
 .cycle-item {

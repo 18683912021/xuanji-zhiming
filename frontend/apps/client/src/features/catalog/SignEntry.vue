@@ -4,8 +4,8 @@ import SelectField from '../../components/SelectField.vue'
 import ZodiacBadge from './ZodiacBadge.vue'
 import { destination, go, type Destination } from '../../shared/navigation'
 import { isFavorited, toggleFavorite } from '../account/favorites'
-import { atlasNotes, atlasNotesVersion, elementNotes, houseNotes, planetNotes } from './zodiacAtlasNotes'
-import { signById, signs, zodiacEditorialVersion } from './zodiac'
+import { atlasNotes, elementNotes, houseNotes, planetNotes } from './zodiacAtlasNotes'
+import { signById, signs } from './zodiac'
 
 const props = defineProps<{ id: string; inDialog?: boolean; inAtlas?: boolean }>()
 const emit = defineEmits<{ change: [id: string]; leave: []; lookup: [] }>()
@@ -65,7 +65,7 @@ function lookup() {
       <view><text class="gold small">关系</text><text>{{ sign.relationship }}</text></view>
       <view v-if="notes"><text class="gold small">表达</text><text>{{ notes.expression }}</text></view>
     </view>
-    <text class="muted small">编辑口径 · 现代守护星、回归黄道的常用日期分段，宫位为象征对应。星座条目 {{ sign.editorial_version || zodiacEditorialVersion }} · 图鉴解读 {{ atlasNotesVersion }}。</text>
+    <text class="muted small">日期按回归黄道的常用分段列出。这里的守护星采用现代占星说法，宫位表示这个星座传统上对应的生活主题。</text>
     <SelectField v-if="!inAtlas" label="切换星座" :model-value="id" :options="options" @update:model-value="emit('change', $event)" />
     <view class="actions">
       <button class="btn" @tap="save">{{ isFavorited(favoriteTarget) ? '取消收藏' : '收藏图鉴' }}</button>
@@ -77,7 +77,7 @@ function lookup() {
 <style scoped>
 .sign-overview { display: flex; align-items: center; gap: 14px; }
 .sign-in-dialog { gap: 9px; }
-.sign-in-dialog .sign-fortune { min-height: 44px; }
+.sign-in-dialog .sign-fortune { min-height: var(--control-height); }
 .sign-dates { display: block; color: #e9d7d7; }
 .sign-facts { gap: 4px; padding: 6px 0; border-block: 1px solid var(--gilt-edge); }
 .sign-fact { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 44px; padding: 0 7px; color: var(--gold); text-align: left; background: var(--reading-surface); }

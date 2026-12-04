@@ -13,7 +13,7 @@ export const advancedMethods = [
   { value: 'solar-arc', label: '日弧盘', description: '取次限太阳正向黄经弧，所有本命星体、宫头和四轴推移同一弧。' },
   { value: 'firdaria', label: '法达', description: '以本命太阳几何高度划分昼夜，列出首个 75 年周期，夜盘交点置于末尾。' },
   { value: 'profection', label: '年小限', description: '出生为第一宫，每逢公历生日顺推一宫。闰日生日在平年使用 2 月 28 日。' },
-  { value: 'relocation', label: '地点重置盘', description: '沿用本命 UTC 时刻与星体位置，在新地点重算宫头和四轴。' },
+  { value: 'relocation', label: '地点重置盘', description: '沿用出生瞬间的星体位置，在新地点重算宫头和四轴。' },
 ] as const
 
 export type AdvancedMethod = typeof advancedMethods[number]['value']

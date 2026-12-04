@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { entryNumber } from '../../shared/readingText'
 import StudioObject from '../../components/StudioObject.vue'
 
 defineProps<{ text?: string; previousText?: string; turning?: boolean; entryId?: string; version?: string }>()
@@ -13,7 +14,7 @@ defineProps<{ text?: string; previousText?: string; turning?: boolean; entryId?:
         <view class="book-ink" :aria-hidden="turning">
           <text v-if="text" class="answer-text">{{ text }}</text>
           <text v-else class="answer-empty">默念问题，翻开一页。</text>
-          <text v-if="text && (entryId || version)" class="answer-number">{{ [entryId?.toUpperCase(), version].filter(Boolean).join(' · ') }}</text>
+          <text v-if="text && entryNumber(entryId)" class="answer-number">{{ entryNumber(entryId) }}</text>
         </view>
       </view>
       <view v-if="turning" class="book-leaf" aria-hidden="true">

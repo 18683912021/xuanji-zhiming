@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { timeZoneLabel } from '../../shared/beijingTime'
 import InterpretationPanel from './InterpretationPanel.vue'
 import { computed, ref } from 'vue'
 import { situationAction } from './situation'
@@ -33,8 +34,8 @@ const deepLabels: Record<string, string> = { liuyao: '看爻位与我的问题�
 <template>
   <ResultCardFrame :title="title" :date="displayDate(reading.date) + (reading.online ? '' : ' · 本机记录')" full>
     <view v-if="liuyao" class="stack">
-      <text class="cast-result-name">本卦 {{ liuyao.hexagram }}<text v-if="liuyao.changedHexagram"> · 变卦 {{ liuyao.changedHexagram }}</text></text>
-      <text v-if="castTime" class="muted small">起卦时间 · {{ castTime }} · {{ liuyao.analysis?.time.timezone || reading.snapshot?.configuration.timezone }}</text>
+      <text class="cast-result-name content-title">本卦 {{ liuyao.hexagram }}<text v-if="liuyao.changedHexagram"> · 变卦 {{ liuyao.changedHexagram }}</text></text>
+      <text v-if="castTime" class="muted small">起卦时间 · {{ castTime }} <text v-if="liuyao.analysis?.time.timezone || reading.snapshot?.configuration.timezone">（{{ timeZoneLabel(liuyao.analysis?.time.timezone || reading.snapshot?.configuration.timezone) }}）</text></text>
       <text class="gold">{{ movingNames ? '动爻 · ' + movingNames : '静卦 · 无动爻' }}</text>
     </view>
     <DiceBoard v-else-if="reading.dice" :result="reading.dice" />
@@ -42,7 +43,7 @@ const deepLabels: Record<string, string> = { liuyao: '看爻位与我的问题�
       :version="reading.book?.contentVersion || reading.version" />
     <OracleSlip v-else-if="reading.oracle" :result="reading.oracle" :sample="!reading.online" />
     <view v-else class="stack">
-      <text class="cast-result-name">{{ reading.summary }}</text>
+      <text class="cast-result-name content-title">{{ reading.summary }}</text>
       <text v-for="part in reading.sections" :key="part.title">{{ part.content }}</text>
     </view>
 
@@ -56,14 +57,14 @@ const deepLabels: Record<string, string> = { liuyao: '看爻位与我的问题�
       {{ expanded ? '收起依据' : liuyao ? '展开六爻与纳甲依据' : '查看三面解读' }}
     </button>
     <view v-if="expanded && liuyao" class="stack">
-      <text class="muted small">{{ castMethodLabel(liuyao) }} · 由初爻到上爻录入 · {{ reading.version }}</text>
+      <text class="muted small">{{ castMethodLabel(liuyao) }} · 从最下面的初爻向上记录</text>
       <LiuyaoBoard :lines="liuyao.lines" :coins="liuyao.coins" :result="liuyao" />
       <LiuyaoEvidence v-if="liuyao.analysis" :chart="liuyao.analysis" :coins="liuyao.coins" expanded />
       <text v-else class="muted small">当前记录保留本卦、变卦和动爻。服务端新卦可查纳甲与排盘口径。</text>
     </view>
     <view v-else-if="expanded && dice.length" class="stack">
       <view v-for="part in reading.sections" :key="part.title" class="stack">
-        <text class="gold">{{ part.title }}</text><text>{{ part.content }}</text>
+        <text class="gold content-title">{{ part.title }}</text><text>{{ part.content }}</text>
       </view>
     </view>
 

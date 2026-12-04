@@ -4,6 +4,7 @@ let previousHeaderTab: number | undefined
 </script>
 
 <script setup lang="ts">
+import { dismissDropdown } from '../shared/dropdown'
 import { computed, onMounted, ref, watch } from 'vue'
 import SceneImage from './SceneImage.vue'
 import AppIcon from './AppIcon.vue'
@@ -15,7 +16,7 @@ import { account } from '../features/account/state'
 import { refreshSocialStats, socialStats } from '../features/social/remote'
 import { back, destination, fourTabs, primaryDestination, primarySection, primaryTabs as tabs, type Destination, type Section } from '../shared/navigation'
 import { useReducedMotion } from '../shared/reducedMotion'
-import { useVisibleViewport, wechatTextSize } from '../shared/visibleViewport'
+import { headerInsets, useVisibleViewport, wechatTextSize } from '../shared/visibleViewport'
 
 const props = withDefaults(defineProps<{
   section: Section
@@ -38,6 +39,7 @@ const hasMessageNotice = computed(() => !!socialStats.value?.enabled && Object.v
 watch(menuOpen, opened => { if (opened) void refreshSocialStats().catch(() => undefined) })
 const reducedMotion = useReducedMotion()
 const textSize = wechatTextSize()
+const { statusPadding, capsulePadding } = headerInsets()
 const { top, height, keyboard } = useVisibleViewport(() => !!props.conversation)
 const shellStyle = computed(() => ({
   '--reader-unit': textSize,
@@ -55,19 +57,8 @@ function returnToPreviousPage() {
   void back(props.backTo || primaryDestination(primarySection(props.section)))
 }
 watch(() => props.entering, (entering) => {
-  if (!entering) menuOpen.value = false
+  if (!entering) { menuOpen.value = false; dismissDropdown() }
 })
-let statusPadding = '0px'
-let capsulePadding: string | undefined
-// #ifdef MP-WEIXIN
-const capsule = uni.getMenuButtonBoundingClientRect()
-const { windowWidth, statusBarHeight } = uni.getWindowInfo()
-statusPadding = (statusBarHeight || 0) + 'px'
-if (capsule.top > 0 && capsule.left > 0) {
-  statusPadding = Math.max(statusBarHeight || 0, capsule.top - (56 - capsule.height) / 2) + 'px'
-  capsulePadding = Math.max(0, windowWidth - capsule.left + 8 - 16) + 'px'
-}
-// #endif
 const active = computed(() => primarySection(fourTabs && props.navSection ? props.navSection : props.section))
 const activeTabIndex = computed(() => tabs.findIndex((item) => item.section === active.value))
 const startingTabIndex = previousHeaderTab ?? activeTabIndex.value
@@ -89,11 +80,11 @@ const sectionArtwork: Record<Section, string> = {
 </script>
 
 <template>
-  <view class="app-shell" :class="{ 'home-shell': section === 'home', 'has-page-backdrop': !!$slots.backdrop, 'has-page-return': detail, 'primary-chart-shell': primaryChart, 'has-action-dock': pinnedActions, 'conversation-shell': conversation, 'keyboard-open': conversation && keyboard }" :style="shellStyle">
+  <view class="app-shell" @tap="dismissDropdown" :class="{ 'home-shell': section === 'home', 'has-page-backdrop': !!$slots.backdrop, 'has-page-return': detail, 'primary-chart-shell': primaryChart, 'has-action-dock': pinnedActions, 'conversation-shell': conversation, 'keyboard-open': conversation && keyboard }" :style="shellStyle">
     <view class="site-header brand-bar">
       <view class="header-inner" :style="{ paddingRight: capsulePadding }">
-        <NavLink class="brand" aria-label="玄机知命首页" :to="destination('home')" mode="reLaunch">
-          <AppIcon name="seal" class="brand-seal" /><text class="brand-lettering">玄机知命</text>
+        <NavLink class="brand" aria-label="命盘说-万象有解首页" :to="destination('home')" mode="reLaunch">
+          <AppIcon name="seal" class="brand-seal" /><text class="brand-lettering">命盘说<text class="brand-tagline">-万象有解</text></text>
         </NavLink>
         <view class="desktop-tabs" aria-label="主导航">
           <view class="desktop-tab-track">
@@ -163,8 +154,8 @@ const sectionArtwork: Record<Section, string> = {
     <view v-if="$slots.backdrop" class="pinned-page-backdrop" aria-hidden="true">
       <slot name="backdrop" />
     </view>
-    <view class="shell-content">
-      <view v-if="detail || title" class="shell-heading content-width">
+    <view class="shell-content" :class="{ 'content-below-nav': !detail && !title && section !== 'home' }">
+      <view v-if="detail || title" class="shell-heading content-width" :class="{ 'return-only': detail && !title }">
         <view v-if="detail" class="page-return-row">
           <button hover-class="brand-return-press" class="page-return" role="button" tabindex="0" :aria-label="returnLabel"
             @keydown.enter.prevent="returnToPreviousPage" @keydown.space.prevent="returnToPreviousPage" @tap="returnToPreviousPage">
@@ -184,7 +175,7 @@ const sectionArtwork: Record<Section, string> = {
       </view>
       <slot />
       <view class="site-footer content-width">
-        <text>玄机知命</text>
+        <text>命盘说-万象有解</text>
         <NavLink class="link" :to="destination('account', 'settings')">设置与隐私</NavLink>
       </view>
     </view>

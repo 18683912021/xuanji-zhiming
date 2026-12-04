@@ -1,4 +1,4 @@
-:root, page, .detail-overlay, .tarot-reveal {
+:root, page, .detail-overlay, .tarot-reveal, .select-menu {
   --reader-unit: 16px;
   --night: #100b1c;
   --content-gutter: clamp(16px, calc(6.25vw - 32px), 32px);
@@ -7,7 +7,6 @@
   --panel: #21152f;
   --raised: #302140;
   --gold: #d6b66c;
-  --control-height: 44px;
   --control-surface: #2d2039;
   --control-edge: #8b708d;
   --control-press: #463153;
@@ -31,6 +30,7 @@
   --gilt-edge: #ab86577a;
   --gilt-edge-active: #d6b66c;
   --gilt-inset: inset 0 1px #ffe0ab26;
+  --title-shadow: 0 1px 0 #382728, 0 .035em 0 #180e14, 0 .065em .025em #080508, 0 .12em .14em #000e, 0 .18em .33em #000c;
   --serif: "Songti SC", "Noto Serif SC", "Noto Serif CJK SC", "STSong", SimSun, serif;
   --sans: "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
   --gold-gradient: linear-gradient(113deg, #d6b66c, #f1dda2 45%, #b18a48);
@@ -43,7 +43,8 @@
   --gold-rule: linear-gradient(90deg, transparent, #9a6b3e 18%, #f5d598 50%, #a87b48 82%, transparent);
 }
 
-:root, page, .app-shell, .detail-overlay, .tarot-reveal {
+:root, page, .app-shell, .auth-shell, .detail-overlay, .tarot-reveal, .select-menu {
+  --control-height: max(40px, calc(var(--reader-unit) * 2.5));
   --reader-label: calc(var(--reader-unit) * .875);
   --dense-type: calc(var(--reader-unit) * .875);
 }

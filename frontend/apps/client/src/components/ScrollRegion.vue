@@ -1,11 +1,20 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, watch, type ComponentPublicInstance } from 'vue'
+// #ifdef MP-WEIXIN
+import { notifyDropdownScroll } from '../shared/dropdown'
+// #endif
 
 const props = withDefaults(defineProps<{
   label: string; axis?: 'x' | 'y' | 'both'; target?: string; left?: number
 }>(), { axis: 'y' })
 const emit = defineEmits<{ horizontal: [left: number] }>()
 defineOptions({ options: { virtualHost: true } })
+// #ifdef MP-WEIXIN
+function nativeScroll(event: { detail: { scrollLeft: number } }) {
+  emit('horizontal', event.detail.scrollLeft)
+  notifyDropdownScroll()
+}
+// #endif
 // #ifdef H5
 const region = ref<ComponentPublicInstance | HTMLElement>()
 function element() {
@@ -50,7 +59,7 @@ function move(event: KeyboardEvent) {
   <view ref="region" class="scroll-region" :class="'scroll-' + axis" tabindex="0" role="region" :aria-label="label"><slot /></view>
   <!-- #endif -->
   <!-- #ifdef MP-WEIXIN -->
-  <scroll-view class="scroll-region" :scroll-x="axis !== 'y'" :scroll-y="axis !== 'x'" :scroll-into-view="target" :scroll-left="left" @scroll="emit('horizontal', $event.detail.scrollLeft)" :aria-label="label"><slot /></scroll-view>
+  <scroll-view class="scroll-region" :scroll-x="axis !== 'y'" :scroll-y="axis !== 'x'" :scroll-into-view="target" :scroll-left="left" @scroll="nativeScroll" :aria-label="label"><slot /></scroll-view>
   <!-- #endif -->
 </template>
 <style scoped>

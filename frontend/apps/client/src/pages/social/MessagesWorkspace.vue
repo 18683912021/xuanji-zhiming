@@ -358,13 +358,18 @@ function discard() {
   chatOutbox.write({ ...chatOutbox.state.value, [current.id]: undefined })
 }
 async function chooseShare() {
-  selectedShare.value = ''
   const member = owner.value
+  const roomId = room.value?.id
   try {
     const rows = await listShareCards()
-    if (owner.value === member) shares.value = rows
+    if (owner.value === member && room.value?.id === roomId) shares.value = rows
   }
-  catch (cause) { chatError.value = apiMessage(cause) }
+  catch (cause) {
+    if (owner.value === member && room.value?.id === roomId) {
+      shares.value = []
+      chatError.value = apiMessage(cause)
+    }
+  }
 }
 function sendSelectedCard() {
   if (!selectedCard.value || !room.value?.can_send) return
@@ -631,7 +636,16 @@ onUnmounted(() => { pause(); clearInterval(pollTimer); revision++; entryRun++ })
                 <view class="actions">
                   <button class="btn primary dm-send" role="button" tabindex="0" :disabled="sending || !input.trim()"
                     @tap="send()" @keydown.enter.prevent="send()" @keydown.space.prevent="send()">发送</button>
-                  <button class="btn dm-share" @tap="chooseShare">授权卡片</button>
+                  <view class="dm-share"><SelectField hide-label label="选择授权卡片" display="授权卡片" v-model="selectedShare"
+                    :options="(shares || []).map(item => ({ value: item.id, label: item.title, description: time(item.expires_at) + ' 到期' }))"
+                    :empty-text="shares ? '暂无有效的报告或星盘分享摘要。' : '正在读取授权卡片…'" @open="chooseShare">
+                    <template #footer><NavLink class="link" :to="destination('account','shares')">管理分享</NavLink></template>
+                  </SelectField></view>
+                </view>
+                <view v-if="selectedCard" class="notice stack">
+                  <text>{{ selectedCard.summary || selectedCard.title }}</text>
+                  <view class="actions"><button class="btn" @tap="selectedShare = ''">取消选用</button>
+                    <button class="btn primary" :disabled="sending" @tap="sendSelectedCard">发送这张卡片</button></view>
                 </view>
               </view>
             </template>
@@ -666,21 +680,6 @@ onUnmounted(() => { pause(); clearInterval(pollTimer); revision++; entryRun++ })
       </view>
     </DetailDialog>
 
-    <DetailDialog v-if="shares" title="选择授权卡片" category="真人私聊" return-label="返回会话" @close="shares = undefined">
-      <view class="stack">
-        <text v-if="!shares.length" class="muted">暂无有效的报告或星盘分享摘要。</text>
-        <button v-for="item in shares" :key="item.id" class="chat-share-option" :class="{ selected: selectedShare === item.id }"
-          role="button" tabindex="0" :aria-pressed="selectedShare === item.id" @tap="selectedShare = item.id"
-          @keydown.enter.prevent="selectedShare = item.id" @keydown.space.prevent="selectedShare = item.id">
-          <text>{{ item.title }}</text><text class="muted small">{{ time(item.expires_at) }} 到期</text>
-        </button>
-        <text v-if="selectedCard" class="notice">{{ selectedCard.summary || selectedCard.title }}</text>
-        <view class="actions">
-          <NavLink class="link" :to="destination('account','shares')">管理分享</NavLink>
-          <button v-if="selectedCard" class="btn primary chat-share-send" @tap="sendSelectedCard">发送这张卡片</button>
-        </view>
-      </view>
-    </DetailDialog>
     <DetailDialog v-if="reportTarget" title="提交真人私聊举报" category="消息中心" return-label="返回会话" @close="reportTarget = undefined">
       <view class="stack">
         <text>举报只关联所选消息或会话、被举报账号与原因。</text>
@@ -699,6 +698,7 @@ onUnmounted(() => { pause(); clearInterval(pollTimer); revision++; entryRun++ })
 </template>
 
 <style scoped>
+.message-card.link { height: auto; white-space: normal; }
 .messages-workspace { gap: 14px; }
 .inbox-heading { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .inbox-heading .panel-head { margin-right: auto; }
@@ -724,11 +724,6 @@ onUnmounted(() => { pause(); clearInterval(pollTimer); revision++; entryRun++ })
 .private-compose { padding: 10px 14px; border-top: 1px solid #ae8a5c42; gap: 7px; background: #24182e; }
 .dm-entry { display: grid; gap: 7px; }
 .dm-input { min-height: 62px; height: 70px; }
-.chat-share-option { display: flex; justify-content: space-between; gap: 10px; margin: 0; padding: 10px 12px;
-  text-align: left; color: inherit; background: #32243f; border: 1px solid #bb97ce68; border-radius: 8px; font-size: 14px; }
-.chat-share-option.selected { border-color: #e2bb7f; }
-.chat-share-option text { pointer-events: none; }
-.chat-share-option::after { border: 0; }
 .mobile-peer { display: none; }
 @media (max-width: 900px) {
   .live-chat-layout { grid-template-columns: minmax(0,1fr); }

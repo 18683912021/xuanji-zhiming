@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { readingSource } from '../../shared/readingText'
+import { timeZoneLabel } from '../../shared/beijingTime'
 import DetailDialog from '../../components/DetailDialog.vue'
 import { computed, ref } from 'vue'
 import { pillarKeys, type PillarKey } from '../../features/charts/bazi'
@@ -36,16 +38,16 @@ function active(id: string, key: PillarKey) {
       <view v-for="m in related" :key="m.id" class="e-person">
         <text>{{ m.name }} · {{ m.chart.solar_date }}</text>
         <text class="source">
-          {{ birthTimezoneLabel(m.chart.timezone) }}（{{ m.chart.timezone }}）
+          {{ birthTimezoneLabel(m.chart.timezone) }}
           <text v-if="m.chart.time_precision"> · {{ precision[m.chart.time_precision] }}</text>
         </text>
         <text class="source">
           {{ m.chart.day_boundary === 'local_23' ? '23 时换日' : m.chart.hour_stem_basis === 'split_zi' ? '零点换日 · 早晚子时' : '零点换日' }}
-          <text v-if="m.chart.solar_term_basis"> · 节气基准 {{ m.chart.solar_term_basis }}</text>
+          <text v-if="m.chart.solar_term_basis"> · 节气基准 {{ timeZoneLabel(m.chart.solar_term_basis) }}</text>
         </text>
         <text v-if="m.chart.longitude != null" class="source">
           真太阳时（近似） · {{ m.chart.birth_city ? m.chart.birth_city + ' · ' : '' }}经度 {{ m.chart.longitude }}°
-          <text v-if="m.chart.place_source"> · {{ placePrecision(m.chart.place_source) }} {{ m.chart.place_source.version || '' }}</text>
+          <text v-if="m.chart.place_source"> · {{ placePrecision(m.chart.place_source) }}</text>
         </text>
         <view class="e-pillars">
           <view v-for="(key, i) in pillarKeys" :key="key" :class="['e-cell', { lit: active(m.id, key) }]">
@@ -60,7 +62,7 @@ function active(id: string, key: PillarKey) {
         ><text>{{ p.range }} · 北京时间</text></view
       >
       <text class="definition">{{ terms[fact.rule] }}</text>
-      <text class="source">{{ fact.source }} · 规则版本 {{ version }}</text>
+      <text class="source">{{ readingSource(fact.source) }}</text>
       <button
         v-for="(e, i) in insight.evidence"
         :key="i"

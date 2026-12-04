@@ -65,6 +65,7 @@ from app.readings.personal_daily import (
     profile_natal_input,
 )
 from app.readings.snapshots import ReadingSnapshot, make_snapshot
+from app.readings.tarot_question import review_question
 from app.readings.synastry import VERSION as SYNASTRY_VERSION
 from app.readings.synastry import SynastryInput, SynastryMember, build_synastry
 from app.readings.ziwei import VERSION as ZIWEI_VERSION
@@ -161,11 +162,15 @@ class QuestionSituation(BaseModel):
     relationship: Literal["朋友", "同事", "伴侣"] | None = None
 
 
-class TarotInput(BaseModel):
+class TarotQuestion(BaseModel):
+    question: Question = ""
+    question_approval: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$", exclude=True)
+
+
+class TarotInput(TarotQuestion):
     situation: QuestionSituation | None = None
     topic: Literal["love", "career", "relationships", "choices", "self", "daily"] | None = None
     spread_id: TarotSpread = "single"
-    question: Question = ""
     selection_method: Literal["manual", "quick", "mixed"] | None = None
     positions: TarotPositions | None = None
     draw_id: UUID | None = None
@@ -186,7 +191,7 @@ class TarotInput(BaseModel):
         return self
 
 
-class TarotRevealInput(BaseModel):
+class TarotRevealInput(TarotQuestion):
     spread_id: TarotSpread
     draw_id: UUID
     positions: TarotPositions
@@ -514,13 +519,27 @@ def tarot_seed(account: Account, spread: TarotSpread, draw_id: UUID) -> bytes:
 
 
 @router.post("/tarot/reveal")
-async def reveal_tarot(payload: TarotRevealInput, account: Actor) -> dict:
+async def reveal_tarot(payload: TarotRevealInput, account: Actor, request: Request) -> dict:
+    await review_question(request.app.state, account.id, payload.question, payload.question_approval)
     seed = tarot_seed(account, payload.spread_id, payload.draw_id)
     return rules.draw_tarot(payload.spread_id, payload.positions, seed=seed)["cards"][-1]
 
 
+@router.post("/tarot/question-check")
+async def check_tarot_question(payload: TarotQuestion, account: Actor, request: Request) -> dict:
+    return {"approval": await review_question(request.app.state, account.id, payload.question, payload.question_approval)}
+
+
 @router.post("/tarot")
-async def tarot(payload: TarotInput, key: RequestKey, db: DbSession, account: Actor) -> ReadingOut:
+async def tarot(payload: TarotInput, key: RequestKey, db: DbSession, account: Actor, request: Request) -> ReadingOut:
+    request_data = payload.model_dump(mode="json", exclude_none=True)
+    if payload.question:
+        previous = await db.scalar(select(Reading).where(
+            Reading.account_id == account.id, Reading.kind == "tarot", Reading.idempotency_key == key
+        ))
+        if previous is not None:
+            return check_replay(previous, request_data)
+        await review_question(request.app.state, account.id, payload.question, payload.question_approval)
     seed = tarot_seed(account, payload.spread_id, payload.draw_id) if payload.draw_id else None
 
     def calculate():
@@ -537,7 +556,7 @@ async def tarot(payload: TarotInput, key: RequestKey, db: DbSession, account: Ac
         account,
         "tarot",
         key,
-        payload.model_dump(mode="json", exclude_none=True),
+        request_data,
         rules.tarot_catalog["version"],
         calculate,
     )

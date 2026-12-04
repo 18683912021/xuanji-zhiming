@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { reportEvidenceRows, reportSectionText } from '../../shared/readingText'
 import InterpretationPanel from '../divination/InterpretationPanel.vue'
 import { reportInterpretation } from '../divination/interpretation'
 import { computed, ref } from 'vue'
@@ -21,10 +22,9 @@ const chapters = computed(() => props.example.sections.slice(1).filter(part => p
   <view class="stack report-sample">
     <view class="panel reading-panel stack sample-opening">
       <text class="section-title">公开样章</text>
-      <text v-if="example.source.template_version" class="muted small">样章版本 V{{ example.source.template_version }}</text>
       <text v-if="example.source.reading_day" class="muted small">日签日期 · {{ displayDate(example.source.reading_day) }}</text>
       <text v-if="opening" class="panel-head">{{ opening.title }}</text>
-      <text class="sample-copy">{{ opening?.content || example.source.summary }}</text>
+      <text class="sample-copy">{{ reportSectionText(opening) || example.source.summary }}</text>
       <view v-if="action && action !== opening?.content" class="sample-action">
         <text class="gold small">可以做的一步</text>
         <text>{{ action }}</text>
@@ -46,8 +46,7 @@ const chapters = computed(() => props.example.sections.slice(1).filter(part => p
     <DetailDialog v-if="evidenceOpen && opening" :title="opening.title" category="公开样例依据" return-label="返回样例"
       @close="evidenceOpen = false">
       <view class="stack">
-        <text class="muted small">来源规则 {{ example.source.version }}</text>
-        <view v-for="item in opening.evidence" :key="item.id" class="stack sample-fact">
+        <view v-for="item in reportEvidenceRows(opening.evidence)" :key="item.id" class="stack sample-fact">
           <text class="gold">{{ item.label }}</text><text selectable>{{ item.excerpt }}</text>
         </view>
       </view>
@@ -57,7 +56,7 @@ const chapters = computed(() => props.example.sections.slice(1).filter(part => p
 
 <style scoped>
 .sample-opening { gap: 10px; }
-.sample-control { display: inline-flex; min-height: 44px; align-items: center; padding-inline: 6px; }
+.sample-control { display: inline-flex; min-height: var(--control-height); align-items: center; padding-inline: 6px; }
 .sample-copy, .sample-fact { white-space: pre-line; line-height: 1.6; overflow-wrap: anywhere; }
 .sample-action { display: grid; gap: 4px; padding: 9px 12px; border-left: 2px solid #bd995d; background: #140e1c79; }
 .sample-fact { padding: 10px 12px; border-left: 2px solid #ad8c60; background: #140e1c79; }

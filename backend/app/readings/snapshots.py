@@ -84,7 +84,7 @@ def make_snapshot(
             input_source = "历史档案快照" if config.get("source_reading_id") else "出生档案"
             if kind == "bazi-study":
                 members = [(f"/members/{i}", m) for i, m in enumerate(result["members"])]
-                source("editorial", "玄机知命八字解读", "解读逐项引用本次成员、柱位与时间区间。")
+                source("editorial", "命盘说-万象有解八字解读", "解读逐项引用本次成员、柱位与时间区间。")
                 config.update(chapter=result["chapter"], year=result["year"], scene=result["scene"])
                 for i, segment in enumerate(result["segments"]):
                     fact("流年分段（UTC+08:00）", f"/segments/{i}", f"{segment['start']} 至 {segment['end']} · {segment['stage']}")
@@ -108,7 +108,7 @@ def make_snapshot(
     elif kind == "match-astro":
         input_source = "两份出生档案"
         source("calculation", "pyephemera 星历库", "分别计算两张本命盘及可用的宫头。", result["natal_version"])
-        source("editorial", "玄机知命比较盘规则", "同一黄道制内逐对比较星体。议题只调整阅读顺序。")
+        source("editorial", "命盘说-万象有解比较盘规则", "同一黄道制内逐对比较星体。议题只调整阅读顺序。")
         config.update(result["settings"])
         config["topic"] = result["topic"]["id"]
         config["members"] = [
@@ -192,7 +192,7 @@ def make_snapshot(
     elif kind == "astro-period":
         input_source = "出生档案" if result["subject"]["kind"] == "profile" else "本命盘快照"
         source("calculation", "pyephemera 星历库", result["scope"], result["ephemeris_version"])
-        source("editorial", "玄机知命行运主题", "按本命星体和相位给出观察主题及行动建议。")
+        source("editorial", "命盘说-万象有解行运主题", "按本命星体和相位给出观察主题及行动建议。")
         config.update(**{key: result[key] for key in ("subject", "date", "period", "timezone", "utc_start", "utc_end")})
         summary = result["summary"]
         for index, event in enumerate(result["events"]):
@@ -243,12 +243,12 @@ def make_snapshot(
                 "手动选牌" if request.get("positions") else "自动抽牌"
             )
         source("random", "塔罗洗牌与正逆位", "使用一次洗牌的牌序与正逆位，本次牌位和牌义随结果保存。", "tarot-v1")
-        source("editorial", "玄机知命塔罗牌义与牌位文案", "按本次牌和牌位作象征性解读。")
+        source("editorial", "命盘说-万象有解塔罗牌义与牌位文案", "按本次牌和牌位作象征性解读。")
         if kind == "daily":
             config.update(date=request["date"], time_precision="day")
             if daily_text := result.get("daily_text"):
                 config["content_version"] = daily_text["version"]
-                source("editorial", "玄机知命每日塔罗", "按本次牌义、牌组和方向提供启发与行动。", daily_text["version"])
+                source("editorial", "命盘说-万象有解每日塔罗", "按本次牌义、牌组和方向提供启发与行动。", daily_text["version"])
                 fact("今日启发", "/daily_text/insight", daily_text["insight"])
                 fact("小行动", "/daily_text/action", daily_text["action"])
         else:
@@ -309,13 +309,13 @@ def make_snapshot(
     elif kind == "dice":
         input_source = "问题（可选）"
         source("random", "行星、星座、宫位三枚骰子", "分别从各自候选集中随机取值。")
-        source("editorial", "玄机知命星骰十二面映射", "按动力、表达方式、生活场景阅读本次结果。", result.get("mapping_version", CATALOG_VERSION))
+        source("editorial", "命盘说-万象有解星骰十二面映射", "按动力、表达方式、生活场景阅读本次结果。", result.get("mapping_version", CATALOG_VERSION))
         summary = f"{result['planet']} · {result['sign_name']} · 第{result['house']}宫"
         for label, key in (("行星", "planet"), ("星座", "sign_name"), ("宫位", "house")):
             fact(label, "/" + key, result[key])
     elif kind == "book":
         input_source = "问题（可选）"
-        source("editorial", "玄机知命答案之书", "从短句库抽取，连续翻页时排除上一句。", result.get("content_version"))
+        source("editorial", "命盘说-万象有解答案之书", "从短句库抽取，连续翻页时排除上一句。", result.get("content_version"))
         summary = result["answer"]
         fact("本次抽取", "/answer", summary)
         if entry_id := result.get("entry_id"):
@@ -323,7 +323,7 @@ def make_snapshot(
     elif kind == "mbti":
         input_source = f"本人选择的 {len(result['review'])} 道原题选项"
         config.update(version=result["version"], near_margin=result["near_margin"])
-        source("editorial", "玄机知命四维偏好题库", "项目题库、计分方向与权重随本次结果保存。")
+        source("editorial", "命盘说-万象有解四维偏好题库", "项目题库、计分方向与权重随本次结果保存。")
         summary = "本次偏好 · " + result["pattern"]
         for i, axis in enumerate(result["axes"]):
             fact(axis["name"], f"/axes/{i}", f"{axis['left']} {axis['left_score']} / {axis['right']} {axis['right_score']}")

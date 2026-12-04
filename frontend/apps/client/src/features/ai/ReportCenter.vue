@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { reportEvidenceRows } from '../../shared/readingText'
 import ResultQuestion from './ResultQuestion.vue'
 import InterpretationPanel from '../divination/InterpretationPanel.vue'
 import { reportInterpretation } from '../divination/interpretation'
@@ -609,9 +610,9 @@ function jumpToActions() {
           <NavLink v-for="item in visibleReports" :id="'report-history-' + item.id" :key="item.id" class="row-link history-row"
             :class="{ 'history-selected': trigger === item.id }" :to="destination('ai', 'report', { id: item.id })"
             @tap="leaveHistory(item.id)" @click="leaveHistory(item.id)">
-            <text class="block">{{ item.title }}</text>
+            <text class="block content-title">{{ item.title }}</text>
             <text v-if="item.sections[0]?.content || item.sourceMeta?.summary" class="report-history-summary">{{ item.sections[0]?.content || item.sourceMeta?.summary }}</text>
-            <text class="muted small">{{ historyLabel(item) }} · V{{ item.sourceMeta?.template_version || '1' }}</text>
+            <text class="muted small">{{ historyLabel(item) }}</text>
           </NavLink>
           <view v-if="historyError" class="notice" role="alert"><text>{{ historyError }}</text><button class="link" @tap="loadHistory()">重试</button></view>
           <text v-if="historyPending" role="status" class="muted">正在查找报告…</text>
@@ -653,7 +654,7 @@ function jumpToActions() {
         <view id="report-source" class="panel stack preview-source">
           <text class="panel-head">本次资料与消耗</text>
           <text class="muted small">所需资料 · {{ template.requires }}</text>
-          <text class="gold small">模板 V{{ template.version }}<text v-if="template.base_available"> · {{ template.quota }}</text></text>
+          <text v-if="template.base_available && template.quota" class="gold small">{{ template.quota }}</text>
           <text v-if="template.base_available && template.delivery" class="small">{{ template.delivery }}</text>
           <text v-if="template.chapters?.length" class="muted small">样章目录 · {{ template.chapters.join('、') }}</text>
           <template v-if="member && template.base_available">
@@ -669,10 +670,9 @@ function jumpToActions() {
             <view v-if="selected" class="source-pin stack">
               <text>{{ selected.title }} · {{ recordDate(selected) }}<text v-if="sourceObject(selected)"> · {{ sourceObject(selected) }}</text></text>
               <text v-if="selected.summary" class="small">{{ selected.summary }}</text>
-              <text class="small muted">来源规则 {{ selected.version }}</text>
             </view>
             <NavLink v-if="previewSourceTarget && (selected || unsavedSource)" class="link report-evidence-action" :to="previewSourceTarget">核对原始体验结果</NavLink>
-            <NavLink v-if="olderVersion" class="btn" :to="destination('ai', 'report', { id: olderVersion.id })">查看旧版 V{{ olderVersion.sourceMeta?.template_version || '1' }}</NavLink>
+            <NavLink v-if="olderVersion" class="btn" :to="destination('ai', 'report', { id: olderVersion.id })">查看上一次生成的报告</NavLink>
             <NavLink v-if="sameVersion" class="btn primary" :to="destination('ai', 'report', { id: sameVersion.id })">查看已交付报告</NavLink>
             <button v-else-if="recovery" class="btn primary" :disabled="loading || pending" @tap="generate(true)">{{ generationError ? '重试本次生成' : '核对上次生成' }}</button>
             <button v-else-if="validReadings.length && !unsavedSource" class="btn primary" :disabled="!selected || loading || sourceChecking || pending || noQuota || !template.base_available" @tap="confirmGeneration">确认资料并生成</button>
@@ -699,7 +699,7 @@ function jumpToActions() {
       <view v-if="report" class="report-grid generated-report-grid">
         <view id="generated-report-summary" class="panel stack report-summary">
           <text class="section-title">{{ report.title }}</text>
-          <text class="gold small">本人报告 · {{ historyLabel(report) }} · V{{ report.sourceMeta?.template_version || '1' }}</text>
+          <text class="gold small">本人报告 · {{ historyLabel(report) }}</text>
           <text class="report-excerpt" selectable>{{ report.sections[0]?.content }}</text>
           <InterpretationPanel :document="reportInterpretation(report.id, report.sections, report.sourceMeta?.version || '', reportAction || '')" button-only label="深入读这份报告" />
           <text v-if="reportAction && reportAction !== report.sections[0]?.content" class="report-excerpt"><text class="gold">可以试试</text> {{ reportAction }}</text>
@@ -718,8 +718,8 @@ function jumpToActions() {
             <image class="report-paper" :src="silkTexture" mode="aspectFill" lazy-load aria-hidden="true" />
             <view class="report-motif"><AppIcon :name="coverIcons[report.template] || 'note'" /></view>
             <text class="panel-head">报告资料</text>
-            <text class="small gold">{{ report.createdAt }} · {{ report.online ? '模板 V' + (report.sourceMeta?.template_version || '1') : '旧版本机报告' }}</text>
-            <text class="muted small" v-if="report.sourceMeta">{{ report.sourceMeta.title }} · 规则 {{ report.sourceMeta.version }}</text>
+            <text class="small gold">{{ report.createdAt }} · {{ report.online ? '报告生成时间' : '保存在本机的报告' }}</text>
+            <text class="muted small" v-if="report.sourceMeta">{{ report.sourceMeta.title }}</text>
             <text v-if="report.template === 'review'" class="muted small">本次回顾取自生成时选中的 1 份已保存体验和当时的备注。</text>
             <text v-if="report.sourceMeta?.reading_day" class="muted small">原日签日期 {{ report.sourceMeta.reading_day }}</text>
             <NavLink v-if="report.source" id="report-original-reading" class="btn"
@@ -768,11 +768,10 @@ function jumpToActions() {
     </DetailDialog>
     <DetailDialog v-if="confirming" title="确认生成报告" category="资料与额度" return-label="返回修改" @close="confirming = undefined">
       <view class="stack">
-        <text class="gold">{{ confirming.template.name }} · 模板 V{{ confirming.template.version }}</text>
+        <text class="gold">{{ confirming.template.name }}</text>
         <text>{{ confirming.reading.title }} · {{ recordDate(confirming.reading) }}</text>
         <text v-if="confirming.reading.summary">{{ confirming.reading.summary }}</text>
         <text v-if="sourceObject(confirming.reading)" class="muted small">资料对象 · {{ sourceObject(confirming.reading) }}</text>
-        <text v-if="confirming.reading.version" class="muted small">来源规则 {{ confirming.reading.version }}</text>
         <text v-if="confirming.template.delivery" class="small">{{ confirming.template.delivery }}</text>
         <AllowanceNotice kind="report" :to="benefitPreview"
           description="报告成功保存后计 1 次报告额度。" />
@@ -784,8 +783,7 @@ function jumpToActions() {
     <DetailDialog v-if="summaryEvidence" :title="summaryEvidence.title" category="报告依据" return-label="返回报告"
       @close="summaryEvidence = undefined">
       <view class="stack">
-        <text class="muted small">来源规则 {{ (activeView === 'preview' ? example?.source : report?.sourceMeta)?.version }}</text>
-        <view v-for="item in summaryEvidence.evidence" :key="item.id" class="stack source-pin">
+        <view v-for="item in reportEvidenceRows(summaryEvidence.evidence)" :key="item.id" class="stack source-pin">
           <text class="gold">{{ item.label }}</text><text selectable>{{ item.excerpt }}</text>
           <NavLink v-if="activeView === 'report' && report?.source && (item.path || item.insight_id)" class="link"
             :to="reportEvidenceTarget(report.source, report.id, item)" @tap="summaryEvidence = undefined" @click="summaryEvidence = undefined">在原记录核对这条依据</NavLink>
@@ -797,7 +795,7 @@ function jumpToActions() {
 
 <style scoped>
 .report-grid { display:grid; gap:18px; align-items:start; }
-.report-evidence-action { display:inline-flex; min-height:44px; align-items:center; justify-self:start; padding-inline:6px; }
+.report-evidence-action { display:inline-flex; min-height: var(--control-height); align-items:center; justify-self:start; padding-inline:6px; }
 .report-center .panel { border-color:#856b574f; }
 .report-topics { width:100%; min-width:0; }
 .report-topic-tabs { display:inline-flex; align-items:center; gap:6px; white-space:nowrap; }
@@ -812,7 +810,7 @@ function jumpToActions() {
 .report-tile-title { gap:3px; }
 .report-tile-heading .panel-head { font-size:16px; line-height:1.4; }
 .sample-entry { flex-wrap:wrap; }
-.sample-entry .link { display:inline-flex; align-items:center; min-height:36px; }
+.sample-entry .link { display:inline-flex; align-items:center; min-height: var(--control-height); }
 .sample-entry .sample-inline { display:none; }
 .inline-heading { justify-content:space-between; }
 .report-cover { position:relative; isolation:isolate; overflow:hidden; align-content:start; background:radial-gradient(ellipse at 20% 8%,#5b3e69b0,transparent 72%),linear-gradient(145deg,#261932eb,#17101fea); box-shadow:0 12px 28px #0c07116e,inset 0 1px #f1dca740; }

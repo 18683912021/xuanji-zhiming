@@ -8,7 +8,7 @@ const periodNames = { today: '今日', tomorrow: '明日', week: '本周', month
 
 export function fortuneReading(f: Fortune) {
   const published = f.availability === 'published'
-  const scope = [signById(f.sign).name, periodNames[f.period], published ? '大众编辑稿' : '星座基础图鉴'].join(' · ')
+  const scope = [signById(f.sign).name, periodNames[f.period], published ? '本期星座运势' : '星座基础图鉴'].join(' · ')
   const doc = documentFor([f.sign, f.period, f.start_date, f.timezone, f.content_version, f.revision].join('/'),
     'public', f.content_version, scope, f.summary, f.action || '')
   const fact = (path: string, label: string, value: string) => addFact(doc, path, label, value, '', '编辑来源', 'fortune')

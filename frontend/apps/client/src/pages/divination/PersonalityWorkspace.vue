@@ -253,7 +253,7 @@ async function save() {
         <view class="type-index">
           <button v-for="[code, guide] in visibleTypes" :key="code" class="type-cell" role="button" tabindex="0"
             @tap="inspected = code" @keydown.enter.prevent="inspected = code" @keydown.space.prevent="inspected = code">
-            <text class="gold">{{ code }}</text><text>{{ guide.title }}</text>
+            <text class="gold">{{ code }}</text><text class="content-title">{{ guide.title }}</text>
           </button>
         </view>
       </view>
@@ -367,7 +367,7 @@ async function save() {
 .atlas-filters { gap: 8px; }
 .atlas-axis-filter { display: grid; grid-template-columns: minmax(75px, .55fr) 1fr; align-items: center; gap: 4px 10px; }
 .atlas-axis-filter .field-label { margin: 0; }
-.atlas-axis-filter .chip { min-height: 42px; margin: 0; padding-inline: 7px; }
+.atlas-axis-filter .chip { min-height: var(--control-height); margin: 0; padding-inline: 7px; }
 .preference-question-footer { gap: 8px; }
 .preference-nav .preference-next { margin-left: auto; }
 .preference-nav .btn[disabled] { color: #c4b0ca; background: #ffffff09; opacity: .75; }

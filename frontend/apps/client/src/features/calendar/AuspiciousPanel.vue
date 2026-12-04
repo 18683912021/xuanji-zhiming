@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { BEIJING_TIME_ZONE } from '../../shared/beijingTime'
+import { readingSource } from '../../shared/readingText'
+import { BEIJING_TIME_ZONE, timeZoneLabel } from '../../shared/beijingTime'
 import { computed, onActivated, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import AppSwitch from '../../components/AppSwitch.vue'
 import DateField from '../../components/DateField.vue'
@@ -164,7 +165,7 @@ function rememberCandidate() {
         <view class="stack result-copy">
           <text>{{ result.activity }} · {{ result.total }} 个日期{{ result.activity_key !== result.activity ? ' · 对照宜忌「' + result.activity_key + '」' : '' }}</text>
           <text class="muted small">{{ displayDate(result.query.start) }} 至 {{ displayDate(result.query.end) }}{{ result.query.weekends_only ? ' · 仅周末' : '' }}</text>
-          <text class="muted small">传统宜忌按 {{ result.source.timezone }} 同名公历日 · {{ result.source.rule_version }}</text>
+          <text class="muted small">传统宜忌按 {{ timeZoneLabel(result.source.timezone) }}的公历日期查取</text>
           <text v-if="edited" class="muted small">条件已修改，提交后更新结果。</text>
         </view>
         <view v-if="result.status === 'empty'" class="notice stack">
@@ -198,7 +199,7 @@ function rememberCandidate() {
         </DetailDialog>
         <DetailDialog v-if="exclusionOpen" title="排除依据" category="择吉查询" return-label="返回结果" @close="exclusionOpen = false">
           <view class="stack">
-            <text>{{ result.source.basis }}</text>
+            <text>{{ readingSource(result.source.basis) }}</text>
             <view v-for="group in exclusionGroups" :key="group.reason" class="stack exclusion-group">
               <text class="gold">{{ group.label }} · {{ result.excluded[group.reason] }} 天</text>
               <template v-if="group.entries.length">

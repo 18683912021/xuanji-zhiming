@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { timeZoneLabel, beijingStamp } from '../../shared/beijingTime'
 import { usePageAnchor } from '../../shared/listViewport'
 import ResultQuestion from '../../features/ai/ResultQuestion.vue'
 import InterpretationPanel from '../../features/divination/InterpretationPanel.vue'
@@ -84,7 +85,7 @@ const result = shallowRef<{ chart: NatalResult; reading?: Reading; input?: strin
 )
 let last: { fingerprint: string; key: string } | undefined
 let jumpedToField = false
-const zodiacOptions = [{ value: 'tropical', label: '回归黄道' }, { value: 'sidereal', label: '恒星黄道 · Lahiri' }]
+const zodiacOptions = [{ value: 'tropical', label: '回归黄道' }, { value: 'sidereal', label: '恒星黄道 · 拉希里岁差' }]
 const nodeOptions = [{ value: 'true', label: '真北交点' }, { value: 'mean', label: '平均北交点' }]
 const panes = [{ id: 'chart', name: '盘面' }, { id: 'data', name: '星体参数' }, { id: 'meaning', name: '文字解读' }]
 
@@ -370,7 +371,7 @@ const guide = computed(() => {
       </view>
       <view v-else class="natal-workspace" :class="{ 'with-chart': !!chart, 'snapshot-layout': !!source || sample }">
         <view v-if="!sample && !source" id="natal-birth-fields" class="panel stack natal-panel natal-settings">
-          <button class="natal-toggle" @tap="expanded = !expanded" :aria-expanded="expanded"><text class="panel-head">出生资料与设置</text><text class="gold small">{{ expanded ? '收起' : '展开' }}</text></button>
+          <button class="natal-toggle action-button" @tap="expanded = !expanded" :aria-expanded="expanded"><text class="panel-head">出生资料与设置</text><text class="gold small">{{ expanded ? '收起' : '展开' }}</text></button>
           <view v-if="profile" class="actions">
             <text class="muted small">{{ profile.name }} · {{ profile.relation }} · {{ profileTimeLabel(profile) }}</text>
             <button v-if="!profile.time" class="link" @tap="emit('complete', 'clock')">补出生时刻</button>
@@ -429,11 +430,11 @@ const guide = computed(() => {
             </view>
             <InterpretationPanel :document="guide" label="把本命盘放回日常生活" button-only />
             <view class="stack natal-basis">
-            <text class="gold small">{{ chart.zodiac === 'sidereal' ? '恒星黄道 · Lahiri' : '回归黄道' }} · {{ chart.ephemeris_version || result?.reading?.version }}</text>
-            <text v-if="chart.local_time || chart.local_date" class="muted small">{{ (chart.local_time || chart.local_date)?.replace('T', ' ') }} · {{ chart.timezone }}<text v-if="chart.place"> · {{ chart.place }}</text><text v-if="chart.time_precision === 'minute'"> · 分钟精度，以该分钟起点计算</text></text>
-            <text v-if="chart.place_source" class="muted small">{{ placePrecision(chart.place_source) }} {{ chart.place_source.version || '' }}</text>
+            <text class="gold small">{{ chart.zodiac === 'sidereal' ? '恒星黄道 · 拉希里岁差' : '回归黄道' }}</text>
+            <text v-if="chart.local_time || chart.local_date" class="muted small">{{ (chart.local_time || chart.local_date)?.replace('T', ' ') }} · {{ timeZoneLabel(chart.timezone) }}<text v-if="chart.place"> · {{ chart.place }}</text><text v-if="chart.time_precision === 'minute'"> · 分钟精度，以该分钟起点计算</text></text>
+            <text v-if="chart.place_source" class="muted small">{{ placePrecision(chart.place_source) }}</text>
             <text v-if="oldResult" class="notice">待重算 · 当前显示上一次计算的盘面。</text>
-            <text v-if="chart.mode === 'date'" class="muted">查看本地出生日期的星体位置范围。取样时段（UTC）{{ chart.utc_start }} 至 {{ chart.utc_end }}。</text>
+            <text v-if="chart.mode === 'date'" class="muted">查看本地出生日期的星体位置范围。换算成北京时间，是 {{ beijingStamp(chart.utc_start, true, true) }} 至 {{ beijingStamp(chart.utc_end, true, true) }}。</text>
             </view>
             <view class="actions natal-actions">
               <button v-if="result?.reading || result?.config" class="btn primary" :disabled="saving || pending || result?.reading?.saved" @tap="save">{{ result?.reading?.saved ? '已保存' : '保存盘面' }}</button>
@@ -512,7 +513,7 @@ const guide = computed(() => {
       </text>
       <text v-if="detailHouse">{{ houseTopics[detailHouse - 1] }}是该宫在传统占星中的观察领域。</text>
       <text v-else>上升对应东方地平线与黄道的交点，天顶对应地方子午圈与黄道的上交点。</text>
-      <text class="muted small">{{ houseSystems.find(item => item.value === chart?.house_system)?.label }} · {{ chart.ephemeris_version }} · 角度单位为度</text>
+      <text class="muted small">{{ houseSystems.find(item => item.value === chart?.house_system)?.label }} · 角度单位为度</text>
       <AstroTermNotes :context="subject + ' · ' + (detailHouse ? '第 ' + detailHouse + ' 宫 · ' + degreeText(chart.cusps[detailHouse - 1], 3) : '上升与天顶')" :terms="[detailHouse ? 'house:' + detailHouse : undefined, chart.house_system]" />
     </view>
   </DetailDialog>
@@ -529,9 +530,9 @@ const guide = computed(() => {
 .natal-summary-item { display:grid; text-align:left; gap:4px; background:#34263e; border:1px solid #b8905765; padding:8px; margin:0; line-height:1.4; }
 .natal-meaning { font-size:var(--reader-unit); line-height:1.6; color:#f6e7d7; }
 .natal-basis { gap:5px; }
-.natal-legend .link { min-height:44px; }
+.natal-legend .link { min-height: var(--control-height); }
 .natal-panel { border-color:#c8a36e71; background:radial-gradient(ellipse at 15% 0%, #57395186, transparent 65%), #22162dda; box-shadow:inset 0 1px #f5d8a425, 0 16px 40px #12091c82; }
-.natal-title { font:700 clamp(26px,3vw,38px)/1.2 var(--serif); text-shadow:0 2px 10px #0d0715; }
+.natal-title { font:700 clamp(26px,3vw,38px)/1.2 var(--serif); }
 .natal-toggle { margin:0; background:transparent; color:inherit; padding:0; text-align:left; display:flex; justify-content:space-between; align-items:center; gap:8px; }
 .natal-tabs { flex-wrap:nowrap; overflow-x:auto; }
 .natal-tabs .chip { min-width:48px; }

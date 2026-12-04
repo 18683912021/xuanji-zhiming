@@ -69,7 +69,7 @@ def reading_snapshot(reading, dream_context: dict | None = None) -> tuple[dict, 
     kind, result = reading.kind, reading.result
     meta = reading.snapshot or {}
     sources = meta.get("sources") or []
-    method = "、".join(item["name"] for item in sources[:3]) or "玄机知命体验快照"
+    method = "、".join(item["name"] for item in sources[:3]) or "命盘说-万象有解体验快照"
     root = str(reading.id)
     facts = {}
 

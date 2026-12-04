@@ -1,6 +1,9 @@
 import { createSSRApp } from 'vue'
 import App from './App.vue'
 import { destination, urlFor, type Destination } from './shared/navigation'
+// #ifdef MP-WEIXIN
+import { notifyDropdownScroll } from './shared/dropdown'
+// #endif
 
 // #ifdef H5
 import { installWebButtons } from './shared/webButtons'
@@ -41,6 +44,9 @@ export function createApp() {
   upgradeLink()
   // #endif
   const app = createSSRApp(App)
+  // #ifdef MP-WEIXIN
+  app.mixin({ onPageScroll: notifyDropdownScroll })
+  // #endif
   // #ifdef H5
   installWebButtons(app)
   // #endif

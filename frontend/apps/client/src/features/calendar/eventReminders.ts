@@ -44,7 +44,7 @@ export function checkEventReminders() {
   // #ifdef H5
   if (reminderDelivery.value === 'granted') {
     try {
-      new Notification('玄机知命', { body: title })
+      new Notification('命盘说-万象有解', { body: title })
       sent = true
     } catch {
       reminderDelivery.value = 'failed'

@@ -388,8 +388,8 @@ onBeforeUnmount(() => { epoch++ })
           <text v-if="current.status === 'pending' || current.status === 'expired'" class="small gold">{{ dateTime(current.expires_at) }} 到期</text>
         </view>
         <view class="pair-people">
-          <view class="pair-party"><CommunityAvatar /><view><text class="small muted block">邀请方</text><text class="block pair-name">{{ current.sender }}</text></view></view>
-          <view class="pair-party"><CommunityAvatar /><view><text class="small muted block">被邀请方</text><text class="block pair-name">{{ current.recipient }}</text></view></view>
+          <view class="pair-party"><CommunityAvatar /><view><text class="small muted block">邀请方</text><text class="block pair-name content-title">{{ current.sender }}</text></view></view>
+          <view class="pair-party"><CommunityAvatar /><view><text class="small muted block">被邀请方</text><text class="block pair-name content-title">{{ current.recipient }}</text></view></view>
         </view>
         <text class="pair-purpose">{{ current.purpose }}</text>
         <text class="small muted" v-if="!result">邀请方提供{{ scopes[current.scope] }}{{ current.public_link ? '，可另行确认匿名摘要链接。' : '，仅双方可查看。' }}</text>

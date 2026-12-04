@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { beijingStamp } from '../../shared/beijingTime'
 import FortuneIndex from '../../features/calendar/FortuneIndex.vue'
 import FortuneDateRail from '../../features/calendar/FortuneDateRail.vue'
 import FortuneCulture from '../../features/calendar/FortuneCulture.vue'
@@ -181,7 +182,7 @@ async function askAboutEvent() {
           <button class="link" @tap="profileIssue ? loadProfiles() : retry()">重试读取</button>
         </view>
         <template v-if="shown">
-          <text class="daily-theme">{{ shown.editorial.theme }}</text>
+          <text class="daily-theme content-title">{{ shown.editorial.theme }}</text>
           <text>{{ shown.editorial.focus }}</text>
           <FortuneIndex v-if="shown.index" :index="shown.index" />
           <FortuneCulture v-if="shown.cultural" :items="shown.cultural" />
@@ -235,10 +236,9 @@ async function askAboutEvent() {
       <text v-else class="notice">{{ shown.facts.missing.includes('time') ? '补齐出生时刻后可查当天相位。' : '当天覆盖五种主要相位，暂无落在容许度内的相位。' }}</text>
       <button class="link" :aria-expanded="fullEvidence" @tap="fullEvidence = !fullEvidence">{{ fullEvidence ? '收起计算口径' : '查看计算口径' }}</button>
       <view v-if="fullEvidence" class="stack muted small">
-        <text>UTC 日界 {{ shown.day_start }} 至 {{ shown.day_end }}，结束点不计入当天。</text>
+        <text>当天的起止时刻（北京时间） · {{ beijingStamp(shown.day_start, true, true) }} 至 {{ beijingStamp(shown.day_end, true, true) }}。结束时刻计入下一天。</text>
         <text>相位按行运体与本命体的地心黄经最短角距核验。开始与已过是进出容许度的当地时刻。跨日相位只列本日确认的边界。</text>
-        <text>规则 {{ shown.rules_version }} · 本命 {{ shown.ephemeris_version }}</text>
-        <text>文字解读独立于星历数值，为占星文化参考 · {{ shown.editorial_version }}</text>
+        <text>星体位置和时刻来自星历，下面的文字是围绕这些位置给出的生活建议。</text>
       </view>
     </view>
 
@@ -253,7 +253,7 @@ async function askAboutEvent() {
     return-label="返回当天相位" @close="selection = undefined">
     <view class="stack">
       <DailyAspectEvidence :event="selection" :scope="shown" :subject="shown.sample ? '伦敦例盘' : profile?.name || '当前档案'" />
-      <text v-if="selection.id === first?.id && shown.editorial.note" class="notice">编辑解读 · {{ shown.editorial.note }} · {{ shown.editorial_version }}</text>
+      <text v-if="selection.id === first?.id && shown.editorial.note" class="notice">编辑解读 · {{ shown.editorial.note }}</text>
       <text v-if="shareIssue" class="error" role="alert">{{ shareIssue }}</text>
       <view class="actions">
         <button v-if="profile && shown.source_revision" class="btn" :disabled="sharing" @tap="askAboutEvent">

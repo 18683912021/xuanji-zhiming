@@ -8,7 +8,7 @@
   justify-content: center;
   gap: 14px;
   width: 100%;
-  min-height: 51px;
+  min-height: var(--control-height);
   margin: 4px 0 0;
   border: 1px solid #f3d08a;
   border-radius: 7px;
@@ -35,7 +35,7 @@
   justify-content: center;
   gap: 7px;
   width: 100%;
-  min-height: 42px;
+  min-height: var(--control-height);
   padding: 6px 12px;
   border: 1px solid #c5a7c263;
   border-radius: 7px;
@@ -59,7 +59,8 @@
   border-top: 1px solid #d6ae6942;
 }
 .auth-text-link {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
   background: transparent;
   color: #e7c582;
 }
@@ -74,7 +75,7 @@
 .auth-error { color: #ffc1bb; }
 .auth-code-button {
   flex: 0 0 auto;
-  min-height: 42px;
+  min-height: var(--control-height);
   padding: 0 10px;
   border-left: 1px solid #a581ad3d;
   background: transparent;

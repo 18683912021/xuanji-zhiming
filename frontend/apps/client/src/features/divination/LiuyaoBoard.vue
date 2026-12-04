@@ -33,8 +33,8 @@ function label(index: number) {
 <template>
   <view class="liuyao-board stack">
     <view v-if="result" class="hexagram-head">
-      <view class="hexagram-label"><text class="muted small">本卦</text><text class="hexagram-name">{{ result.hexagram }}</text></view>
-      <view class="hexagram-label"><text class="muted small">{{ result.changedHexagram ? '变卦' : '无动爻' }}</text><text class="hexagram-name">{{ result.changedHexagram || '静卦' }}</text></view>
+      <view class="hexagram-label"><text class="muted small">本卦</text><text class="hexagram-name content-title">{{ result.hexagram }}</text></view>
+      <view class="hexagram-label"><text class="muted small">{{ result.changedHexagram ? '变卦' : '无动爻' }}</text><text class="hexagram-name content-title">{{ result.changedHexagram || '静卦' }}</text></view>
     </view>
     <view class="hexagram-grid" :class="{ 'with-change': changedLines.length }">
       <view v-for="row in rows" :key="row.name" class="hexagram-row"
@@ -70,14 +70,16 @@ function label(index: number) {
 .hexagram-head { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .hexagram-label { padding: 8px 12px; border: 1px solid #d6b66c4d; border-radius: 8px; background: #241731; }
 .hexagram-name { display: block; color: #f5db9e; font: 650 23px/1.35 var(--serif); }
-.hexagram-grid { display: grid; gap: 5px; }
+.hexagram-grid { --yao-columns: 1; display: grid; min-width: 0; gap: 5px; }
+.hexagram-grid.with-change { --yao-columns: 2; }
 .hexagram-row {
-  display: grid; grid-template-columns: 2.15em minmax(32px, 1fr) max-content; align-items: center;
+  /* Reserve the same space for “9 · 老阳 · 动” in every row, including unfilled rows. */
+  display: grid; grid-template-columns: 2.15em repeat(var(--yao-columns), minmax(0, 1fr)) 6em; align-items: center;
   gap: 6px 9px; min-height: 39px; padding: 5px 7px; text-align: left;
   border: 1px solid #d6b66c30; border-radius: 6px; background: #181124bc;
   color: #f0eaf6; font-size: 13px; white-space: nowrap;
 }
-.with-change .hexagram-row { grid-template-columns: 2.15em minmax(23px, 1fr) minmax(23px, 1fr) max-content; }
+.yao-state { white-space: normal; font-variant-numeric: tabular-nums; }
 .hexagram-row:not(.recorded) { color: #c5b6cf; }
 .hexagram-row.focused, .hexagram-row:focus-visible { border-color: var(--gold); }
 .yao-shape { display: block; height: 6px; background: #d6b66c; border-radius: 2px; }

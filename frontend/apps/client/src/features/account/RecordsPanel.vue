@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { readableFact, readableFacts } from '../../shared/readingText'
 import ActionDock from '../../components/ActionDock.vue'
 import ResultQuestion from '../ai/ResultQuestion.vue'
 import InterpretationPanel from '../divination/InterpretationPanel.vue'
@@ -97,10 +98,10 @@ const reportFact = computed(() => {
   const reading = record.value
   const cited = citedFact.value
   if (cited && cited.reading_id === reading?.id)
-    return { label: cited.label, value: cited.original || cited.excerpt }
+    return readableFact({ path: cited.path || '', label: cited.label, value: cited.original || cited.excerpt })
   const path = decodeRouteValue(props.query.fact)
   if (!path || !reading) return
-  const evidence = reading.snapshot?.evidence || []
+  const evidence = readableFacts(reading.snapshot?.evidence || [])
   const saved = evidence.find(row => row.path === path) || evidence.find(row => row.path.startsWith(path + '/'))
   if (saved) return saved
   if (path === '/elements' && reading.bazi?.elements) {
@@ -503,7 +504,7 @@ function deleteReading() {
       <view v-if="recordMode === 'drafts'" class="panel">
         <NavLink v-for="item in draftLinks" :key="item.kind" :to="item.to" class="row-link record-row">
           <AppIcon :name="icons[item.kind] || item.kind" />
-          <view class="record-copy"><text>{{ item.title }}</text><text class="muted small">{{ item.status }}</text></view>
+          <view class="record-copy"><text class="content-title">{{ item.title }}</text><text class="muted small">{{ item.status }}</text></view>
         </NavLink>
         <text v-if="!draftLinks.length" class="muted">当前设备没有可继续的体验。</text>
         <ResultLinks v-if="!draftLinks.length && !relationHistory" from="records" @leaving="rememberRecords()" />
@@ -534,7 +535,7 @@ function deleteReading() {
             :to="destination('account', 'result', { ...reportPreviewContext(query), ...tarotHistory, ...castHistory, ...lightHistory, id: item.id, kind: tarotHistory.kind || castHistory.kind || lightToolView(query.kind), from: 'records', chapter: relationHistory ? 'relations' : undefined })"
             @click="rememberRecords(item.id)" @tap="rememberRecords(item.id)">
             <view class="record-copy">
-              <text>{{ item.topic || item.summary || item.title }}</text>
+              <text class="content-title">{{ item.topic || item.summary || item.title }}</text>
               <text class="muted small">{{ displayDate(item.date) }} · {{ item.title }}{{ item.saved ? ' · 已保存' : '' }}</text>
               <text class="muted small">{{ [item.profileName || item.snapshot?.configuration.profile_name, item.inputSource || item.snapshot?.input_source].filter(Boolean).join(' · ') }}</text>
             </view>
@@ -556,8 +557,8 @@ function deleteReading() {
       </view>
       <InterpretationPanel v-if="offlineDoc && !record" :document="offlineDoc" label="继续读已保存的解读" />
       <view v-if="reportFact && record" class="panel stack report-source-fact">
-        <text class="gold small">{{ citedFact && !citedFact.original ? '生成报告时保存的摘录' : '引用的原始依据' }} · {{ record.version }}</text>
-        <text v-if="citedFact" class="muted small">{{ citedFact.title }} · {{ citedFact.path }}</text>
+        <text class="gold small">{{ citedFact && !citedFact.original ? '生成报告时保存的摘录' : '引用的原始依据' }}</text>
+        <text v-if="citedFact" class="muted small">{{ citedFact.title }}</text>
         <text class="panel-head">{{ reportFact.label }}</text><text selectable>{{ reportFact.value }}</text>
       </view>
       <text v-if="factError" class="notice">{{ factError }}</text>
@@ -642,7 +643,7 @@ function deleteReading() {
             :key="item.id"
             class="row-link"
             :to="destination('ai', 'chat', { id: item.id })"
-            ><text>{{ item.title }}</text
+            ><text class="content-title">{{ item.title }}</text
             ><text class="gold">对话</text></NavLink
           >
           <NavLink
@@ -650,7 +651,7 @@ function deleteReading() {
             :key="item.id"
             class="row-link"
             :to="destination('ai', 'report', { id: item.id })"
-            ><text>{{ item.title }}</text
+            ><text class="content-title">{{ item.title }}</text
             ><text class="gold">报告</text></NavLink
           >
           <text v-if="!associated.length && !recordReports.length" class="muted small"
@@ -682,11 +683,11 @@ function deleteReading() {
         <view v-if="favoriteError" class="notice error"><text>{{ favoriteError }}</text><button class="link" @tap="loadFavorites">重试同步</button></view>
         <text v-if="!favoriteItems.length" class="muted">这个分类还没有收藏。</text>
         <view v-for="item in favoriteItems" :key="item.id" class="row">
-          <view v-if="item.available === false" class="stack"><text>{{ item.title }}</text><text class="muted small">{{ favoriteSource(item.to) }} · 原内容已失效</text></view>
+          <view v-if="item.available === false" class="stack"><text class="content-title">{{ item.title }}</text><text class="muted small">{{ favoriteSource(item.to) }} · 原内容已失效</text></view>
           <NavLink v-else :id="'favorite-row-' + item.id" class="stack" :class="{ 'record-picked': favoriteItem === item.id }"
             :to="item.to.view === 'result' ? { ...item.to, query: { ...item.to.query, from: 'favorites', favorite: item.id } } : item.to"
             @click="rememberFavorite(item.id)" @tap="rememberFavorite(item.id)">
-            <text>{{ item.title }}</text><text class="muted small">{{ favoriteSource(item.to) }}</text>
+            <text class="content-title">{{ item.title }}</text><text class="muted small">{{ favoriteSource(item.to) }}</text>
           </NavLink>
           <button class="link" @tap="toggleFavorite(item)">取消收藏</button>
         </view>

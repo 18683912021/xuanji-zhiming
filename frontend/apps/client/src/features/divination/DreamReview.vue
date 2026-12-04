@@ -117,7 +117,7 @@ defineExpose({ preview, restoreClues })
     <text v-if="kept" class="muted small" role="status">{{ savedHere ? '线索已保留在本机。稍后可从这份记录继续。' : '本机保留的线索已清除。' }}</text>
     <DetailDialog v-if="evidence" title="梦境整理依据" return-label="返回梦境整理" @close="evidence = false">
       <view class="stack">
-        <text class="gold small">来自本次原文 · {{ reading.version }}</text>
+        <text class="gold small">来自你当时写下的梦境</text>
         <text v-for="part in fragments" :key="part" class="dream-line">{{ part }}</text>
         <text v-if="dream?.mood">你填写的感受 · {{ dream.mood }}</text>
         <text v-if="dream?.topic">你选择的主题 · {{ dream.topic }}</text>
@@ -164,7 +164,7 @@ defineExpose({ preview, restoreClues })
 .dream-review { border-top: 1px solid #b9916660; padding-top: 16px; }
 .dream-line { white-space: pre-wrap; overflow-wrap: anywhere; }
 .dream-first-excerpt { font-size: 18px; line-height: 1.5; }
-.dream-fragment { min-height: 44px; margin: 0; padding: 6px 9px; text-align: left; white-space: normal; }
+.dream-fragment { min-height: var(--control-height); margin: 0; padding: 6px 9px; text-align: left; white-space: normal; }
 .dream-scenes { min-height: 104px; }
 .dream-start { margin: 0; }
 </style>

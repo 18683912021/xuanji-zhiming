@@ -14,7 +14,7 @@ import { confirmAction, destination, go } from '../../shared/navigation'
 import { useReducedMotion } from '../../shared/reducedMotion'
 import { activateToday, todayActivation } from '../../features/calendar/todayClock'
 import { concerns, findConcern } from '../../features/catalog/concerns'
-import { comparisonDraft, comparisonQuestion, defaultComparison, normalizeComparison, readComparison } from '../../features/divination/choiceComparison'
+import { comparisonDraft, defaultComparison, normalizeComparison, readComparison } from '../../features/divination/choiceComparison'
 import TarotCardDialog from '../../features/divination/TarotCardDialog.vue'
 import TarotReading from '../../features/divination/TarotReading.vue'
 import TarotSpreadLibrary from '../../features/divination/TarotSpreadLibrary.vue'
@@ -35,10 +35,11 @@ const settingsOpen = ref(false)
 const spreadMenuOpen = ref(false)
 const questionTopics = concerns
 const chosenTopic = ref(props.topic || '')
-const exampleQuestion = computed(() => concerns.find(c=>c.id===chosenTopic.value)?.question || '眼下有什么值得我多留意一步？')
+const timelinePrompt = '这件事从过去到现在有了什么变化，下一步可以试什么？'
+const exampleQuestion = computed(() => findConcern(chosenTopic.value)?.question ||
+  (props.origin === 'tarot-topic' ? timelinePrompt : '眼下有什么值得我多留意一步？'))
 const presetComparison = computed(() => props.fromConcern && props.topic === 'choices' && props.spread === 'choices'
   ? normalizeComparison(comparisonDraft.state.value) : undefined)
-const presetQuestion = computed(() => props.origin === 'tarot-topic' ? '这件事从过去到现在有了什么变化，下一步可以试什么？' : findConcern(props.topic)?.question || '')
 const presetChoices = computed<TarotChoices>(() => presetComparison.value ? [presetComparison.value.first, presetComparison.value.second] : ['', ''])
 const tableContext = computed(() => ({
   from: props.view === 'daily' ? 'tarot-daily' : 'tarot-table',
@@ -49,10 +50,8 @@ const historyTarget = computed(() => destination('account', 'records', { ...tabl
 const modes = [{id:'tarot',label:'问一个问题'}, {id:'daily',label:'今日一张'}, {id:'deck',label:'牌义图鉴'}]
 function changeTopic(id: string) {
   if (settingsLocked.value) return
-  const previous=exampleQuestion.value
-  chosenTopic.value=id
-  if (!question.value.trim() || question.value===previous) question.value=exampleQuestion.value
-  const target=spreads.find(s=>s.id===findConcern(id)?.tarotSpread)
+  chosenTopic.value = chosenTopic.value === id ? '' : id
+  const target = spreads.find(s => s.id === findConcern(chosenTopic.value)?.tarotSpread)
   if (target) selectSpread(target)
 }
 function requestShuffle() {
@@ -91,26 +90,36 @@ if (live && props.view === 'daily') {
 const reduceMotion = useReducedMotion()
 
 const back = tarotImage()
-const fanSize = 13
 const shuffleMs = 1380
-const fans = Array.from({ length: Math.ceil(cards.length / fanSize) }, (_, group) =>
-  cards.slice(group * fanSize, (group + 1) * fanSize).map((_, index) => group * fanSize + index))
-function fanSlotStyle(slot: number, groupLength: number) {
-  const index = slot % fanSize
-  const relative = index - (groupLength - 1) / 2
-  const side = index % 2 ? 1 : -1
+const flipMs = 520
+const fanSlots = cards.map((_, index) => {
+  const offset = index / (cards.length - 1) - .5
+  const angle = offset * 168
+  const packet = index < cards.length / 2 ? -1 : 1
   return {
-    '--card-index': index, '--fan-angle': relative * 3.5 + 'deg',
-    '--fan-rise': Math.round(relative * relative * .72) + 'px',
-    '--from-center': -relative, '--packet-x': side * 56 + 'px',
-    '--packet-angle': side * 14 + 'deg', '--cross-x': -side * 14 + 'px',
-    '--stack-x': side * 3 + 'px', '--stack-angle': side * 3 + 'deg',
+    index,
+    angle,
+    style: {
+      '--arc-angle': angle + 'deg',
+      '--stack-x': offset * 11 + 'px',
+      '--stack-angle': offset * 8 + 'deg',
+      '--packet-x': packet * 58 + 'px',
+      '--packet-angle': packet * 17 + offset * 6 + 'deg',
+      '--cross-x': packet * -16 + (index % 2 ? 3 : -3) + 'px',
+    },
   }
-}
+})
 type Spread = (typeof spreads)[number]
 type Flight = { source: string; style: Record<string, string>; card?: DrawnCard; started: number; position: number; replay: boolean }
 
-const question = ref(presetQuestion.value)
+const question = ref('')
+const questionApproval = ref<string>()
+const checkingQuestion = ref(false)
+const questionNotice = ref('')
+watch(question, () => {
+  questionApproval.value = undefined
+  questionNotice.value = ''
+}, { flush: 'sync' })
 // #ifdef H5
 const NativeQuestion = defineComponent({
   props: { modelValue: String, placeholder: String, disabled: Boolean },
@@ -146,14 +155,22 @@ const dailyRetry = computed(() => {
   const attempt = live ? readingAttempts.state.value.daily : undefined
   return attempt && attempt.day === today.value && attempt.timezone === dailyTimezone.value && !attempt.readingId ? attempt : undefined
 })
-const fanOffset = ref(0)
-const fanWidth = ref(0)
-const trackWidth = ref<number>()
-const fanExtent = computed(() => trackWidth.value === undefined || !fanWidth.value ? undefined : Math.max(0, trackWidth.value - fanWidth.value))
-const fanTarget = ref(0)
-let touchX: number | undefined
-let swiped = false
-type FanTouch = { touches: Array<{ clientX: number }> }
+const fanWidth = ref(Math.min(700, Math.max(1, uni.getWindowInfo().windowWidth - 58)))
+const fanCardWidth = computed(() => Math.round(Math.min(92, fanWidth.value * .174)))
+const fanStyle = computed(() => {
+  const radius = fanWidth.value * .455
+  const height = fanCardWidth.value * 1.5
+  const center = Math.ceil(radius + 17)
+  return {
+    '--shuffle-ms': shuffleMs + 'ms',
+    '--fan-card-width': fanCardWidth.value + 'px',
+    '--fan-card-height': height + 'px',
+    '--fan-radius': radius - height + 'px',
+    '--fan-center': center + 'px',
+    '--fan-height': Math.ceil(center + fanCardWidth.value / 2 + 10) + 'px',
+    '--shuffle-lift': -Math.round(radius * .48) + 'px',
+  }
+})
 const shuffling = ref(false)
 const shuffleRound = ref(0)
 const pending = ref(false)
@@ -178,35 +195,19 @@ let flightEpoch = 0
 let shuffleTimer: ReturnType<typeof setTimeout> | undefined
 let turnTimer: ReturnType<typeof setTimeout> | undefined
 let imageTimer: ReturnType<typeof setTimeout> | undefined
-let settleTimer: ReturnType<typeof setTimeout> | undefined
+let revealTimer: ReturnType<typeof setTimeout> | undefined
 
 function finishShuffle() {
   clearTimeout(shuffleTimer)
   shuffling.value = false
 }
 
-function moveFan(direction: number) {
-  fanTarget.value = Math.max(0, Math.min(fanExtent.value ?? Infinity, fanOffset.value + direction * 260))
-}
-
-function updateFan(event: { detail: { scrollLeft: number; scrollWidth: number } }) {
-  fanOffset.value = event.detail.scrollLeft
-  trackWidth.value = event.detail.scrollWidth
-}
-
-function startTouch(event: FanTouch) {
-  touchX = event.touches[0]?.clientX
-  swiped = false
-}
-
-function moveTouch(event: FanTouch) {
-  const point = event.touches[0]?.clientX
-  if (touchX !== undefined && point !== undefined && Math.abs(touchX - point) > 10) swiped = true
-}
-
-function tapSlot(slot: number) {
-  if (!swiped) void pick(slot)
-  swiped = false
+function measureFan() {
+  if (!started.value || props.view !== 'tarot') return
+  uni.createSelectorQuery().in(instance?.proxy).select('#tarot-fan').boundingClientRect((result) => {
+    const rect = Array.isArray(result) ? result[0] : result
+    if (rect?.width) fanWidth.value = rect.width
+  }).exec()
 }
 
 function resetDraw(savedDeck?: typeof deck.value) {
@@ -217,17 +218,39 @@ function resetDraw(savedDeck?: typeof deck.value) {
   picks.value = []
   finished.value = undefined
   drawId.value = requestId()
-  fanOffset.value = fanTarget.value = 0
-  trackWidth.value = undefined
   shuffleRound.value += 1
 }
 
-function startDraw() {
-  if (!draftReady.value || pending.value || flight.value) return
-  resetDraw()
+async function startDraw() {
+  if (!draftReady.value || pending.value || flight.value || checkingQuestion.value) return
+  const text = question.value.trim()
+  const previousDraw = drawId.value
+  questionNotice.value = ''
+  if (text && !questionApproval.value) {
+    checkingQuestion.value = true
+    try {
+      if (!live) throw new ApiError(0, 'offline_review', '核验问题需要连接服务，也可以留空直接抽牌。')
+      const owner = await requireVisitor()
+      if (disposed || previousDraw !== drawId.value || text !== question.value.trim()) return
+      const result = await api<{ approval: string }>('/readings/tarot/question-check', { method: 'POST', body: { question: text } })
+      if (disposed || identity.value?.id !== owner.id || previousDraw !== drawId.value || text !== question.value.trim()) return
+      if (!result.approval) throw new ApiError(503, 'missing_approval', '暂时无法核验问题，请重试。')
+      questionApproval.value = result.approval
+    } catch (cause) {
+      if (!disposed && previousDraw === drawId.value && text === question.value.trim()) {
+        questionNotice.value = apiMessage(cause)
+        settingsOpen.value = true
+      }
+      return
+    } finally {
+      checkingQuestion.value = false
+    }
+  }
+  const resuming = !started.value && picks.value.length > 0
+  if (!resuming) resetDraw()
   started.value = true
   settingsOpen.value = false
-  if (!reduceMotion.value) {
+  if (!resuming && !reduceMotion.value) {
     shuffling.value = true
     shuffleTimer = setTimeout(finishShuffle, shuffleMs)
   }
@@ -237,13 +260,8 @@ watch(() => props.spread, (id) => {
   spread.value = spreads.find((item) => item.id === (id || findConcern(chosenTopic.value)?.tarotSpread)) || spreads[0]!
 }, { immediate: true })
 
-watch(started, async (value) => {
-  if (!value) return
-  await nextTick()
-  uni.createSelectorQuery().in(instance?.proxy).select('#tarot-fan').boundingClientRect(result => {
-    const rect = Array.isArray(result) ? result[0] : result
-    fanWidth.value = rect?.width || 0
-  }).exec()
+watch(() => started.value && !tarotAttempt.value, visible => {
+  if (visible) void nextTick(measureFan)
 })
 
 function writeDraft() {
@@ -251,12 +269,14 @@ function writeDraft() {
   if (previous && previous.drawId === drawId.value && previous.restartKey === restartKey.value && previous.preset === preset.value && previous.spread === spread.value.id
     && JSON.stringify(previous.situation || {}) === JSON.stringify(situation.value)
     && previous.topic === chosenTopic.value && previous.question === question.value && previous.started === started.value
+    && previous.questionVersion === 2 && previous.questionApproval === questionApproval.value
     && previous.localResultId === (!live ? finished.value?.id : undefined)
     && JSON.stringify(previous.choices) === JSON.stringify(choices.value) && previous.criterion === criterion.value
     && JSON.stringify(previous.picks) === JSON.stringify(picks.value)) return true
   return draft.write({
     drawId: drawId.value, restartKey: restartKey.value, preset: preset.value, spread: spread.value.id, topic: chosenTopic.value,
-    situation: usedSituation(situation.value), question: question.value, choices: [...choices.value], criterion: criterion.value, started: started.value,
+    situation: usedSituation(situation.value), question: question.value, questionVersion: 2, questionApproval: questionApproval.value,
+    choices: [...choices.value], criterion: criterion.value, started: started.value,
     picks: [...picks.value], localDeck: !live && started.value ? deck.value : undefined,
     localResultId: !live ? finished.value?.id : undefined, updatedAt: new Date().toISOString(),
   })
@@ -282,11 +302,14 @@ function loadDraft() {
   const hasEdits = previous && (previous.started || previous.picks.length || usedSituation(previous.situation) || (reuseChoices && (previous.criterion || previous.choices?.some(Boolean))) || previous.question.trim() !== (findConcern(previous.topic)?.question || ''))
   const saved = !requestedSpread.value || tarotAttempt.value || hasEdits ? previous : null
   restartKey.value = saved?.restartKey
-  preset.value = saved?.preset || (props.origin === 'tarot-topic' && (!saved || saved.question === presetQuestion.value) ? 'tarot-topic' : undefined)
+  preset.value = saved?.preset || (props.origin === 'tarot-topic' && !saved ? 'tarot-topic' : undefined)
   situation.value = saved?.situation || {}
   chosenTopic.value = saved?.topic ?? props.topic ?? ''
   const previousComparison = saved && readComparison(saved.question)
-  question.value = previousComparison ? presetQuestion.value : saved?.question ?? presetQuestion.value
+  const oldPrefill = saved?.questionVersion !== 2 && (saved?.question === findConcern(chosenTopic.value)?.question || saved?.question === timelinePrompt)
+  question.value = oldPrefill ? '' : saved?.question ?? ''
+  questionApproval.value = saved?.questionApproval
+  questionNotice.value = ''
   spread.value = spreads.find(item => item.id === (saved?.spread || props.spread || findConcern(chosenTopic.value)?.tarotSpread)) || spreads[0]!
   choices.value = saved?.choices || (previousComparison ? [previousComparison.first, previousComparison.second] : presetChoices.value)
   criterion.value = saved?.criterion ?? previousComparison?.criterion ?? presetComparison.value?.criterion ?? ''
@@ -294,7 +317,9 @@ function loadDraft() {
   if (saved) {
     drawId.value = saved.drawId
     picks.value = saved.picks
-    started.value = Boolean(saved.started || saved.picks.length)
+    const hasPromptApproval = !question.value.trim() || !!questionApproval.value
+    started.value = Boolean(saved.started || saved.picks.length) && (hasPromptApproval || !!tarotAttempt.value || !!saved.localResultId)
+    if (saved.started && !started.value) settingsOpen.value = true
     const savedId = live ? tarotAttempt.value?.readingId : saved.localResultId
     const item = savedId ? readings.state.value.find(row => row.id === savedId) : undefined
     if (live && savedId && !item?.cards?.length && picks.value.length < spread.value.positions.length) {
@@ -318,7 +343,8 @@ function usePreset() {
     situation.value = {}
     chosenTopic.value = props.topic || ''
     spread.value = target
-    question.value = presetQuestion.value
+    question.value = ''
+    questionNotice.value = ''
     choices.value = presetChoices.value
     criterion.value = presetComparison.value?.criterion || ''
     resetDraw()
@@ -329,7 +355,7 @@ function usePreset() {
 }
 
 if (props.view === 'tarot') {
-  watch([drawId, spread, chosenTopic, question, started, criterion, situation, () => choices.value.join('\u0000')], () => {
+  watch([drawId, spread, chosenTopic, question, questionApproval, started, criterion, situation, () => choices.value.join('\u0000')], () => {
     if (draftReady.value && !tarotAttempt.value) writeDraft()
   }, { flush: 'post' })
   watch(() => identity.value?.id, (_, previous) => {
@@ -339,6 +365,7 @@ if (props.view === 'tarot') {
 
 function selectSpread(item: Spread) {
   if (item.id === spread.value.id || settingsLocked.value) return
+  if (picks.value.length) resetDraw()
   spread.value = item
 }
 
@@ -356,7 +383,8 @@ function newQuestion() {
   if (pending.value || flight.value || (live && !setAttempt('tarot', undefined))) return
   preset.value = props.origin === 'tarot-topic' ? 'tarot-topic' : undefined
   resetDraw()
-  question.value = presetQuestion.value
+  question.value = ''
+  questionNotice.value = ''
   situation.value = {}
   chosenTopic.value = props.topic || ''
   choices.value = [...presetChoices.value]
@@ -371,20 +399,12 @@ function orientation(card: DrawnCard) {
   return card.reversed ? '逆位' : '正位'
 }
 
-function submissionQuestion() {
-  const names = namedChoices.value
-  const standard = namedCriterion.value
-  return props.fromConcern && props.topic === 'choices' && names && standard
-    ? comparisonQuestion({ first: names[0], second: names[1], criterion: standard }, question.value)
-    : question.value.trim() || exampleQuestion.value
-}
-
 function localReading(picked: DrawnCard[], isDaily: boolean) {
   return createReading({
     kind: isDaily ? 'daily' : 'tarot',
     dailyText: isDaily && picked[0] ? dailyTarotText(picked[0]) : undefined,
     title: isDaily ? '今日塔罗' : '塔罗 · ' + spread.value.name,
-    topic: isDaily ? '' : submissionQuestion(),
+    topic: isDaily ? '' : question.value.trim(),
     tarotTopic: isDaily ? undefined : chosenTopic.value,
     summary: picked.map((card) => cardName(card.index) + ' · ' + orientation(card)).join(' / '),
     sections: picked.map((card) => ({
@@ -400,7 +420,7 @@ function localReading(picked: DrawnCard[], isDaily: boolean) {
   }, isDaily, tarotVersion, isDaily ? today.value : undefined)
 }
 
-function flightOrigin(id: string, width: number, x: number, y: number) {
+function flightOrigin(id: string, width: number, x: number, y: number, cardWidth?: number) {
   return new Promise<Record<string, string>>((resolve) => {
     const fallback = { '--travel-x': '0px', '--travel-y': '65px', '--travel-scale': '.32' }
     const timer = setTimeout(() => resolve(fallback), 300)
@@ -411,24 +431,24 @@ function flightOrigin(id: string, width: number, x: number, y: number) {
       resolve(startWidth > 0 ? {
         '--travel-x': left + startWidth / 2 - x + 'px',
         '--travel-y': top + height / 2 - y + 'px',
-        '--travel-scale': String(startWidth / width),
+        '--travel-scale': String((cardWidth ?? startWidth) / width),
       } : fallback)
     }).exec()
   })
 }
 
-async function startFlight(id: string, position = picks.value.length, replay = false) {
+async function startFlight(id: string, position = picks.value.length, replay = false, fanSlot?: number) {
   const epoch = flightEpoch
   const { windowWidth, windowHeight } = uni.getWindowInfo()
   const sideBySide = windowHeight <= 520 && windowWidth >= 560
   const width = Math.round(Math.min(228, windowWidth * .48, windowHeight * .36))
   const centerX = windowWidth * (sideBySide ? .27 : .5)
   const centerY = windowHeight * (sideBySide ? .5 : props.view === 'daily' ? .36 : .42)
-  const movement = reduceMotion.value ? {} : await flightOrigin(id, width, centerX, centerY)
+  const movement = reduceMotion.value ? {} : await flightOrigin(id, width, centerX, centerY, fanSlot === undefined ? undefined : fanCardWidth.value)
   if (disposed || epoch !== flightEpoch) return false
   flight.value = {
     source: id,
-    style: { ...movement, '--reveal-width': width + 'px', '--reveal-height': width * 1.5 + 'px' },
+    style: { ...movement, '--travel-angle': (fanSlot === undefined ? 0 : fanSlots[fanSlot]!.angle) + 'deg', '--reveal-width': width + 'px', '--reveal-height': width * 1.5 + 'px', '--flip-ms': flipMs + 'ms' },
     started: Date.now(), position, replay,
   }
   return true
@@ -438,8 +458,8 @@ function clearFlight() {
   flightEpoch++
   clearTimeout(turnTimer)
   clearTimeout(imageTimer)
-  clearTimeout(settleTimer)
-  turnTimer = imageTimer = settleTimer = undefined
+  clearTimeout(revealTimer)
+  turnTimer = imageTimer = revealTimer = undefined
   flight.value = undefined
   turned.value = revealComplete.value = skipTurn.value = false
 }
@@ -449,7 +469,7 @@ function turnImmediately() {
   if (!flight.value?.card) return
   clearTimeout(turnTimer)
   clearTimeout(imageTimer)
-  clearTimeout(settleTimer)
+  clearTimeout(revealTimer)
   skipTurn.value = turned.value = revealComplete.value = true
 }
 
@@ -466,7 +486,7 @@ function turnWhenReady() {
   clearTimeout(imageTimer)
   turnTimer = setTimeout(() => {
     turned.value = true
-    settleTimer = setTimeout(() => { revealComplete.value = true }, 610)
+    revealTimer = setTimeout(() => { revealComplete.value = true }, flipMs)
   }, Math.max(0, 400 - (Date.now() - flight.value.started)))
 }
 
@@ -510,9 +530,10 @@ async function drawSlots(slots: number[], quick = false) {
   const positions = [...previousPicks.map(item => item.slot), ...slots]
   const lastIndex = positions.length - 1
   const complete = positions.length === spread.value.positions.length
-  const input = { draw_id: drawId.value, spread_id: spread.value.id, positions }
+  const input = { draw_id: drawId.value, spread_id: spread.value.id, positions,
+    question: question.value.trim(), question_approval: questionApproval.value }
   try {
-    if (!await startFlight(quick ? 'tarot-quick' : 'tarot-slot-' + slots[0], lastIndex)) return
+    if (!await startFlight(quick ? 'tarot-quick' : 'tarot-slot-' + slots[0], lastIndex, false, quick ? undefined : slots[0])) return
     let drawn: DrawnCard[]
     if (live) {
       const owner = identity.value?.id
@@ -527,7 +548,7 @@ async function drawSlots(slots: number[], quick = false) {
         const attempt = prepareAttempt('tarot', {
           ...input, selection_method: quick ? (previousPicks.length ? 'mixed' : 'quick') : 'manual',
           topic: chosenTopic.value || undefined, situation: usedSituation(situation.value),
-          question: submissionQuestion(), choices: namedChoices.value, choice_criterion: namedCriterion.value,
+          choices: namedChoices.value, choice_criterion: namedCriterion.value,
         }, { key: input.draw_id })
         const saved = await submitAttempt('tarot', attempt, account.id)
         if (disposed || identity.value?.id !== account.id || drawId.value !== input.draw_id) return
@@ -642,6 +663,7 @@ if (props.view === 'daily') {
 
 onMounted(() => {
   if (props.view === 'tarot') {
+    uni.onWindowResize?.(measureFan)
     const restoreTable = () => {
       if (disposed) return
       const key = props.restart ? props.round || ('legacy-' + (props.spread || 'single')) : undefined
@@ -660,6 +682,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   disposed = true
+  if (props.view === 'tarot') uni.offWindowResize?.(measureFan)
   clearTimeout(shuffleTimer)
   clearFlight()
 })
@@ -684,7 +707,7 @@ function closeCard() {
 <template>
   <view class="content-width stack tarot-experience" :class="{ 'reduced-motion': reduceMotion }">
     <view class="salon-heading">
-      <text class="salon-title">{{ title }}</text>
+      <text class="salon-title content-title">{{ title }}</text>
       <view class="tarot-nav" aria-label="塔罗指引">
         <view v-for="m in modes" :key="m.id" class="mode-cell">
           <text v-if="view === m.id || (view === 'card' && m.id === 'deck')" class="mode-link active-mode">{{ m.label }}</text>
@@ -697,11 +720,11 @@ function closeCard() {
     <view v-if="view === 'tarot'" class="tarot-workspace">
       <view class="panel tarot-settings">
         <button class="settings-toggle" :aria-expanded="settingsOpen" @tap="settingsOpen = !settingsOpen">
-          <text>提问与牌阵</text><text class="settings-value">{{ settingsOpen ? '收起' : '调整' }}</text>
+          <text class="content-title">提问与牌阵</text><text class="settings-value">{{ settingsOpen ? '收起' : '调整' }}</text>
         </button>
         <view class="settings-body" :class="{ expanded: settingsOpen }">
           <text class="panel-head settings-title">你想了解什么？</text>
-          <view class="chips topic-list"><button v-for="c in questionTopics" :key="c.id" class="chip tarot-topic" :class="{selected:chosenTopic===c.id}" :disabled="settingsLocked" @tap="changeTopic(c.id)">{{ c.title }}</button></view>
+          <view class="chips topic-list"><button v-for="c in questionTopics" :key="c.id" class="chip tarot-topic" :class="{selected:chosenTopic===c.id}" :aria-pressed="chosenTopic===c.id" :disabled="settingsLocked" @tap="changeTopic(c.id)">{{ c.title }}</button></view>
           <view class="question-field">
             <text class="field-label">我的问题 <text class="optional">选填</text></text>
             <!-- #ifdef H5 -->
@@ -710,6 +733,7 @@ function closeCard() {
             <!-- #ifdef MP-WEIXIN -->
             <textarea v-model="question" class="field area" aria-label="我的问题" :cursor-spacing="90" :disabled="settingsLocked" maxlength="160" :placeholder="exampleQuestion" />
             <!-- #endif -->
+            <text v-if="questionNotice" class="notice error" role="alert">{{ questionNotice }}</text>
           </view>
           <QuestionSituation v-if="!settingsLocked" v-model="situation" />
           <view v-if="spread.id === 'choices'" class="choice-inputs">
@@ -731,11 +755,11 @@ function closeCard() {
         <view class="tarot-stage-emblem" aria-hidden="true"></view>
         <view class="stage-heading">
           <text class="panel-head tarot-stage-title">{{ spread.name }}</text>
-          <text v-if="!started" class="stage-question">{{ question.trim() || exampleQuestion }}</text>
+          <text v-if="!started" class="stage-question">{{ question.trim() || (chosenTopic || props.origin === 'tarot-topic' ? exampleQuestion : '给此刻的自己一份指引') }}</text>
           <text v-if="!started" class="muted small">{{ spread.positions.map((position, index) => choicePosition(position, index, namedChoices)).join(' · ') }}</text>
           <text v-if="!started && namedCriterion" class="muted small">共同标准 · {{ namedCriterion }}</text>
           <text v-if="!draftReady || started || tarotAttempt" class="muted small" aria-live="polite">
-            {{ !draftReady ? '正在读取牌桌…' : pending ? '正在确认本次抽牌…' : tarotAttempt ? (tarotAttempt.readingId ? '已抽完本次牌阵' : '等待确认本次抽牌') : shuffling ? '正在洗牌…' : currentPosition ? '点一张牌 · ' + currentPositionLabel : '已抽完本次牌阵' }}
+            {{ !draftReady ? '正在读取牌桌…' : pending ? '正在确认本次抽牌…' : tarotAttempt ? (tarotAttempt.readingId ? '已抽完本次牌阵' : '等待确认本次抽牌') : shuffling ? '正在洗牌…' : currentPosition ? '从扇面点选一张 · ' + currentPositionLabel : '已抽完本次牌阵' }}
           </text>
           <text v-if="started || spread.positions.length > 1" class="small gold" aria-live="polite">{{ picks.length }} / {{ spread.positions.length }}</text>
         <view v-if="presetConflict" class="stack preset-conflict">
@@ -743,33 +767,32 @@ function closeCard() {
           <button class="link" :disabled="pending || !!flight" @tap="usePreset">改用{{ requestedSpread?.name }}</button>
         </view>
         </view>
-        <button v-if="!started && !tarotAttempt" class="btn primary tarot-start" :disabled="!draftReady" @tap="startDraw">{{ spread.positions.length === 1 ? '抽一张' : '开始抽牌' }}</button>
+        <button v-if="!started && !tarotAttempt" class="btn primary tarot-start" :aria-busy="checkingQuestion" :disabled="!draftReady || checkingQuestion" @tap="startDraw">{{ checkingQuestion ? '正在核验问题…' : picks.length ? '继续抽牌' : spread.positions.length === 1 ? '抽一张' : '开始抽牌' }}</button>
         <view class="table-tools">
           <button class="link" :disabled="!draftReady || pending || !!flight" @tap="spreadMenuOpen = true">换牌阵</button>
           <NavLink class="link" :to="historyTarget">抽牌历史</NavLink>
         </view>
         <NavLink v-if="!started && !tarotAttempt" class="link" :to="destination('account', 'result', { sample: 'tarot' })">看公开示例 · 星星正位</NavLink>
         <template v-if="started && !tarotAttempt">
-          <scroll-view id="tarot-fan" :key="shuffleRound" class="tarot-deck" :class="{ 'is-shuffling': shuffling }"
-            scroll-x :scroll-left="fanTarget" :style="{ '--shuffle-ms': shuffleMs + 'ms' }" :scroll-with-animation="!reduceMotion" :show-scrollbar="false"
-            aria-label="待选牌背" @scroll="updateFan" @touchstart="startTouch" @touchmove="moveTouch" @touchcancel="swiped = true">
-            <view class="tarot-deck-track">
-              <view v-for="(fan, group) in fans" :key="group" class="tarot-fan-group" :style="{ '--fan-count': fan.length }">
-              <button v-for="slot in fan" :id="'tarot-slot-' + slot" :key="slot" class="tarot-slot" :style="fanSlotStyle(slot, fan.length)"
-                :class="{ 'is-picked': selectedSlots.has(slot), 'is-in-flight': flight?.source === 'tarot-slot-' + slot }"
-                :aria-label="'抽取第 ' + (slot + 1) + ' 张牌'"
-                :disabled="shuffling || pending || !!flight || !currentPosition || selectedSlots.has(slot)"
-                tabindex="0" @keydown.enter.prevent="pick(slot)" @keydown.space.prevent="pick(slot)" @tap="tapSlot(slot)">
-                <image v-if="!selectedSlots.has(slot)" class="tarot-slot-image" :src="back" mode="aspectFit" aria-hidden="true" />
-              </button>
-              </view>
-            </view>
-          </scroll-view>
-          <button v-if="currentPosition && !finished" id="tarot-quick" class="btn" :disabled="pending || !!flight" @tap="quickDraw">{{ spread.positions.length - picks.length > 1 ? '快速抽取剩余 ' + (spread.positions.length - picks.length) + ' 张' : '快速抽一张' }}</button>
-          <view class="fan-controls">
-            <button class="link" :disabled="fanOffset <= 1" @tap="moveFan(-1)">前面的牌</button>
-            <button class="link" :disabled="fanExtent !== undefined && fanOffset >= fanExtent - 1" @tap="moveFan(1)">后面的牌</button>
+          <view id="tarot-fan" :key="shuffleRound" class="tarot-deck" aria-label="待选牌背" :class="{ 'is-shuffling': shuffling }" :style="fanStyle">
+            <button
+              v-for="slot in fanSlots"
+              :id="'tarot-slot-' + slot.index"
+              :key="slot.index"
+              class="tarot-slot"
+              :class="{ 'is-picked': selectedSlots.has(slot.index), 'is-in-flight': flight?.source === 'tarot-slot-' + slot.index }"
+              :style="slot.style"
+              :aria-label="'抽取第 ' + (slot.index + 1) + ' 张牌'"
+              :disabled="!draftReady || !!tarotAttempt || shuffling || pending || !!flight || !currentPosition || selectedSlots.has(slot.index)"
+              tabindex="0"
+              @keydown.enter.prevent="pick(slot.index)"
+              @keydown.space.prevent="pick(slot.index)"
+              @tap="pick(slot.index)"
+            >
+              <image v-if="!selectedSlots.has(slot.index)" class="tarot-slot-image" :src="back" mode="aspectFit" aria-hidden="true" />
+            </button>
           </view>
+          <button v-if="currentPosition && !finished" id="tarot-quick" class="btn" :disabled="pending || !!flight" @tap="quickDraw">{{ spread.positions.length - picks.length > 1 ? '快速抽取剩余 ' + (spread.positions.length - picks.length) + ' 张' : '快速抽一张' }}</button>
         </template>
         <view v-if="started" class="tarot-picks" :class="{ 'is-single': spread.positions.length === 1 }">
           <view v-for="(position, index) in spread.positions" :key="position" class="tarot-pick">
@@ -876,9 +899,7 @@ function closeCard() {
           <view class="tarot-turn" :class="{ 'is-turned': turned }">
             <view class="tarot-flight-side tarot-flight-back"><TarotCardArt decorative /></view>
             <view v-if="flight.card" class="tarot-flight-side tarot-flight-face">
-              <view class="tarot-paper" :class="{ landed: turned }">
-                <TarotCardArt :index="flight.card.index" :reversed="flight.card.reversed" local-deck decorative @ready="turnWhenReady" />
-              </view>
+              <TarotCardArt :index="flight.card.index" :reversed="flight.card.reversed" local-deck decorative @ready="turnWhenReady" />
             </view>
           </view>
         </view>
@@ -886,7 +907,7 @@ function closeCard() {
       <view class="tarot-reveal-copy">
         <template v-if="revealComplete && flight.card">
           <text class="gold small">{{ choicePosition(flight.card.position, flight.position, namedChoices) }} · {{ orientation(flight.card) }}</text>
-          <text class="tarot-reveal-name">{{ cardName(flight.card.index) }}</text>
+          <text class="tarot-reveal-name content-title">{{ cardName(flight.card.index) }}</text>
           <text v-if="view === 'tarot'" class="reveal-meaning">{{ flight.card.meaning || cards[flight.card.index]?.[flight.card.reversed ? 2 : 1] }}</text>
           <view v-if="view === 'daily' && daily?.dailyText" class="reveal-daily-text">
             <text>{{ daily.dailyText.insight }}</text>
@@ -911,7 +932,7 @@ function closeCard() {
 .salon-heading { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 4px 24px; padding: 22px 0 16px; border-bottom: 1px solid #d9b47a63; }
 .salon-title {
   font: 700 clamp(38px, 4.7vw, 66px)/1.14 var(--serif); letter-spacing: .065em; color: #fae6c3;
-  text-shadow: 0 1px #fff1d6, 0 3px #674638, 0 5px 9px #120a18, 0 0 24px #15091c;
+
 }
 .tarot-nav { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: stretch; align-self: end; gap: 4px; padding: 4px; border: 1px solid #c9a06f70; border-radius: 8px; background: #1c102898; box-shadow: inset 0 1px #ecd1af25, 0 5px 15px #11081652; }
 .tarot-nav .mode-link { display: block; padding: 8px 16px; text-align: center; color: #e1d1df; font-size: 15px; line-height: 1.5; }
@@ -925,7 +946,7 @@ function closeCard() {
 .tarot-settings { padding: clamp(18px, 2vw, 30px); }
 .settings-body, .spread-choice, .question-field, .stage-heading { display: grid; gap: 10px; }
 .settings-body { gap: 20px; }
-.settings-title, .tarot-stage-title { font-family: var(--serif); color: #ffebc9; text-shadow: 0 2px #57384a, 0 4px 9px #110917; }
+.settings-title, .tarot-stage-title { font-family: var(--serif); color: #ffebc9; }
 .settings-title { font-size: 25px; }
 .settings-toggle, .settings-done { display: none; }
 .topic-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
@@ -962,19 +983,12 @@ function closeCard() {
     linear-gradient(0deg, #d7ac70, transparent) bottom right / 1px 46px;
   background-repeat: no-repeat;
 }
-.tarot-deck { width: 100%; max-width: 700px; }
-.tarot-deck-track {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 0 8px 12px;
-  --fan-step: clamp(44px, 8vw, 54px);
-}
-.tarot-fan-group {
-  position:relative;
-  flex:none;
-  width:calc(var(--fan-step) * var(--fan-count) + 30px);
-  height:clamp(152px, 42vw, 186px);
+.tarot-deck {
+  position: relative;
+  width: 100%;
+  max-width: 700px;
+  height: var(--fan-height);
+  isolation: isolate;
 }
 .tarot-slot, .tarot-daily-card {
   display: block;
@@ -989,40 +1003,60 @@ function closeCard() {
   line-height: 1;
 }
 .tarot-slot {
-  position:absolute;
-  top:35px;
-  left:calc(6px + var(--fan-step) * var(--card-index));
-  transform:translateY(var(--fan-rise)) rotate(var(--fan-angle));
-  transform-origin:50% 88%;
-  width: clamp(54px, 15vw, 78px);
-  height: clamp(81px, 22.5vw, 117px);
-  overflow: hidden;
+  position: absolute;
+  left: 50%;
+  top: calc(var(--fan-center) - var(--fan-card-height));
+  width: var(--fan-card-width);
+  height: var(--fan-card-height);
+  transform-origin: 50% 100%;
+  transform: translateX(-50%) rotate(var(--arc-angle)) translateY(calc(0px - var(--fan-radius)));
+  transition: transform 170ms ease, filter 170ms ease;
   background: #241532;
-  box-shadow: 0 0 0 1px #b6955f94, 0 3px 5px #10071d96;
+  box-shadow: -1px 0 0 #b6955f94, -2px 3px 5px #10071d96;
 }
 .tarot-slot::before {
   content: '✧'; position: absolute; inset: 2px; display: grid; place-items: center;
   border: 1px solid #b6955f94; border-radius: 4px; pointer-events: none;
 }
-.tarot-slot-image { position: relative; display: block; width: 100%; height: 100%; border-radius: inherit; }
+.tarot-slot-image { position: relative; filter: brightness(1.12); display: block; width: 100%; height: 100%; border-radius: inherit; }
+.reduced-motion .tarot-slot { transition: none; }
 .tarot-slot::after, .tarot-daily-card::after { border: none; }
 .tarot-slot:disabled { opacity: 1; }
-.tarot-slot:focus-visible { outline: 2px solid #f4cf94; outline-offset: 2px; }
-.tarot-slot:active:not(:disabled) { box-shadow: 0 0 0 2px #f4cf94; }
-.tarot-deck.is-shuffling .tarot-slot { animation:tarot-riffle var(--shuffle-ms) cubic-bezier(.23,.7,.22,1) both; }
+.tarot-slot:active:not(:disabled), .tarot-slot:focus-visible {
+  transform: translateX(-50%) rotate(var(--arc-angle)) translateY(calc(0px - var(--fan-radius) - 9px));
+  filter: brightness(1.17);
+}
+.tarot-slot:focus-visible { z-index: 2; }
+@media (hover: hover) {
+  .tarot-slot:hover:not(:disabled) {
+    transform: translateX(-50%) rotate(var(--arc-angle)) translateY(calc(0px - var(--fan-radius) - 8px));
+    filter: brightness(1.18);
+  }
+}
+.tarot-deck.is-shuffling .tarot-slot { animation: tarot-riffle var(--shuffle-ms) cubic-bezier(.23, .7, .22, 1) both; }
 @keyframes tarot-riffle {
-  0%, 67% { transform:translate(calc(var(--from-center) * var(--fan-step) + var(--stack-x)), 4px) rotate(var(--stack-angle)); }
-  24% { transform:translate(calc(var(--from-center) * var(--fan-step) + var(--packet-x)), -19px) rotate(var(--packet-angle)); }
-  48% { transform:translate(calc(var(--from-center) * var(--fan-step) + var(--cross-x)), -3px) rotate(var(--stack-angle)); }
-  100% { transform:translateY(var(--fan-rise)) rotate(var(--fan-angle)); }
+  0% {
+    transform: translate(calc(-50% + var(--stack-x)), var(--shuffle-lift)) rotate(var(--stack-angle));
+  }
+  24% {
+    transform: translate(calc(-50% + var(--packet-x)), calc(var(--shuffle-lift) - 21px)) rotate(var(--packet-angle));
+  }
+  48% {
+    transform: translate(calc(-50% + var(--cross-x)), calc(var(--shuffle-lift) - 5px)) rotate(var(--stack-angle));
+  }
+  67% {
+    transform: translate(calc(-50% + var(--stack-x)), var(--shuffle-lift)) rotate(var(--stack-angle));
+  }
+  100% {
+    transform: translateX(-50%) rotate(var(--arc-angle)) translateY(calc(0px - var(--fan-radius)));
+  }
 }
 .tarot-start { min-width: 148px; }
 .table-tools { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:4px 22px; }
-.table-tools .link { min-height:44px; display:inline-flex; align-items:center; margin:0; }
+.table-tools .link { min-height: var(--control-height); display:inline-flex; align-items:center; margin:0; }
 .daily-tools { padding:12px 0; }
 .reveal-meaning { max-width:34em; font-size:15px; line-height:1.55; color:#f3e7da; }
 .stage-question { overflow-wrap: anywhere; }
-.fan-controls { display: flex; justify-content: space-between; gap: 10px; width: 100%; }
 .choice-inputs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .choice-criterion { grid-column: 1 / -1; }
 .tarot-slot.is-picked, .is-in-flight { visibility: hidden; }
@@ -1089,7 +1123,7 @@ function closeCard() {
   transform-style: preserve-3d;
 }
 @keyframes tarot-flight {
-  from { transform: translate(var(--travel-x), var(--travel-y)) scale(var(--travel-scale)); }
+  from { transform: translate(var(--travel-x), var(--travel-y)) rotate(var(--travel-angle)) scale(var(--travel-scale)); }
   to { transform: translate(0, 0) rotate(0) scale(1); }
 }
 .tarot-turn {
@@ -1097,7 +1131,7 @@ function closeCard() {
   width: 100%;
   height: 100%;
   transform-style: preserve-3d;
-  transition: transform 520ms cubic-bezier(.22, .62, .32, 1);
+  transition: transform var(--flip-ms) cubic-bezier(.22, .62, .32, 1);
 }
 .tarot-turn.is-turned { transform: rotateY(180deg); }
 .tarot-flight-side {
@@ -1108,9 +1142,6 @@ function closeCard() {
 }
 .tarot-flight-back { transform: rotateY(0deg); }
 .tarot-flight-face { transform: rotateY(180deg); }
-.tarot-paper { width:100%; height:100%; }
-.tarot-paper.landed { animation:paper-settle 170ms ease-out 435ms both; }
-@keyframes paper-settle { 0%,100% { transform:translateY(0) rotateZ(0); } 43% { transform:translateY(2px) rotateZ(.6deg); } }
 .tarot-reveal-copy {
   position: absolute;
   inset-inline: 12px;
@@ -1120,7 +1151,7 @@ function closeCard() {
   gap: 6px;
   text-align: center;
 }
-.tarot-reveal-name { font: 600 clamp(24px, 4vw, 37px)/1.2 var(--serif); color: #fff1dc; text-shadow: 0 4px 14px #0c0613; }
+.tarot-reveal-name { font: 600 clamp(24px, 4vw, 37px)/1.2 var(--serif); color: #fff1dc; }
 .tarot-reveal-copy .btn { margin-top: 6px; }
 .daily-reveal .tarot-reveal-anchor { top: 36%; }
 .daily-reveal .tarot-reveal-copy { top: calc(36% + var(--reveal-height) / 2 + 12px); }
@@ -1129,7 +1160,7 @@ function closeCard() {
   .tarot-reveal .tarot-reveal-anchor { left:27%; top:50%; }
   .tarot-reveal .tarot-reveal-copy { inset:0 20px 0 47%; align-content:center; }
 }
-.without-motion, .without-motion .tarot-flight, .without-motion .tarot-paper { animation:none; }
+.without-motion, .without-motion .tarot-flight { animation:none; }
 .without-motion .tarot-turn { transition: none; }
 @media (prefers-reduced-motion: reduce) {
   .tarot-slot, .tarot-turn { transition: none; }

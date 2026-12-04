@@ -4,7 +4,7 @@ import FortuneIndex from './FortuneIndex.vue'
 import FortuneCulture from './FortuneCulture.vue'
 import SceneImage from '../../components/SceneImage.vue'
 import AppIcon from '../../components/AppIcon.vue'
-import DetailDialog from '../../components/DetailDialog.vue'
+import SelectField from '../../components/SelectField.vue'
 import NavLink from '../../components/NavLink.vue'
 import ResultCardFrame from '../../components/ResultCardFrame.vue'
 import { defaultProfile, preferences } from '../../features/account/state'
@@ -12,7 +12,7 @@ import { calendarDay } from '../../features/calendar/calendar'
 import { events, happensOn, refreshCalendarEvents } from '../../features/calendar/events'
 import { todayActivation, todayClock } from '../../features/calendar/todayClock'
 import { useTodaySubject } from '../../features/calendar/todaySubject'
-import FortuneSignPicker from '../../features/catalog/FortuneSignPicker.vue'
+import { signOptions } from '../catalog/zodiac'
 import { useCalendarStatus, useFortunePeriod, type FortunePeriod } from '../../features/catalog/remote'
 import ZodiacBadge from '../../features/catalog/ZodiacBadge.vue'
 import { personalDayTarget, usePersonalDaily } from '../../features/charts/personalDaily'
@@ -23,7 +23,6 @@ import { destination } from '../../shared/navigation'
 import { displayDate } from '../../shared/storage'
 
 const { sign, personal, subject, chooseSign, togglePersonal } = useTodaySubject()
-const showSigns = ref(false)
 const { day: tarotDay, daily, record: dailyRecord, action: dailyAction,
   loading: tarotLoading, error: tarotError, reload: reloadTarot } = useDailyTarot()
 const day = computed(() => todayClock.value.day)
@@ -53,11 +52,6 @@ const personalExample = computed(() => personalDayTarget(day.value, personalZone
 const zodiacFortuneTarget = computed(() => destination('today', 'fortune', {
   sign: sign.value.id, date: day.value, timezone: todayClock.value.timezone,
 }))
-
-function selectSign(id: string) {
-  showSigns.value = false
-  chooseSign(id)
-}
 
 watch([() => identity.value?.id, todayActivation, eventRetry], ([owner], _old, onCleanup) => {
   eventFailed.value = false
@@ -95,8 +89,7 @@ watch([() => identity.value?.id, todayActivation, eventRetry], ([owner], _old, o
       <FortuneIndex v-if="personal && personalResult?.index" :index="personalResult.index" />
       <FortuneCulture :items="personal ? personalResult?.cultural || {} : fortune?.cultural || {}" />
       <view class="actions today-subjects">
-        <button class="btn today-switch" aria-haspopup="dialog" role="button" tabindex="0"
-          @tap="showSigns = true" @keydown.enter.prevent="showSigns = true">选择星座</button>
+        <SelectField hide-label label="选择星座" :model-value="sign.id" :options="signOptions" @update:model-value="chooseSign" />
         <button v-if="defaultProfile" class="btn today-switch" role="button" tabindex="0"
           @tap="togglePersonal" @keydown.enter.prevent="togglePersonal">{{ personal ? '切回星座' : '切到我的行运' }}</button>
         <NavLink v-else class="link" :to="personalExample">个人行运示例</NavLink>
@@ -111,7 +104,7 @@ watch([() => identity.value?.id, todayActivation, eventRetry], ([owner], _old, o
           <template #media>
             <TarotCardArt :index="dailyCard?.index" :reversed="dailyCard?.reversed" decorative lazy />
           </template>
-          <text v-if="dailyRecord" class="gold daily-card-name">{{ dailyRecord.summary }}</text>
+          <text v-if="dailyRecord" class="gold daily-card-name content-title">{{ dailyRecord.summary }}</text>
           <text v-else-if="tarotLoading" class="muted small">正在查找今天的日签。</text>
           <text v-else-if="!tarotError" class="muted small">每天翻开一张，当天随时回看。</text>
           <view v-if="tarotError" class="stack daily-failure">
@@ -150,7 +143,7 @@ watch([() => identity.value?.id, todayActivation, eventRetry], ([owner], _old, o
           <text v-if="eventLoading && !dayEvents.length" class="muted small" role="status">正在同步个人事件…</text>
           <text v-else-if="!dayEvents.length && !eventFailed" class="muted small">今天没有个人事件。</text>
           <NavLink v-for="event in visibleEvents" :key="event.id" class="row-link today-event-row" :to="destination('account', 'event-edit', { id: event.id })">
-            <text>{{ event.title }}</text><text v-if="preferences.state.value.reminders && event.reminder" class="gold small event-label">今日提醒</text>
+            <text class="content-title">{{ event.title }}</text><text v-if="preferences.state.value.reminders && event.reminder" class="gold small event-label">今日提醒</text>
           </NavLink>
           <view v-if="eventFailed" class="actions"><text class="muted small">个人事件暂时无法同步。</text><button class="link" @tap="eventRetry++">重试同步</button></view>
         </template>
@@ -166,9 +159,7 @@ watch([() => identity.value?.id, todayActivation, eventRetry], ([owner], _old, o
       <NavLink class="btn" :to="destination('today', 'auspicious', { date: day })">传统择吉</NavLink>
     </view>
   </view>
-  <DetailDialog v-if="showSigns" title="选择星座" category="今日" return-label="返回今日" @close="showSigns = false">
-    <FortuneSignPicker :selected="sign.id" grid compact @select="selectSign" />
-  </DetailDialog>
+
 </template>
 
 <style scoped>
@@ -180,7 +171,7 @@ watch([() => identity.value?.id, todayActivation, eventRetry], ([owner], _old, o
 .today-person-icon { width: 28px; height: 28px; }
 .today-primary { gap: 8px 12px; }
 .today-subjects { padding-top: 6px; border-top: 1px solid var(--gilt-edge); }
-.today-switch { min-height: 44px; }
+.today-switch { min-height: var(--control-height); }
 .today-module-head { display: flex; align-items: center; gap: 11px; min-width: 0; }
 .today-module-icon { flex: 0 0 37px; width: 37px; height: 37px; }
 .theme-copy { color: var(--text); font: 600 clamp(19px, 2.2vw, 27px)/1.55 var(--serif); }

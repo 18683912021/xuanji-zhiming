@@ -62,8 +62,8 @@ const together = computed(() => {
   <view class="reading-list">
     <text v-if="situation" class="notice">本次采用 · {{ Object.values(situation).join(' · ') }}。{{ situationAction(situation) }}</text>
     <text v-if="criterion" class="muted small">共同标准 · {{ criterion }}</text>
-    <view v-if="together && !hasDeepReading" class="tarot-thread"><text class="thread-title">把三张牌连起来读</text><text>{{ together }}</text></view>
-    <view v-if="smallAction && !dailyText && !hasDeepReading" class="card-basis"><text class="basis-label">可试的小行动</text><text>{{ smallAction }}</text></view>
+    <view v-if="together && !hasDeepReading" class="tarot-thread"><text class="thread-title content-title">把三张牌连起来读</text><text>{{ together }}</text></view>
+    <view v-if="smallAction && !dailyText && !hasDeepReading" class="card-basis"><text class="basis-label content-title">可试的小行动</text><text>{{ smallAction }}</text></view>
     <view v-for="card in rows" :key="card.position" class="tarot-entry" :class="{ compact }">
       <button v-if="!compact" class="reading-art" hover-class="reading-art-pressed" aria-haspopup="dialog"
         :aria-label="'查看' + card.label + '的牌面与依据'"
@@ -71,21 +71,20 @@ const together = computed(() => {
         <TarotCardArt :index="card.index" :reversed="card.reversed" :local-deck="localDeck" decorative />
       </button>
       <view class="reading-copy">
-        <text class="role-name">{{ card.label }}</text><text class="card-title">{{ card.name }} · {{ card.orientation }}</text>
+        <text class="role-name">{{ card.label }}</text><text class="card-title content-title">{{ card.name }} · {{ card.orientation }}</text>
         <button v-if="rows.length > 1" class="basis-button" :aria-expanded="openPosition === card.number"
           @tap="openPosition = openPosition === card.number ? undefined : card.number">{{ openPosition === card.number ? '收起' : '展开' }}{{ card.label }}解读</button>
         <text v-if="rows.length === 1 || openPosition === card.number">{{ dailyText?.insight || card.meaning }}</text>
         <view v-if="dailyText" class="card-basis">
-          <text class="basis-label">今日小行动</text><text>{{ dailyText.action }}</text>
+          <text class="basis-label content-title">今日小行动</text><text>{{ dailyText.action }}</text>
         </view>
         <button v-if="dailyText?.topics.length" class="basis-button" :aria-expanded="showTopics" @tap="showTopics = !showTopics">
           {{ showTopics ? '收起分项' : '展开关系、工作与自我观察' }}
         </button>
         <view v-if="showTopics && dailyText" class="card-basis">
           <view v-for="item in dailyText.topics" :key="item.title" class="reading-copy">
-            <text class="basis-label">{{ item.title }}</text><text>{{ item.content }}</text>
+            <text class="basis-label content-title">{{ item.title }}</text><text>{{ item.content }}</text>
           </view>
-          <text class="muted small">{{ dailyText.version }}</text>
         </view>
         <button class="basis-button" aria-haspopup="dialog" :aria-label="'查看依据 · ' + card.label"
           @keydown.enter.prevent="inspected = card" @keydown.space.prevent="inspected = card" @tap="inspected = card">查看依据</button>

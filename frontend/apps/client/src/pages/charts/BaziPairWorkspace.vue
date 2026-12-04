@@ -14,7 +14,7 @@ import { baziProfileLongitude } from '../../features/charts/astro'
 import { baziBoundaryChoices, calculateBazi } from '../../features/charts/bazi'
 import { compareBazi, type BaziPair } from '../../features/charts/baziPair'
 import BaziPairBoard from '../../features/charts/BaziPairBoard.vue'
-import ColumnPicker from '../../components/ColumnPicker.vue'
+import SelectField from '../../components/SelectField.vue'
 
 const props = defineProps<{ profileId?: string; secondId?: string; lateZi: boolean; splitZi?: boolean; solar: boolean }>()
 const manualFirst = ref('')
@@ -141,8 +141,8 @@ async function save() {
       <ProfileRequired v-if="!second" pair :add="addProfile" />
       <view v-if="first && second" class="stack">
         <text class="field-label">子时口径</text>
-        <ColumnPicker label="子时口径" :display="choices.find((item) => item.value === boundary)?.label || ''"
-          :options="choices" :value="boundary" @update:model-value="boundary = $event" />
+        <SelectField hide-label label="子时口径"
+          :options="choices" :model-value="boundary" @update:model-value="boundary = $event" />
       </view>
       <view class="pair-header"><text>真太阳时（近似）</text><AppSwitch label="使用真太阳时" :checked="trueSolar" @change="trueSolar = $event" /></view>
       <view v-if="trueSolar && first && second" class="cols-2">

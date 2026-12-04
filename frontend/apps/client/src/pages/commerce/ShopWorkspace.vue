@@ -626,7 +626,7 @@ const payment = computed(() => destination('commerce', 'payment', {
 }
 .catalog-rail { width:100%; max-width:100%; white-space:nowrap; }
 .category-strip { display:inline-flex; min-width:100%; gap:8px; padding:2px 0 8px; box-sizing:border-box; }
-.category-strip .chip { flex:none; min-width:86px; min-height:44px; }
+.category-strip .chip { flex:none; min-width:86px; min-height: var(--control-height); }
 .catalog-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px; }
 .shop-card {
   display:flex; flex-direction:column; border:1px solid var(--line); border-radius:16px; overflow:hidden;
@@ -659,12 +659,12 @@ const payment = computed(() => destination('commerce', 'payment', {
 .order-total { flex:none; text-align:right; }
 .order-number { min-width:0; overflow-wrap:anywhere; }
 .order-history { gap:6px; }
-.order-filters .chip { min-height:44px; }
+.order-filters .chip { min-height: var(--control-height); }
 .shop-payment { justify-self:start; }
 @media (max-width:760px) {
   .catalog-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
   .product-layout { grid-template-columns:minmax(0,1fr); }
-  .gallery-controls .btn { min-height:44px; padding-inline:9px; }
+  .gallery-controls .btn { min-height: var(--control-height); padding-inline:9px; }
   .order-row { display:grid; grid-template-columns:auto minmax(0,1fr); gap:6px 10px; }
   .order-total { grid-column:2; text-align:left; }
 }

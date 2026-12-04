@@ -293,7 +293,8 @@ export async function refreshBirthProfiles() {
   if (!live || !user || user.is_guest) return
   if (profileRequest?.owner === user.id) return profileRequest.pending
   const pending = api<ApiProfile[]>('/me/profiles?limit=100').then((values) => {
-    if (identity.value?.id === user.id && profileRequest?.pending === pending) profiles.write(values.map(profileFromApi))
+    if (identity.value?.id !== user.id || profileRequest?.pending !== pending) return
+    if (!profiles.write(values.map(profileFromApi))) throw new Error('档案未同步到本机，请刷新后重试。')
   }).finally(() => {
     if (profileRequest?.pending === pending) profileRequest = undefined
   })

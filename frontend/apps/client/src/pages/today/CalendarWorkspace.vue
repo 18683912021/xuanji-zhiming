@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { beijingStamp } from '../../shared/beijingTime'
+import { readingSource } from '../../shared/readingText'
 import CopyButton from '../../components/CopyButton.vue'
 import { computed, onMounted, ref, shallowRef, watch, type ComponentPublicInstance } from 'vue'
 import DateField from '../../components/DateField.vue'
@@ -436,7 +438,7 @@ function saveDate() {
       <view class="stack">
         <text>公历为 {{ date }}。农历和历法节日按中国农历表的同名公历日读取。</text>
         <text>天象发生时刻按 {{ birthTimezoneLabel(timezone) }} 换算，可能落在相邻公历日。</text>
-        <text>{{ lunarSource.name }} · {{ lunarSource.version }}</text>
+        <text>{{ readingSource(lunarSource.name) }}</text>
         <!-- #ifdef H5 -->
         <a class="link" :href="lunarSource.url" target="_blank" rel="noopener noreferrer">查看农历数据来源</a>
         <!-- #endif -->
@@ -464,10 +466,10 @@ function saveDate() {
     <DetailDialog v-if="opened" :title="opened.name" :category="groups[opened.kind].label"
       return-label="返回当天" @close="opened = undefined">
       <view class="stack">
-        <text>当地时刻 {{ opened.local.slice(0, 19).replace('T', ' ') }} · {{ birthTimezoneLabel(timezone) }}（UTC{{ opened.local.slice(-6) }}）</text>
+        <text>当地时刻 {{ opened.local.slice(0, 19).replace('T', ' ') }} · {{ birthTimezoneLabel(timezone) }}</text>
         <text>编辑说明 · {{ groups[opened.kind].meaning }}</text>
-        <text>UTC {{ opened.utc.slice(0, 19).replace('T', ' ') }}</text>
-        <text class="muted small">{{ opened.source.name }} · {{ opened.source.version }} · 显示计算时刻</text>
+        <text v-if="birthTimezoneLabel(timezone) !== '北京时间'">北京时间 {{ beijingStamp(opened.utc, true, true) }}</text>
+        <text class="muted small">{{ readingSource(opened.source.name) }}</text>
         <!-- #ifdef H5 -->
         <a class="link" :href="opened.source.reference || opened.source.url" target="_blank" rel="noopener noreferrer">查阅天文参考</a>
         <!-- #endif -->
@@ -490,8 +492,8 @@ function saveDate() {
 .calendar-month-heading .panel-head { grid-column:2; }
 .calendar-month-heading .month-step:first-child { justify-self:start; }
 .calendar-month-heading .month-step:nth-child(3) { justify-self:end; }
-.month-step { min-width: 44px; min-height: 44px; margin: 0; padding: 0; font-size: 24px; }
-.month-today { grid-column:1/-1; justify-self:end; display:flex; align-items:center; min-height:44px; padding:0 6px; white-space:nowrap; }
+.month-step { min-width: 44px; min-height: var(--control-height); margin: 0; padding: 0; font-size: 24px; }
+.month-today { grid-column:1/-1; justify-self:end; display:flex; align-items:center; min-height: var(--control-height); padding:0 6px; white-space:nowrap; }
 .astro-month-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
 .calendar-swipe { touch-action: pan-y pinch-zoom; }
 .weekday { color: var(--muted); text-align: center; }

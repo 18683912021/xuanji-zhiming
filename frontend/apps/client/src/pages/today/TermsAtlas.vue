@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { BEIJING_TIME_ZONE } from '../../shared/beijingTime'
+import { readingSource } from '../../shared/readingText'
+import { BEIJING_TIME_ZONE, timeZoneLabel } from '../../shared/beijingTime'
 import { seasonArtwork } from '../../shared/artwork'
 import { computed, ref, shallowRef, watch } from 'vue'
 import NavLink from '../../components/NavLink.vue'
@@ -85,7 +86,7 @@ function inspect(name: string) {
       <view v-if="error" class="actions"><text class="error">{{ error }}</text><button class="btn" @tap="retry++">重试节气时刻</button></view>
       <text v-if="!live" class="muted small">本机可浏览节气内容。具体时刻需连接历法服务。</text>
       <SelectField v-model="year" label="节气年份" :options="years" />
-      <text class="muted small">时刻按 {{ timezone }} 显示。</text>
+      <text class="muted small">时刻按 {{ timeZoneLabel(timezone) }} 显示。</text>
       <view class="chips" aria-label="按季节筛选">
         <button v-for="name in ['全部', '春', '夏', '秋', '冬'] as const" :key="name" class="chip"
           :class="{ selected: season === name }" :aria-pressed="season === name" @tap="season = name">{{ name }}</button>
@@ -106,8 +107,8 @@ function inspect(name: string) {
       <view class="stack">
         <text>{{ current[1] }}</text>
         <template v-if="index.get(current[0])">
-          <text class="gold">{{ index.get(current[0])!.local.slice(0, 16).replace('T', ' ') }} · {{ timezone }}</text>
-          <text class="muted small">{{ index.get(current[0])!.source.name }} · {{ index.get(current[0])!.source.version }}</text>
+          <text class="gold">{{ index.get(current[0])!.local.slice(0, 16).replace('T', ' ') }} · {{ timeZoneLabel(timezone) }}</text>
+          <text class="muted small">{{ readingSource(index.get(current[0])!.source.name) }}</text>
           <NavLink class="btn" :to="toEvent(index.get(current[0])!)"
             @tap="inspecting = false" @click="inspecting = false">看当天</NavLink>
         </template>

@@ -14,7 +14,7 @@ SOURCE = {
     "name": "lunar-python",
     "version": LUNAR_VERSION,
     "url": "https://github.com/6tail/lunar-python",
-    "basis": "采用 UTC+08:00 公历自然日。日宜忌使用历法库的日级节月口径（sect=1）。",
+    "basis": "按北京时间查当天的宜忌。遇到节气交接，按交节当天划分月份。",
     "rule_version": f"lunar-python-{LUNAR_VERSION}-day-sect1",
     "timezone": "UTC+08:00",
 }

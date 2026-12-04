@@ -130,10 +130,10 @@ if (props.query.tab === 'sky' || props.query.tab === 'transit') chooseTab(props.
 
 <template>
   <view class="content-width western-workspace" :class="{ 'natal-first': active === 'natal' && (profile || sample || archivedNatal) }">
-    <view class="panel stack western-navigation">
+    <view class="panel western-navigation">
       <BirthProfilePicker ref="picker" v-if="savedProfiles.length && !archivedNatal && !archivedTransit"
         :items="savedProfiles" :model-value="profile?.id || ''" clearable empty-label="公开示例 · 伦敦"
-        :show-manage="false" allow-add compact @add="editProfile()" @update:model-value="chooseProfile" />
+        :show-manage="false" allow-add name-only @add="editProfile()" @update:model-value="chooseProfile" />
       <text v-else-if="sample" class="gold small">公开本命例盘</text>
       <text v-else-if="archivedNatal || archivedTransit" class="gold small">历史星盘快照</text>
       <text v-else-if="checking" class="muted small" role="status">正在读取档案…</text>
@@ -142,7 +142,7 @@ if (props.query.tab === 'sky' || props.query.tab === 'transit') chooseTab(props.
       </view>
       <text v-else-if="selected && !profile" class="notice small">原档案无法读取。请选择当前账号的档案。</text>
       <view class="western-tabs" role="tablist" aria-label="西洋星盘盘型">
-        <button v-for="item in tabs" :key="item.id" class="chip" role="tab" tabindex="0"
+        <button v-for="item in tabs" :key="item.id" class="chip compact-chip" role="tab" tabindex="0"
           :aria-selected="active === item.id" :class="{ selected: active === item.id }"
           @tap="chooseTab(item.id)" @keydown="onTabKey($event, item.id)">{{ item.label }}</button>
       </view>
@@ -171,17 +171,24 @@ if (props.query.tab === 'sky' || props.query.tab === 'transit') chooseTab(props.
 
 <style scoped>
 .western-workspace { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 14px; }
-.western-navigation { border-color: #c8a36e71; background: #261a32; }
-.western-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
-@media (min-width: 768px) { .western-navigation { grid-template-columns: minmax(185px, .42fr) minmax(0, 1fr); align-items: center; } }
-.western-tabs .chip { margin: 0; min-height: 43px; }
+.western-navigation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  align-self: stretch;
+  gap: 6px 10px;
+  padding: 8px 12px;
+  border-color: #c8a36e71;
+  background: #261a32;
+}
+.western-tabs { display: grid; flex: 1 1 190px; min-width: 0; grid-template-columns: minmax(0, 1fr) minmax(max-content, 1fr) minmax(0, 1fr); gap: 6px; }
 .western-content { min-width: 0; }
 .western-tools { padding-inline: 8px; }
 @media (max-width: 1000px) {
   .western-workspace { grid-template-columns: minmax(0, 1fr); gap: 10px; }
-  .western-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width:767px) {
+  .western-navigation { padding: 6px 8px; }
   .western-workspace.natal-first { display:flex; flex-direction:column; }
   .natal-first .western-content { order:-1; }
 }

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { LunarUtil } from 'lunar-typescript'
 import { baziClockConvention, baziElements, pillarKeys, type BaziReading } from './bazi'
 
 const props = defineProps<{ reading: BaziReading; compact?: boolean; summary?: boolean; pillar?: number }>()
@@ -41,6 +42,10 @@ const partialNote = computed(() => props.reading.timePrecision === 'minute'
   : '已列出可确定的柱。点开待定项可查看原因。')
 const showBasis = ref(false)
 const highContrast = ref(false)
+const dayMasterLabel = computed(() => {
+  const stem = props.reading.dayMaster
+  return stem ? stem + (LunarUtil.WU_XING_GAN[stem] || '') : '待定'
+})
 const tones = ['#a6c1a3', '#e0a29c', '#d9af90', '#ebca86', '#aab8e4']
 </script>
 
@@ -54,10 +59,10 @@ const tones = ['#a6c1a3', '#e0a29c', '#d9af90', '#ebca86', '#aab8e4']
         <text v-if="birthInfo" class="summary-label">{{ birthInfo }}</text>
       </view>
       <view class="master-mark">
-        <text>日主</text><text class="master-stem">{{ reading.dayMaster || '待定' }}</text>
+        <text>日主</text><text class="master-stem">{{ dayMasterLabel }}</text>
       </view>
-      <button class="contrast-toggle" :aria-pressed="highContrast" @tap="highContrast = !highContrast">
-        {{ highContrast ? '高对比 · 已开启' : '高对比' }}
+      <button class="chip contrast-toggle" :class="{ selected: highContrast }" aria-label="高对比度" :aria-pressed="highContrast" @tap="highContrast = !highContrast">
+        {{ highContrast ? '关闭高对比度' : '开启高对比度' }}
       </button>
     </view>
 
@@ -121,7 +126,7 @@ const tones = ['#a6c1a3', '#e0a29c', '#d9af90', '#ebca86', '#aab8e4']
         </text>
         <text v-else-if="!compact && reading.solarTime">待补出生时刻 · 经度 {{ reading.longitude }}°</text>
         <view v-if="reading.terms?.length === 2" class="terms">
-          <text>定月区间 · UTC+08:00</text>
+          <text>确定月柱的节气时段 · 北京时间</text>
           <text>{{ reading.terms[0]?.name }} {{ reading.terms[0]?.time }}</text>
           <text>至 {{ reading.terms[1]?.name }} {{ reading.terms[1]?.time }}</text>
         </view>
@@ -135,8 +140,7 @@ const tones = ['#a6c1a3', '#e0a29c', '#d9af90', '#ebca86', '#aab8e4']
 <style scoped>
 .bazi-board { display: grid; gap: 16px; }
 .board-summary, .elements-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
-.contrast-toggle { min-height: 44px; padding: 4px 9px; margin: 0; font-size: .85em; color: var(--mist); border: 1px solid var(--gilt-edge); border-radius: 7px; }
-.high-contrast .contrast-toggle { border-color: currentColor; color: var(--text); }
+.contrast-toggle { min-height: var(--control-height); white-space: nowrap; }
 .high-contrast .pillar, .high-contrast .element { color: var(--text); background: var(--reading-contrast); }
 .high-contrast .element { padding: 3px; }
 .high-contrast .pillar-label, .high-contrast .pillar-ganzhi, .high-contrast .pillar-elements, .high-contrast .board-note { color: var(--text); text-shadow: none; }
@@ -152,6 +156,7 @@ const tones = ['#a6c1a3', '#e0a29c', '#d9af90', '#ebca86', '#aab8e4']
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
+  min-height: 44px;
   padding: 3px 9px;
   border: 1px solid #d6b66c5e;
   border-radius: 7px;
@@ -160,7 +165,7 @@ const tones = ['#a6c1a3', '#e0a29c', '#d9af90', '#ebca86', '#aab8e4']
   background: #38233d58;
   box-shadow: inset 0 1px #e9ce911f;
 }
-.master-stem { font: 600 23px/1.4 var(--serif); }
+.master-stem { font: 600 18px/1.4 var(--sans); }
 .pillars, .detail-grid, .element-grid { display: grid; gap: 8px; align-items: stretch; }
 .pillars { grid-template-columns: repeat(4, minmax(60px, 1fr)); overflow-x: auto; }
 .pillar {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { timeZoneLabel, beijingStamp } from '../../shared/beijingTime'
 import FortuneDateRail from '../../features/calendar/FortuneDateRail.vue'
 import FortuneIndex from '../../features/calendar/FortuneIndex.vue'
 
@@ -254,7 +255,7 @@ function dayWithEvent(value: PeriodEvent) {
         <view class="stack">
           <text class="gold small">西洋个人行运<text v-if="result?.subject.kind === 'sample'"> · 公开示例</text><text v-if="archive"> · 历史快照</text></text>
           <text class="panel-head">{{ result?.subject.name || profile?.name || title }}</text>
-          <text v-if="result" class="muted small">{{ dateRange(result.start, result.end) }} · {{ result.timezone }}</text>
+          <text v-if="result" class="muted small">{{ dateRange(result.start, result.end) }} · {{ timeZoneLabel(result.timezone) }}</text>
         </view>
       </view>
       <text v-if="pending" class="muted" role="status">正在读取所选周期…</text>
@@ -271,7 +272,7 @@ function dayWithEvent(value: PeriodEvent) {
       </view>
       <template v-if="result">
         <text v-if="archive && savedDate" class="muted small">保存于 {{ displayDate(savedDate) }}</text>
-        <text class="period-theme">{{ result.theme }}</text>
+        <text class="period-theme content-title">{{ result.theme }}</text>
         <text>{{ result.action }}</text>
         <InterpretationPanel v-if="guide" :document="guide" button-only label="深入读本期的个人行运" />
         <button v-if="lead" class="period-event" @tap="event = lead">
@@ -320,9 +321,8 @@ function dayWithEvent(value: PeriodEvent) {
         <button class="link" :aria-expanded="detailOpen" @tap="detailOpen = !detailOpen">{{ detailOpen ? '收起计算口径' : '查看计算口径' }}</button>
         <view v-if="detailOpen" class="stack muted small">
           <text>{{ result.scope }}</text>
-          <text>本命时区 {{ result.natal.timezone }} · {{ result.natal.zodiac === 'sidereal' ? '恒星黄道' : '回归黄道' }}</text>
-          <text>分析 UTC 区间 {{ result.utc_start }} 至 {{ result.utc_end }}（结束点另计）</text>
-          <text>星历 {{ result.ephemeris_version }} · 主题规则 {{ result.version }}</text>
+          <text>本命时区 {{ timeZoneLabel(result.natal.timezone) }} · {{ result.natal.zodiac === 'sidereal' ? '恒星黄道' : '回归黄道' }}</text>
+          <text>这次分析覆盖的时段（北京时间） · {{ beijingStamp(result.utc_start, true, true) }} 至 {{ beijingStamp(result.utc_end, true, true) }}，结束时刻计入下一期。</text>
         </view>
       </template>
     </view>
@@ -364,8 +364,8 @@ function dayWithEvent(value: PeriodEvent) {
   </view>
   <DetailDialog v-if="event && result" :title="periodEventTitle(event)" :category="result.subject.kind === 'sample' ? '公开示例 · 行运相位依据' : '行运相位依据'" return-label="返回本期行运" @close="event = undefined">
     <view class="stack">
-      <text class="gold">精确 {{ eventLocal(event.local) }} · {{ result.timezone }}</text>
-      <text>UTC {{ event.exact_at }}</text>
+      <text class="gold">精确 {{ eventLocal(event.local) }} · {{ timeZoneLabel(result.timezone) }}</text>
+      <text>北京时间 {{ beijingStamp(event.exact_at, true, true) }}</text>
       <text>标准角 {{ event.angle }}° · 实测角距 {{ event.separation.toFixed(6) }}° · 偏差 {{ event.orb.toFixed(6) }}°</text>
       <text>行运体黄经 {{ event.transit_longitude.toFixed(6) }}° · {{ event.retrograde ? '逆行' : '顺行' }}</text>
       <text>本命体黄经 {{ result.natal.planets.find(body => body.id === event?.second)?.longitude?.toFixed(6) }}°</text>
@@ -374,7 +374,6 @@ function dayWithEvent(value: PeriodEvent) {
         {{ markLabels[mark.kind] }} {{ eventLocal(mark.local) }}
       </text>
       <text v-if="event.day_marks?.length && !event.day_marks.some(item => item.kind === 'ended')" class="muted small">到当地日结束仍在容许度内。</text>
-      <text class="muted small">星历 {{ result.ephemeris_version }} · 规则 {{ result.version }}</text>
       <button class="link" @tap="event = undefined; natalOpen = true">查看来源本命盘 · {{ result.subject.name }}</button>
       <NavLink v-if="!archive" class="btn" :to="dayWithEvent(event)" @tap="event = undefined">在当天查看同一相位</NavLink>
     </view>

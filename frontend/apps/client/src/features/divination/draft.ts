@@ -16,6 +16,8 @@ export const divinationDrafts = accountStore<Partial<Record<DivinationKind, {
 export const tarotDraft = accountStore<{
   drawId: string; restartKey?: string; preset?: 'tarot-topic'; spread: string; topic: string; question: string; choices?: [string, string]; started?: boolean
   situation?: Situation
+  questionVersion?: 2
+  questionApproval?: string
   criterion?: string
   localDeck?: Pick<DrawnCard, 'index' | 'reversed'>[]
   localResultId?: string
