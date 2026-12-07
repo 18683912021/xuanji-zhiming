@@ -1,7 +1,7 @@
 import lightCopy from '../../../../../../backend/app/readings/light_deep.json'
 import { bookCatalog, diceFaces } from './lightDraw'
 import focusCopy from '../../../../../../backend/app/readings/liuyao_deep.json'
-import { isMoving, yaoLabels, yaoNames } from './liuyao'
+import { hexagram, isMoving, yaoLabels, yaoNames } from './liuyao'
 import { accountStore, api, ApiError, identity } from '../../shared/api'
 import type { Reading } from './records'
 import type { ReportSection } from '../ai/state'
@@ -108,10 +108,11 @@ function liuyaoParts(doc: Interpretation, r: Reading) {
   const moving = lines.map((v,i) => isMoving(v) ? i : -1).filter(i => i >= 0)
   const refs = lines.map((v,i) => addFact(doc, '/lines/' + i, yaoNames[i]!, v + ' · ' + yaoLabels[v],
     '由初到上记录。6 与 9 翻转阴阳。', '保存的爻值', source))
-  const copy = (focusCopy as Record<string,string[]>)[focus?.topic || r.castContext?.topic || 'general'] || focusCopy.general
-  doc.summary = copy[0]!; doc.action = copy[1]!
-  doc.scope = [focus?.label, chart?.hexagram || '按保存六值回读'].filter(Boolean).join(' · ')
-  doc.content_version = 'deep-2'
+  const copy = (focusCopy as Record<string, string[] | undefined>)[focus?.topic || r.castContext?.topic || '']
+  const base = chart?.hexagram || hexagram(lines)
+  const movingNames = moving.map(i => yaoNames[i]).join('、')
+  doc.scope = [focus?.label, base].filter(Boolean).join(' · ')
+  doc.content_version = 'deep-3'
   const field = focus?.kin ? 'kin' : 'role'
   const names: string[] = []
   const candidates = [...new Set(positions)].flatMap(n => {
@@ -124,18 +125,25 @@ function liuyaoParts(doc: Interpretation, r: Reading) {
       line.name + (field === 'kin' ? '六亲' : '所处位置'), value, focus?.reason, field === 'kin' ? '传统取用' : '世应', source)]
   })
   const category = focus ? [addFact(doc, prefix + '/focus/topic', '所问事项', focus.label, focus.reason, '传统取用', source)] : []
+  doc.summary = names.length ? '本次起得' + base + '，先看' + names.join('、') + '与所问事项的关系。'
+    : focus?.kin ? base + '里未找到与本次所问对应的' + focus.kin + '爻。'
+    : '本次起得' + base + '，' + (movingNames ? movingNames + '动。' : '六爻均静。')
+  doc.action = names.length && copy ? copy.join('')
+    : names.length ? '用' + names.join('和') + '作为两个观察位置。先说清自己已确认的一项条件，再问对方是否同意这一点。'
+    : movingNames ? '先核对' + movingNames + '在记录里的原值和变化，再考虑把哪一项现实条件重新确认一遍。'
+    : '先核对保存的六爻记录，确认由初爻到上爻的顺序。'
   const notice = names.length && focus?.kin
     ? names.join('、') + '同属' + focus.kin + '，均列作观察候选。'
     : names.length ? '先看本卦的' + names.join('和') + '。把手里能确认的事实与需要进一步核实的条件分开记录。'
     : focus?.kin ? '本卦没有这类明现候选。' : '这份记录能还原六个爻值及其动静，缺少可核对的世应位置。'
   addPart(doc, 'focus', '这件事主要看哪里', doc.summary, notice, '', candidates.length ? [...category, ...candidates] : [...category, ...refs])
   const roles = (analysis?.base.lines || []).flatMap((l,i) => l.role ? [addFact(doc, prefix + '/base/lines/' + i + '/role', l.name + '所处位置', l.role, '世应区分两个观察位置。', '世应', source)] : [])
-  const change = moving.length ? moving.map(i => yaoNames[i]).join('、') + '动' + (chart?.changedHexagram ? '，之' + chart.changedHexagram : '') + '。' : '这次是静卦，六个位置保持原阴阳。'
-  addPart(doc, 'change', '发生变化的部分', change, moving.length > 1 ? '多项变化分别记录，再核对各自条件。' : '', '', [...(moving.length ? moving.map(i=>refs[i]!) : refs), ...roles])
+  const change = movingNames ? movingNames + '动' + (chart?.changedHexagram ? '，之' + chart.changedHexagram : '') + '。' : '这次是静卦，六个位置保持原阴阳。'
+  addPart(doc, 'change', '发生变化的部分', change, '', '', [...(moving.length ? moving.map(i=>refs[i]!) : refs), ...roles])
   if (!analysis?.time?.day_pillar) doc.notice = '没有完整日月数据，只读已保存的爻值与变化。'
   const time = r.castContext
   const contextRefs = time ? Object.entries(time).filter(([,v])=>v).map(([k,v])=>addFact(doc,'/castContext/'+k,({topic:'所问事项',at:'起卦时刻',zone:'所选时区'} as Record<string,string>)[k]!, v!)) : []
-  addPart(doc, 'verify', '现在能核实什么', doc.action, '把已经确认的一项与仍需核实的一项各写在一行。', '', [...(candidates.length ? candidates : refs), ...roles, ...contextRefs])
+  addPart(doc, 'verify', '现在能核实什么', doc.action, '', '', [...(candidates.length ? candidates : refs), ...roles, ...contextRefs])
 }
 
 function lightParts(doc: Interpretation, r: Reading) {
@@ -146,15 +154,15 @@ function lightParts(doc: Interpretation, r: Reading) {
     const id = r.book?.entryId
     const page = bookCatalog.entries.find(p=>p.id === id && p.text === r.summary)
     const notes = page && (lightCopy.book as Record<string,string[]>)[page.id]
-    doc.action = notes?.[1] || '写下这句话让你想到的一件可以亲手尝试的小事。'
+    doc.action = notes?.[1] || ''
     if (!page) doc.notice = '这页保留了原句，条目或版本无法完整核对。'
-    addPart(doc,'question','读完再问自己一句',notes?.[0] || '这句话让你想起哪件具体的事？','',doc.action,[
+    addPart(doc,'question', notes ? '读完再问自己一句' : '保存的原句', notes?.[0] || r.summary,'',doc.action,[
       ...fact('/answer','/summary','保存的原句',r.summary), ...fact('/entry_id','/book/entryId','条目编号',id),
       ...fact('/content_version','/book/contentVersion','短句版本',r.book?.contentVersion)])
   } else if (r.kind === 'oracle' && r.oracle) {
     const o = r.oracle
     doc.summary = o.reading || o.verse
-    doc.action = o.reflection ? '写下自己的回答：' + o.reflection : '选一句与你处境相符的签文，写下一项能核实的观察。'
+    doc.action = o.reflection ? '写下自己的回答：' + o.reflection : ''
     const refs = [...fact('/id','/oracle/id','签号',o.id), ...fact('/verse','/oracle/verse','本签原文',o.verse),
       ...fact('/reading','/oracle/reading','白话释义',o.reading), ...fact('/topic_label','/oracle/topic_label','主题',o.topic_label)]
     addPart(doc,'verse','把签文放回这件事',doc.summary,o.verse,doc.action,refs)
@@ -195,7 +203,7 @@ function lightParts(doc: Interpretation, r: Reading) {
 
 export function localInterpretation(r: Reading, example = false) {
   const doc = documentFor(r.id, example ? 'example' : r.online ? 'owner' : 'local', r.version,
-    example ? '公开示例' : r.online ? '本次保存的结果' : '本机保存的结果', r.summary, '选一条与问题有关的记录，写下今天能够核实的细节。')
+    example ? '公开示例' : r.online ? '本次保存的结果' : '本机保存的结果', r.summary, '')
   doc.context = r.situation || {}
   if (r.snapshot) {
     doc.snapshot_version = r.snapshot.schema_version
@@ -212,13 +220,17 @@ export function localInterpretation(r: Reading, example = false) {
     if (!refs.length && r.summary) refs.push(addFact(doc, '/summary', '保存的摘要', r.summary))
     doc.notice = '按当时留下的字段回读。缺少来源的部分可在原结果中核对。'
   }
-  addPart(doc, 'saved', '当时留下了什么', doc.summary, '', doc.action, refs.slice(0, 6))
+  if (!refs.length) doc.notice = '这条记录缺少可核对的原始字段。'
+  else {
+    doc.summary ||= doc.facts.find(fact => fact.id === refs[0])?.value || ''
+    addPart(doc, 'saved', '当时保留的结果', doc.summary, '', '', refs.slice(0, 6))
+  }
   return doc
 }
 
 export function reportInterpretation(id: string, sections: ReportSection[], version: string, action: string, example = false) {
   const doc = documentFor(id, example ? 'example' : 'report', version, example ? '公开报告示例' : '本人这份报告',
-    sections[0]?.content || '这份报告保留了当时的章节。', action || '从下面一条章节依据出发，记下和自己处境相符的一点。')
+    sections[0]?.content || '', action)
   for (const [index, part] of sections.entries()) {
     if (doc.sections.length === 3) break
     const refs = (part.evidence || []).map((f, i) => addFact(doc, f.path || '/sections/' + index + '/evidence/' + i,

@@ -281,7 +281,8 @@ type WireResult =
   | { kind: 'astro-transit'; result: TransitResult }
   | { kind: 'astro-period'; result: PersonalPeriod }
   | { kind: 'astro-daily'; result: DailyEventSnapshot | DailyOverviewSnapshot }
-  | { kind: 'guide'; result: { subject: string; title: string; summary: string; facts: { label: string; value: string }[] } }
+  | { kind: 'guide'; result: { subject: string; title: string; summary: string; facts: { label: string; value: string }[];
+        reference?: { sign: string; period: string; day: string; start_date: string; timezone: string; revision?: number | null; content_revision?: number | null } } }
   | { kind: 'ziwei'; result: ZiweiResult }
   | { kind: 'match-astro'; result: SynastryResult }
   | { kind: 'dice'; result: { planet_index: number; planet: string; sign: string; sign_name: string; house: number; mapping_version?: string; faces?: DiceFace[] } }
@@ -451,11 +452,18 @@ function project(value: ApiReading): Reading {
         sections: [{ title: '取样日期与时区', content: value.result.day + ' · ' + value.result.timezone }],
         source: destination('today', 'personal', { date: value.result.day, timezone: value.result.timezone }),
       }
-    case 'guide':
+    case 'guide': {
+      const reference = value.result.reference
+      const fortuneSource = destination('today', 'fortune', reference ? {
+        sign: reference.sign, period: reference.period, timezone: reference.timezone,
+        date: reference.revision || reference.content_revision ? reference.start_date : reference.day,
+        revision: reference.revision?.toString(), contentRevision: reference.content_revision?.toString(),
+      } : {})
       return { ...common, title: value.result.title, summary: value.result.summary,
         sections: value.result.facts.map(fact => ({ title: fact.label, content: fact.value })),
         source: value.result.subject === 'mansion' ? destination('charts', 'mansion') : value.result.subject === 'zodiac-pair'
-          ? destination('explore', 'compatibility') : destination('today', 'fortune') }
+          ? destination('explore', 'compatibility') : fortuneSource }
+    }
     case 'astro-period':
       return {
         ...common, title: '西洋个人行运', summary: value.result.summary,

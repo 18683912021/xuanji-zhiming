@@ -68,7 +68,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <AppShell section="today" :pinned-actions="view === 'fortune'" :entering="entering" :title="periodView ? '个人行运' : titles[view]" :detail="view !== 'index'"
+  <AppShell section="today" :entering="entering" :title="periodView ? '个人行运' : titles[view]" :detail="view !== 'index'"
     :back-to="parentTarget" :back-label="backLabel">
     <view class="content-width stack">
       <TodayOverview v-if="view === 'index'" />

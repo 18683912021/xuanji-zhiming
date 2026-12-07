@@ -1,3 +1,4 @@
+import { computed, onUnmounted, ref, type Ref } from 'vue'
 import { destination, go, toast, type Query } from '../../shared/navigation'
 import { makeId } from '../../shared/storage'
 import { refreshConversations } from '../ai/remote'
@@ -19,6 +20,33 @@ import { apiMessage, identity, live } from '../../shared/api'
 export const minPasswordLength = 8
 export const usernamePattern = /^[a-z][a-z0-9_]{2,23}$/i
 export const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+export function useCodeCooldown(email: Readonly<Ref<string>>) {
+  const now = ref(Date.now())
+  const cooldowns = ref<Record<string, number>>({})
+  const countdown = computed(() => Math.max(0, Math.ceil(((cooldowns.value[email.value] || 0) - now.value) / 1000)))
+  let timer: ReturnType<typeof setInterval> | undefined
+  let disposed = false
+
+  function stopTimer() {
+    clearInterval(timer)
+    timer = undefined
+  }
+  function startCooldown(address: string, seconds: number) {
+    if (disposed) return
+    now.value = Date.now()
+    cooldowns.value[address] = now.value + seconds * 1000
+    timer ||= setInterval(() => {
+      now.value = Date.now()
+      if (Object.values(cooldowns.value).every(until => until <= now.value)) stopTimer()
+    }, 500)
+  }
+  onUnmounted(() => {
+    disposed = true
+    stopTimer()
+  })
+  return { countdown, startCooldown }
+}
 
 type ResumeDraft = { kind: 'save-reading' } | { kind: 'note'; text: string }
   | { kind: 'journal'; title: string; text: string; date: string }

@@ -1,7 +1,7 @@
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api, identity, live, restoreIdentity } from '../../shared/api'
 import { birthInput } from '../account/birth'
-import { refreshBirthProfiles, savedProfiles } from '../account/state'
+import { defaultProfile, profiles, refreshBirthProfiles } from '../account/state'
 
 export function useProfileSun(enabled: boolean) {
   const sign = ref(''), checking = ref(enabled && live), hasProfile = ref(false), issue = ref('')
@@ -17,9 +17,12 @@ export function useProfileSun(enabled: boolean) {
       if (stamp !== revision || !identity.value || identity.value.is_guest) return
       await refreshBirthProfiles()
       if (stamp !== revision) return
-      const profile = savedProfiles.value[0]
-      if (!profile) return
-      hasProfile.value = true
+      const profile = defaultProfile.value
+      hasProfile.value = profiles.state.value.length !== 0
+      if (!profile) {
+        if (hasProfile.value) issue.value = '请设置默认档案，或直接选择想看的星座。'
+        return
+      }
       const lunar = profile.lunarBirth
       const birth = birthInput(lunar?.date || profile.date, profile.time, profile.timezone,
         lunar ? 'lunar' : 'solar', !!lunar?.leap, profile.occurrence)
@@ -33,6 +36,6 @@ export function useProfileSun(enabled: boolean) {
   }
   onMounted(load)
   onBeforeUnmount(() => revision++)
-  watch(() => identity.value?.id, (next, previous) => { if (previous && next !== previous) void load() })
+  watch(() => identity.value?.id, () => { void load() })
   return { sign, checking, hasProfile, issue }
 }

@@ -49,15 +49,7 @@ const member = computed(() => !live || (!!identity.value && !identity.value.is_g
 const personalTarget = computed(() => destination('today', 'personal', {
   date: date.value, timezone: analysisZone.value, id: defaultProfile.value?.id, from: 'home',
 }))
-const fortuneTarget = computed(() => {
-  const signId = shownSign.value?.id
-  const edition = publicMode.value && fortune.value?.sign === signId ? fortune.value : undefined
-  return destination('today', 'fortune', {
-    sign: signId, date: date.value, timezone: analysisZone.value, from: 'home',
-    revision: edition?.revision ? String(edition.revision) : undefined,
-    contentRevision: edition?.content_revision ? String(edition.content_revision) : undefined,
-  })
-})
+const fortuneTarget = computed(() => destination('today', 'fortune', { sign: shownSign.value?.id, from: 'home' }))
 const calendarTarget = computed(() => destination('today', 'calendar', { date: date.value, timezone: analysisZone.value, from: 'home' }))
 const natalTarget = computed(() => destination('charts', 'astro', { id: savedProfiles.value[0]?.id, from: 'home' }))
 const { action: dailyAction } = useDailyTarot()
@@ -223,13 +215,11 @@ onShow(async () => {
               </template>
               <template v-else>
                 <text v-if="fortuneLoading || !publicSign" class="muted" role="status">正在读取今日指引…</text>
-                <template v-else>
-                  <text class="block today-result">{{ fortune?.action || fortune?.summary || publicSign.prompt }}</text>
-                  <text v-if="fortune?.availability === 'published'" class="block muted small">{{ manual ? '' : '随机星座 · ' }}按太阳星座解读</text>
-                  <text v-else class="block muted small">
-                    {{ manual ? '' : '随机星座 · ' }}{{ fortuneFailed ? '今日运势暂时打不开 · 先看星座日常建议' : live ? '今日运势暂未更新 · 先看星座日常建议' : '来自星座图鉴的日常建议' }}
-                  </text>
+                <template v-else-if="fortune && fortune.availability !== 'missing' && fortune.summary">
+                  <text class="block today-result">{{ fortune.action || fortune.summary }}</text>
+                  <text class="block muted small">{{ manual ? '' : '随机星座 · ' }}太阳星座 · 娱乐参考</text>
                 </template>
+                <text v-else class="muted" role="status">{{ live ? '暂时无法读取今日运势。' : '连接星历服务后可查看今日运势。' }}</text>
               </template>
               <button v-if="!resolvingProfile && (personal ? personalIssue : fortuneFailed)" class="link today-retry" @tap="personal ? retryPersonal() : retryFortune()">重试读取</button>
             </view>

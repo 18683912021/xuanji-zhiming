@@ -44,7 +44,7 @@ docker compose --profile legacy-postgres stop db
 
 | 模块 | 接口和行为 |
 | --- | --- |
-| 账号与会话 | `/auth/status` 返回当前支持的登录方式。`/auth/register` 使用用户名与密码，`/auth/login` 接收用户名或邮箱及密码，`/auth/credentials` 设置跨端账号或更新密码。可通过 `/auth/email/code` 和 `/auth/email/bind` 绑定邮箱，或通过 `/auth/send-code` 和 `/auth/reset-password` 找回密码。小程序支持 `/auth/wechat` 和 `/auth/wechat/bind`。Web 使用 HttpOnly Cookie，小程序使用独立的 Bearer 会话。 |
+| 账号与会话 | `/auth/status` 返回当前支持的登录方式。`/auth/register` 使用用户名与密码，`/auth/login` 接收用户名或邮箱及密码，`/auth/credentials` 设置或更新密码。`/auth/email/code` 和 `/auth/email/bind` 用于绑定邮箱，`/auth/email/login/code` 和 `/auth/email/login` 用于网页验证码登录，`/auth/send-code` 和 `/auth/reset-password` 用于找回密码。小程序使用 `/auth/wechat` 和 `/auth/wechat/bind` 登录或绑定微信。Web 使用 HttpOnly Cookie，小程序使用独立的 Bearer 会话。 |
 | 出生档案与日记 | `/me/profiles` 支持新增、查看、编辑和删除。 `/me/journal` 按日期保存与回看，可绑定本人体验结果。 |
 | 排盘与占卜 | `POST /readings/bazi` 支持公历、农历闰月、时区和未知时辰。 `/readings/tarot` 提供 78 张牌和五套牌阵， `/readings/daily-tarot` 按账号与选定时区的当地日期保留一张。 `/readings/oracle` 抽原创签文， `/readings/liuyao` 支持三钱模拟与手动录入。 |
 | 体验记录 | 执行普通体验时带 `Idempotency-Key`。同一账号、功能及键返回同一次结果，键复用到不同输入返回 409。记录保存输入或档案快照及规则版本，可查、保存、写笔记、删除。 |
@@ -52,12 +52,12 @@ docker compose --profile legacy-postgres stop db
 | 轻占卜与梦境 | `/readings/dice`、`/readings/book`、`/readings/dream` 保存对应结果，梦境可以绑定解梦助手。 |
 | 分享与基础报告 | `/shares` 生成七天有效的可撤回摘要，`/reports` 按体验快照生成八字、本命盘或回顾报告。 |
 | 体验权益 | `/me/benefits` 返回免费额度、试用期、星币及活动状态，`/me/benefits/usage` 和 `/me/benefits/stars` 可查看按账号归属的流水。每日额度和签到在北京时间 00:00 刷新。 |
-| 图鉴、运势、历法 | `/zodiac`、`/zodiac/{sign}`、`/fortune/{sign}`、`/calendar/day`。运势当前使用基础编辑内容，接口用 `content_kind` 标明。 |
+| 图鉴、运势、历法 | `/zodiac`、`/zodiac/{sign}`、`/fortune/{sign}`、`/calendar/day`。运势接口用 `content_kind` 标明周期编辑稿或星历参考。 |
 | AI 对话 | `/ai/roles`、`/ai/conversations`、`/ai/conversations/{id}/turns`。每个新会话独立保存，读取历史无需模型。发送使用 POST SSE 返回状态和校验后的结果。 |
 
 八字采用当地钟表时间和北京时间节气瞬间，默认在当地午夜分日，也可按 23 时换日。日柱和时干共用同一换日规则。未知时辰时省略时柱，跨节气时保留能够确定的柱。历法输入支持 1901–2099 年，月相依据当地中午的日月黄经差划分八个阶段。 [lunar-python 四柱参考样本](https://github.com/6tail/lunar-python/blob/master/test/EightCharTest.py) · [美国海军天文台月相说明](https://aa.usno.navy.mil/faq/moon_phases)
 
-邮箱验证码配置见 `.env.example`。配置 SMTP 和 `AUTH_CODE_SECRET` 后可绑定邮箱或找回密码，验证码 5 分钟失效，30 秒可重发。绑定邮箱需要邮箱验证码，以及当前密码或小程序内对同一微信账号的重新授权。在后端环境中配置与小程序构建一致的 `WECHAT_APP_ID` 和对应的 `WECHAT_APP_SECRET` 后启用小程序授权，后端按 AppID 和 OpenID 识别账号。微信用户在小程序重新验证微信身份后，即可为同一账号设置用户名和密码。邮箱为选填，旧邮箱账号仍可用原密码登录。重设密码会撤销旧会话。 [uni.login](https://uniapp.dcloud.net.cn/api/plugins/login.html)
+邮箱验证码配置见 `.env.example`。配置 SMTP 和 `AUTH_CODE_SECRET` 后可绑定邮箱、用邮箱验证码登录或找回密码。验证码 5 分钟失效，30 秒可重发，各用途独立。绑定邮箱需要邮箱验证码，以及当前密码或小程序内对同一微信账号的重新验证。在后端环境中配置与小程序构建一致的 `WECHAT_APP_ID` 和对应的 `WECHAT_APP_SECRET` 后启用自动微信登录，后端按 AppID 和 OpenID 识别账号，并为新账号分配用户名。用户可按需绑定邮箱，再用邮箱验证码登录同一个账号，既有账号密码登录继续可用。重设密码会撤销旧会话。 [uni.login](https://uniapp.dcloud.net.cn/api/plugins/login.html)
 
 新密码至少 8 个字符。本地开发可在 `.env` 设置 `DEVELOPMENT_ADMIN_PASSWORD` 来预置 `admin`。数据库保存初始密码的哈希，重启会保留已设置的密码。该账号仅在开发模式且密码配置有效时启用。
 
@@ -65,7 +65,7 @@ docker compose --profile legacy-postgres stop db
 
 西洋排盘的城市目录取自 GeoNames `cities15000`，本项目保留 80 个城市的名称、标识、经纬度及 IANA 时区，目录版本为 `geonames-cities15000-2026-11-30`。原始数据采用 CC BY 4.0 许可。 [GeoNames 数据说明](https://www.geonames.org/export/)
 
-星座运势从 [`fortune_editorial.json`](app/readings/fortune_editorial.json) 读取已发布稿件。日运按公历日期维护，周运从周一开始，月运、年运从相应公历周期的首日开始。更正已发布稿件时添加新版次并保留旧稿，收藏仍可按原版次回看。周期暂无稿件时会返回带来源的常驻图鉴。
+星座运势使用 [`fortune_editorial.json`](app/readings/fortune_editorial.json) 的当期稿件和 [`solar_fortune.py`](app/readings/solar_fortune.py) 的星历参考。未发稿的周期按所选太阳星座、期间的代表日星位和编辑规则生成分项建议。周运从周一开始，月运和年运从公历周期的首日开始。长周期按当前日期标出进度和阶段建议。更正稿件保留旧版，收藏按原版次回看。新版深度解读提交所选周期的标识，由后端复核版本、阶段和对应栏目后保存依据。
 
 ## 3. 接入 AI 模型与知识库
 

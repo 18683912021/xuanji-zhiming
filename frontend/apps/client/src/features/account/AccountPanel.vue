@@ -669,10 +669,13 @@ async function saveAccount() {
           <template v-if="live && account.state.value">
             <view class="settings-row">
               <view class="settings-copy"><text>用户名</text><text class="muted small">{{ signedIdentity?.username || '未设置' }}</text></view>
-              <NavLink class="btn" :to="destination('security', 'credentials')">{{ signedIdentity?.username ? '更新密码' : '设置登录账号' }}</NavLink>
+              <NavLink v-if="canBindEmail" class="btn" :to="destination('security', 'credentials')">{{ !signedIdentity?.username ? '设置登录账号' : signedIdentity.password_set ? '更新密码' : '设置密码' }}</NavLink>
             </view>
             <view class="settings-row">
-              <view class="settings-copy"><text>邮箱</text><text class="muted small">{{ signedIdentity?.email || '未绑定' }}</text></view>
+              <view class="settings-copy">
+                <text>邮箱</text><text class="muted small">{{ signedIdentity?.email || '未绑定' }}</text>
+                <text v-if="canBindEmail && signedIdentity?.wechat_linked && !signedIdentity.email" class="muted small">绑定后可用邮箱验证码登录网页。</text>
+              </view>
               <NavLink v-if="canBindEmail" class="btn" :to="destination('security', 'email')">{{ signedIdentity?.email ? '更换邮箱' : '绑定邮箱' }}</NavLink>
             </view>
             <view class="settings-row">

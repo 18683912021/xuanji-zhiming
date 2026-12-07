@@ -39,6 +39,11 @@ let initialization: Promise<void> | undefined
 let guestRequest: Promise<Identity> | undefined
 let sessionRevision = 0
 let restoring = false
+// #ifdef MP-WEIXIN
+const wechatAutoSignInKey = 'xuanji:client:wechat-auto-sign-in-off'
+let wechatAutoSignInOff = readStorage(wechatAutoSignInKey, false)
+let wechatInvite: string | undefined
+// #endif
 
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string) {
@@ -290,17 +295,27 @@ export function restoreIdentity(refresh = false, strict = false) {
   if (!initialization) {
     const revision = sessionRevision
     restoring = true
-    initialization = api<Identity>('/auth/session')
+    let hasSession = true
+    // #ifdef MP-WEIXIN
+    hasSession = Boolean(readStorage(tokenKey, ''))
+    // #endif
+    initialization = (hasSession ? api<Identity>('/auth/session') : Promise.resolve(null))
       .then((user) => {
-        if (revision !== sessionRevision) return
+        if (!user || revision !== sessionRevision) return
         if (identity.value?.id !== user.id) sessionRevision++
         identity.value = user
+        // #ifdef MP-WEIXIN
+        if (!user.is_guest && !user.wechat_linked) setWechatAutoSignInOff(true)
+        // #endif
       })
       .catch((error) => {
         if (error instanceof ApiError && error.status === 401) return
         if (revision === sessionRevision) initialization = undefined
         throw error
       })
+      // #ifdef MP-WEIXIN
+      .then(restoreWechatIdentity)
+      // #endif
       .finally(() => { restoring = false })
   }
   return strict ? initialization : initialization.catch(() => undefined)
@@ -332,23 +347,43 @@ export async function authenticate(
       carry_reading_id: mode !== 'register' && identity.value?.is_guest ? carryReading : undefined,
     },
   })
+  // #ifdef MP-WEIXIN
+  setWechatAutoSignInOff(!result.account.wechat_linked)
+  // #endif
   setIdentity(result)
   return result
 }
 
-export type EmailPurpose = 'bind_email' | 'reset_password'
+const emailCodePaths = {
+  bind_email: '/auth/email/code',
+  reset_password: '/auth/send-code',
+  email_login: '/auth/email/login/code',
+}
+export type EmailPurpose = keyof typeof emailCodePaths
 
 export function authStatus() {
   return api<{ email_codes: boolean; wechat_login: boolean }>('/auth/status')
 }
 
 export function sendEmailCode(email: string, purpose: EmailPurpose, change = false) {
-  const path = purpose === 'bind_email' ? '/auth/email/code' : '/auth/send-code'
-  return api<{ cooldown: number }>(path, { method: 'POST', body: { email, replace_existing: change || undefined } })
+  return api<{ cooldown: number }>(emailCodePaths[purpose], { method: 'POST', body: { email, replace_existing: change || undefined } })
+}
+
+export async function authenticateEmail(email: string, code: string, carryReading?: string) {
+  await restoreIdentity()
+  if (guestRequest) await guestRequest
+  const result = await api<SessionResult>('/auth/email/login', {
+    method: 'POST', body: { email, code, carry_reading_id: identity.value?.is_guest ? carryReading : undefined },
+  })
+  setIdentity(result)
+  return result
 }
 
 export async function resetPassword(email: string, code: string, password: string) {
   await api('/auth/reset-password', { method: 'POST', body: { email, code, password } })
+  // #ifdef MP-WEIXIN
+  setWechatAutoSignInOff(true)
+  // #endif
   clearIdentity()
 }
 
@@ -364,12 +399,51 @@ export function wechatCode(): Promise<string> {
   // #endif
 }
 
+function requestWechatSignIn(code: string, carryReading?: string, preserveGuest = true, inviteCode?: string) {
+  return api<SessionResult>('/auth/wechat', {
+    method: 'POST', body: { code, carry_reading_id: carryReading, preserve_guest: preserveGuest, invite_code: inviteCode },
+  })
+}
+
+// #ifdef MP-WEIXIN
+export function rememberWechatInvite(value: unknown) {
+  if (typeof value === 'string' && /^[a-f0-9]{12}$/i.test(value)) wechatInvite = value
+}
+
+function setWechatAutoSignInOff(value: boolean) {
+  if (value === wechatAutoSignInOff) return
+  wechatAutoSignInOff = value
+  try { uni.setStorageSync(wechatAutoSignInKey, value) }
+  catch { /* Keep the user's choice for this run if storage is unavailable. */ }
+}
+
+async function restoreWechatIdentity() {
+  if (wechatAutoSignInOff || guestRequest) return
+  const account = identity.value
+  const needsUsername = account?.wechat_linked && !account.username && !account.password_set
+  if (account && !account.is_guest && !needsUsername) return
+  const revision = sessionRevision
+  try {
+    const code = await wechatCode()
+    if (revision !== sessionRevision || wechatAutoSignInOff) return
+    const result = await requestWechatSignIn(code, undefined, true, wechatInvite)
+    if (revision !== sessionRevision) return
+    setIdentity(result)
+    wechatInvite = undefined
+  } catch {
+    // Public pages and password login remain available if WeChat is unavailable.
+  }
+}
+// #endif
+
 export async function authenticateWechat(carryReading?: string, preserveGuest = true, inviteCode?: string) {
   await restoreIdentity()
   if (guestRequest) await guestRequest
-  const result = await api<SessionResult>('/auth/wechat', {
-    method: 'POST', body: { code: await wechatCode(), carry_reading_id: carryReading, preserve_guest: preserveGuest, invite_code: inviteCode },
-  })
+  const result = await requestWechatSignIn(await wechatCode(), carryReading, preserveGuest, inviteCode)
+  // #ifdef MP-WEIXIN
+  setWechatAutoSignInOff(false)
+  wechatInvite = undefined
+  // #endif
   setIdentity(result)
   return result
 }
@@ -381,7 +455,12 @@ export async function bindWechat() {
   const value = await api<Identity>('/auth/wechat/bind', {
     method: 'POST', body: { code },
   })
-  if (revision === sessionRevision) identity.value = value
+  if (revision === sessionRevision) {
+    identity.value = value
+    // #ifdef MP-WEIXIN
+    setWechatAutoSignInOff(false)
+    // #endif
+  }
 }
 
 export async function updateCredentials(fields: { username?: string; password?: string; current_password?: string }, withWechat = false) {
@@ -402,11 +481,15 @@ export async function bindEmail(email: string, code: string, currentPassword?: s
 }
 
 export async function signOut() {
+  await restoreIdentity()
   try {
     await api('/auth/session', { method: 'DELETE' })
   } catch (error) {
     if (!(error instanceof ApiError) || error.status !== 401) throw error
   }
+  // #ifdef MP-WEIXIN
+  setWechatAutoSignInOff(true)
+  // #endif
   clearIdentity()
 }
 
@@ -414,6 +497,7 @@ export function clearIdentity() {
   sessionRevision++
   uni.removeStorageSync(tokenKey)
   identity.value = null
+  if (!restoring) initialization = undefined
 }
 
 export function accountStore<T>(name: string, initial: T, forStorage?: (value: T) => T): { state: ShallowRef<T>; write: (value: T) => boolean } {

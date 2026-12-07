@@ -62,6 +62,12 @@ def test_profiles_hide_positions_that_require_missing_data():
     assert facts["natal"]["ascendant"] is None and facts["natal"]["cusps"] == []
     assert all(body["longitude"] is None and body["range"] for body in facts["natal"]["planets"])
 
+    from app.readings.astro_period import PeriodInput, build_period
+
+    long_period = build_period(PeriodInput(date=payload.day, period="month"), facts["natal"], {})
+    assert long_period["count"] == 0 and "摩羯座" in long_period["summary"]
+    assert long_period["action"] and long_period["index"]["coverage"] == 0
+
     timed = profile_day(payload, {**birth, "birth_time": "12:00"}, {})
     facts = timed["facts"]
     assert facts["missing"] == ["location"] and facts["events"]

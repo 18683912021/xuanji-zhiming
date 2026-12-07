@@ -1,5 +1,6 @@
 from datetime import date, datetime, time
 from hashlib import sha256
+from secrets import token_hex
 from typing import Annotated, Literal
 from uuid import UUID, uuid5
 
@@ -43,7 +44,7 @@ from app.accounts.models import (
     LoginSession,
     PasswordAttempt,
 )
-from app.accounts.verification import COOLDOWN, consume_code, issue_code, password_window
+from app.accounts.verification import COOLDOWN, TTL, consume_code, issue_code, password_window
 from app.benefits.quota import lock_account
 from app.benefits.rewards import credit_inviter
 from app.core.config import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH
@@ -93,6 +94,11 @@ class LoginInput(LoginTarget):
 
 class EmailInput(BaseModel):
     email: EmailStr
+
+
+class EmailLoginInput(EmailInput):
+    code: Code
+    carry_reading_id: UUID | None = None
 
 
 class ResetInput(EmailInput):
@@ -267,6 +273,28 @@ async def login(
     )
 
 
+@router.post("/email/login/code")
+async def send_login_code(payload: EmailInput, request: Request, db: DbSession) -> dict:
+    email = payload.email.casefold()
+    owner = await db.scalar(select(Account.id).where(Account.email == email))
+    await issue_code(db, request.app.state.settings, email, "email_login", owner is not None, owner=owner)
+    return {"cooldown": COOLDOWN, "expires_in": int(TTL.total_seconds())}
+
+
+@router.post("/email/login")
+async def login_with_email(
+    payload: EmailLoginInput, request: Request, response: Response, db: DbSession
+) -> SessionOut:
+    email = payload.email.casefold()
+    account = await db.scalar(select(Account).where(Account.email == email).with_for_update())
+    if account is None:
+        raise ApiError(401, "code_expired", "验证码无效或已过期，请重新获取。")
+    await consume_code(db, request.app.state.settings, email, "email_login", payload.code, owner=account.id)
+    if account.wechat_open_id:
+        await assign_wechat_username(db, account)
+    return await finish_login(db, request, response, account, "web", payload.carry_reading_id)
+
+
 @router.put("/credentials")
 async def update_credentials(
     payload: CredentialsInput,
@@ -377,43 +405,76 @@ async def reset_password(payload: ResetInput, request: Request, response: Respon
     )
 
 
-@router.post("/wechat")
-async def wechat_login(
-    payload: WeChatInput, request: Request, response: Response, db: DbSession
-) -> SessionOut:
-    settings = request.app.state.settings
-    open_id = await wechat.exchange_code(settings, payload.code)
-    account = await wechat.linked_account(db, settings.wechat_app_id, open_id)
-    if account is not None:
-        result = await finish_login(
-            db, request, response, account, "bearer", payload.carry_reading_id
-        )
-        return result.model_copy(update={"invitation": "existing" if payload.invite_code else None})
+async def assign_wechat_username(db: DbSession, account: Account):
+    if account.username is not None or account.password_hash is not None:
+        return
+    await db.refresh(account, with_for_update=True)
+    if account.username is not None or account.password_hash is not None:
+        return
+    for attempt in range(3):
+        try:
+            async with db.begin_nested():
+                account.username = "wx_" + token_hex(10)
+                await db.flush()
+            return
+        except IntegrityError as error:
+            if attempt == 2:
+                raise ApiError(503, "wechat_retry", "暂时无法分配账号，请稍后重试。") from error
+            await db.refresh(account, with_for_update=True)
 
-    visitor = await current_visitor(request, db) if payload.preserve_guest else None
+
+async def get_wechat_account(
+    db: DbSession, request: Request, app_id: str, open_id: str, preserve_guest: bool
+) -> tuple[Account, bool]:
+    account = await wechat.linked_account(db, app_id, open_id)
+    if account is not None:
+        return account, False
+    visitor = await current_visitor(request, db) if preserve_guest else None
     account = (
         await db.get(Account, visitor.id, with_for_update=True, populate_existing=True)
         if visitor
         else None
     )
     if account is not None and not account.is_guest:
+        if account.wechat_app_id == app_id and account.wechat_open_id == open_id:
+            return account, False
         raise ApiError(409, "wechat_link_required", "当前访客已完成账号绑定，请重新登录。")
     if account is None:
         account = Account()
         db.add(account)
     account.display_name = "微信用户"
-    account.wechat_app_id = settings.wechat_app_id
+    account.wechat_app_id = app_id
     account.wechat_open_id = open_id
     try:
-        # Rotate guest credentials before this account gains member privileges.
         await db.flush()
-        await db.execute(delete(LoginSession).where(LoginSession.account_id == account.id))
-        invitation = await credit_inviter(db, settings, account, payload.invite_code)
-        result = await issue_session(db, request, response, account, "bearer")
-        return result.model_copy(update={"invitation": invitation})
     except IntegrityError as error:
         await db.rollback()
-        raise ApiError(409, "wechat_retry", "微信账号绑定状态已变更，请重新发起登录。") from error
+        account = await wechat.linked_account(db, app_id, open_id)
+        if account is None:
+            raise ApiError(409, "wechat_retry", "微信账号绑定状态已变更，请重新发起登录。") from error
+        return account, False
+    return account, True
+
+
+@router.post("/wechat")
+async def wechat_login(
+    payload: WeChatInput, request: Request, response: Response, db: DbSession
+) -> SessionOut:
+    settings = request.app.state.settings
+    open_id = await wechat.exchange_code(settings, payload.code)
+    account, created = await get_wechat_account(
+        db, request, settings.wechat_app_id, open_id, payload.preserve_guest
+    )
+    await assign_wechat_username(db, account)
+    if not created:
+        result = await finish_login(db, request, response, account, "bearer", payload.carry_reading_id)
+        return result.model_copy(update={"invitation": "existing" if payload.invite_code else None})
+
+    # Rotate guest credentials before this account gains member privileges.
+    await db.execute(delete(LoginSession).where(LoginSession.account_id == account.id))
+    invitation = await credit_inviter(db, settings, account, payload.invite_code)
+    result = await issue_session(db, request, response, account, "bearer")
+    return result.model_copy(update={"invitation": invitation})
 
 
 @router.post("/wechat/bind")

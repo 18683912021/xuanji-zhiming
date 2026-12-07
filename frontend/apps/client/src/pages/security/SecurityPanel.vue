@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { onHide } from '@dcloudio/uni-app'
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import NavLink from '../../components/NavLink.vue'
 import { apiMessage, authStatus, bindEmail, bindWechat, identity, live, resetPassword, restoreIdentity, sendEmailCode, updateCredentials, type EmailPurpose } from '../../shared/api'
 import { destination, go, toast, type Query } from '../../shared/navigation'
 import AuthField from '../../features/account/AuthField.vue'
 import AuthLayout from '../../features/account/AuthLayout.vue'
-import { emailPattern, finishAuth, minPasswordLength, usernamePattern } from '../../features/account/authFlow'
+import { emailPattern, finishAuth, minPasswordLength, useCodeCooldown, usernamePattern } from '../../features/account/authFlow'
 
 const props = defineProps<{ view: 'credentials' | 'email' | 'reset' | 'wechat'; query: Query }>()
 const dataReady = ref(false)
@@ -25,7 +25,7 @@ mini = true
 const onboarding = computed(() => props.query.onboarding === '1' && setting.value)
 const needsUsername = computed(() => setting.value && !member.value?.username)
 const needsNewPassword = computed(() => recovering.value || (setting.value && (!member.value?.password_set || !needsUsername.value)))
-const wechatProof = ref(false)
+const usePasswordProof = ref(false)
 const canWechatVerify = computed(() => {
   // #ifdef MP-WEIXIN
   return (setting.value || binding.value) && Boolean(status.value?.wechat_login && member.value?.wechat_linked)
@@ -34,17 +34,22 @@ const canWechatVerify = computed(() => {
   return false
   // #endif
 })
-const withWechat = computed(() => (setting.value || binding.value) && (!member.value?.password_set || wechatProof.value))
+const withWechat = computed(() => (setting.value || binding.value)
+  && (!member.value?.password_set || (canWechatVerify.value && !usePasswordProof.value)))
 const needsCurrentPassword = computed(() => (binding.value || setting.value) && !withWechat.value)
-const title = computed(() => recovering.value ? '找回密码' : linking.value ? '绑定微信' : binding.value ? changingEmail.value ? '更换邮箱' : '绑定邮箱' : needsUsername.value ? '设置登录账号' : '更新密码')
+const title = computed(() => {
+  if (recovering.value) return '找回密码'
+  if (linking.value) return '绑定微信'
+  if (binding.value) return changingEmail.value ? '更换邮箱' : '绑定邮箱'
+  if (needsUsername.value) return '设置登录账号'
+  return member.value?.password_set ? '更新密码' : '设置密码'
+})
 const description = computed(() => {
   if (recovering.value) return '通过已绑定的邮箱验证身份。微信用户也可在小程序的账号设置中通过微信验证更新密码。'
   if (linking.value) return '验证当前微信后，可在小程序用它登录这个账号。'
-  if (binding.value) return member.value?.password_set
-    ? '绑定后可用此邮箱登录，也可通过它重设密码。'
-    : '绑定后可通过此邮箱设置登录密码，再用邮箱和密码登录。'
+  if (binding.value) return '绑定后可在网页用邮箱验证码登录同一个账号。'
   if (needsUsername.value) return '设置用户名和密码，即可在 PC、H5 和小程序登录同一账号。'
-  return '更新密码后，其他设备需重新登录。'
+  return member.value?.password_set ? '更新密码后，其他设备需重新登录。' : '想使用账号密码登录时，可以在这里设置密码。'
 })
 const email = ref('')
 const code = ref('')
@@ -68,16 +73,13 @@ function invalid(id: string, message: string) {
   fieldError.value = { id, message, request: ++validationRequest }
 }
 const notice = ref('')
-const now = ref(Date.now())
-const cooldowns = ref<Record<string, number>>({})
 const emailKey = computed(() => email.value.trim().toLowerCase())
-const countdown = computed(() => Math.max(0, Math.ceil(((cooldowns.value[emailKey.value] || 0) - now.value) / 1000)))
+const { countdown, startCooldown } = useCodeCooldown(emailKey)
 const validEmail = computed(() => emailPattern.test(emailKey.value))
 const settingsPage = destination('account', 'settings')
 const loginPage = computed(() => destination('login', undefined,
   recovering.value ? props.query : { next: 'security', nextView: props.view },
 ))
-let timer: ReturnType<typeof setInterval> | undefined
 
 async function checkAccount() {
   if (checking.value) return
@@ -92,14 +94,6 @@ async function checkAccount() {
   dataReady.value = true
 }
 onMounted(checkAccount)
-onUnmounted(() => { if (timer) clearInterval(timer) })
-function tick() {
-  now.value = Date.now()
-  if (timer && Object.values(cooldowns.value).every((value) => value <= now.value)) {
-    clearInterval(timer)
-    timer = undefined
-  }
-}
 
 async function requestCode() {
   if (!validEmail.value || !status.value?.email_codes || sending.value || countdown.value || pending.value) return
@@ -110,9 +104,7 @@ async function requestCode() {
   sending.value = true
   try {
     const result = await sendEmailCode(address, purpose, changingEmail.value)
-    tick()
-    cooldowns.value[address] = now.value + result.cooldown * 1000
-    timer ||= setInterval(tick, 500)
+    startCooldown(address, result.cooldown)
     if (address === emailKey.value) {
       notice.value = binding.value ? '验证码已发送，5 分钟内有效。' : '如果邮箱已绑定账号，你会收到有效期 5 分钟的验证码。'
     }
@@ -197,8 +189,8 @@ async function confirmWechat() {
       <NavLink class="auth-secondary" :to="settingsPage" mode="redirect">返回设置</NavLink>
     </view>
     <view v-else-if="binding && !member?.password_set && !canWechatVerify" class="credential-form">
-      <text class="auth-advice">请先设置登录密码。</text>
-      <NavLink class="auth-secondary" :to="destination('security', 'credentials')" mode="redirect">设置登录账号</NavLink>
+      <text class="auth-advice">请在微信小程序的「我的 → 设置与隐私」完成邮箱验证。</text>
+      <NavLink class="auth-secondary" :to="settingsPage" mode="redirect">返回设置</NavLink>
     </view>
     <view v-else-if="(withWechat && !canWechatVerify) || (!setting && !status?.email_codes)" class="credential-form">
       <text class="auth-advice">{{ error || (withWechat ? '请在已开通微信验证的小程序中设置登录账号。' : '邮箱验证服务暂未启用。') }}</text>
@@ -238,7 +230,7 @@ async function confirmWechat() {
           :focus-request="fieldError?.id === 'security-confirm-password' ? fieldError.request : undefined" autocomplete="new-password" label="确认新密码"
           kind="password" placeholder="再输入一次密码" @confirm="submit" />
         <button v-if="canWechatVerify && member?.password_set" class="auth-text-link action-button" :disabled="pending"
-          @tap="wechatProof = !wechatProof">{{ wechatProof ? '改用当前密码验证' : '改用微信验证' }}</button>
+          @tap="usePasswordProof = !usePasswordProof">{{ withWechat ? '改用当前密码验证' : '改用微信验证' }}</button>
         <text v-if="notice" class="auth-advice" aria-live="polite">{{ notice }}</text>
         <text v-if="error" class="auth-error" role="alert">{{ error }}</text>
         <button class="auth-submit" form-type="submit" @tap="submit" :disabled="pending || sending">

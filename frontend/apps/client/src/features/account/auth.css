@@ -82,5 +82,15 @@
   color: #e7c582;
   font-size: 12px;
 }
+.auth-methods {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.auth-methods .auth-secondary[aria-pressed='true'] {
+  border-color: #cba66f;
+  background: #e7c58221;
+  color: #f5deb6;
+}
 
 .wechat-action { border-color: #cba66f88; background: linear-gradient(135deg, #342943c4, #21182db8); color: #f5deb6; }

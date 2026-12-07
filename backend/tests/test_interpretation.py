@@ -91,7 +91,8 @@ def test_liuyao_finance_candidates_and_missing_chart():
     assert "result:/analysis/base/lines/1/role" in section["evidence_ids"]
     assert "result:/analysis/base/lines/4/role" in section["evidence_ids"]
     assert all(not ref.endswith("/kin") for ref in section["evidence_ids"])
-    assert general["content_version"] == "deep-2"
+    assert general["content_version"] == "deep-3"
+    assert "家人" in general["summary"] and "二爻" in general["action"]
     simple = read({"lines": [8, 7, 7, 8, 7, 8]})
     assert "静卦" in simple["sections"][1]["meaning"] and "没有完整日月" in simple["notice"]
     assert all("/time" not in f["path"] for f in simple["facts"])
@@ -99,6 +100,7 @@ def test_liuyao_finance_candidates_and_missing_chart():
     assert "没有这类明现候选" in read(result)["sections"][0]["scene"]
     multiple = read({"lines": [9, 6, 7, 8, 7, 8]})
     assert "初爻、二爻" in multiple["sections"][1]["meaning"]
+    assert "初爻、二爻" in multiple["action"] and multiple["summary"] != simple["summary"]
 
 
 def test_light_tools_refer_to_their_own_values_and_legacy_book():

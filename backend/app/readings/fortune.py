@@ -6,6 +6,9 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 
 from app.core.errors import ApiError
+from app.readings.astro import SIGN_IDS
+from app.readings.solar_fortune import VERSION as REFERENCE_VERSION
+from app.readings.solar_fortune import solar_reference
 
 type FortunePeriod = Literal["today", "tomorrow", "week", "month", "year"]
 type FortuneCycle = Literal["day", "week", "month", "year"]
@@ -21,7 +24,8 @@ for edition in catalog["editions"]:
     EDITIONS.setdefault(key, []).append((datetime.fromisoformat(edition["published_at"]), edition))
 
 SECTION_TITLES = {
-    "general": "综合", "love": "爱情", "social": "人际", "work": "工作与学习", "wealth": "财富观察",
+    "general": "综合", "work": "事业", "study": "学业", "love": "感情", "single": "单身",
+    "partner": "有伴", "wealth": "财运", "health": "健康", "social": "人际",
 }
 SIGN_LENSES = {
     "aries": "行动与开始", "taurus": "稳定与积累", "gemini": "信息与交流",
@@ -32,6 +36,14 @@ SIGN_LENSES = {
 CYCLE_LENSES = {
     "day": "当天可以试的一件小事", "week": "一周内能检查的进展",
     "month": "一个月内可调整的习惯与安排", "year": "可回顾的长期选择与节奏",
+}
+STAGE_GUIDANCE = {
+    "upcoming": ("尚未开始", "先确定想观察的一件事，等这一期开始后再看实际变化。"),
+    "opening": ("刚开始", "先选一个做得到的起点，把要检查的结果写下来。"),
+    "building": ("进行中", "回看第一轮做过的尝试，优先继续已经有进展的一项。"),
+    "midway": ("已过半", "对照期初的目标，选一项仍来得及完成的事，把时间留给它。"),
+    "closing": ("临近收尾", "先收尾最值得交代的一件事，再标记一项可以留到下期的安排。"),
+    "past": ("已结束", "回看这一期实际完成了什么，记下一条下次还用得上的经验。"),
 }
 
 
@@ -49,7 +61,28 @@ def window(anchor: date, period: FortunePeriod) -> tuple[FortuneCycle, date, dat
     return "day", anchor, anchor
 
 
-def fortune_for(sign: str, base: dict, base_version: str, period: FortunePeriod, *,
+def period_stage(cycle: FortuneCycle, start: date, end: date, current: date) -> dict | None:
+    if cycle == "day":
+        return None
+    duration = (end - start).days + 1
+    elapsed = max(0, min(duration, (current - start).days + 1))
+    if current < start:
+        key = "upcoming"
+    elif current > end:
+        key = "past"
+    elif duration - elapsed < {"week": 3, "month": 7, "year": 35}[cycle]:
+        key = "closing"
+    elif elapsed * 2 >= duration:
+        key = "midway"
+    elif elapsed * 4 <= duration:
+        key = "opening"
+    else:
+        key = "building"
+    label, advice = STAGE_GUIDANCE[key]
+    return {"key": key, "label": label, "advice": advice, "elapsed": elapsed, "duration": duration}
+
+
+def fortune_for(sign: str, period: FortunePeriod, *,
                 day: date | None, timezone: ZoneInfo, now: datetime, revision: int | None = None) -> dict:
     local_day = now.astimezone(timezone).date()
     anchor = day or local_day
@@ -64,34 +97,49 @@ def fortune_for(sign: str, base: dict, base_version: str, period: FortunePeriod,
     content = {
         "sign": sign, "period": period, "cycle": cycle, "anchor": anchor, "date": start,
         "start_date": start, "end_date": end, "timezone": timezone.key,
+        "stage": period_stage(cycle, start, end, local_day),
     }
-    if latest:
-        fields = latest["sections"]
-        return {
-            **content, "availability": "published", "content_kind": "period_editorial",
-            "source": catalog["source"], "content_version": f"{start.isoformat()}-r{latest['revision']}",
-            "published_at": latest["published_at"], "revision": latest["revision"],
-            "summary": fields["general"], "relationship": fields.get("love", ""),
-            "action": latest.get("action") or fields["general"],
-            "review_points": latest.get("review_points", []),
-            "primary_topic": latest.get("primary_topic"),
-            "basis": f"以太阳星座在占星文化中常见的「{SIGN_LENSES[sign]}」为切入点，围绕{CYCLE_LENSES[cycle]}组织建议。",
-            "sections": [{"id": key, "title": title, "content": fields[key]}
-                         for key, title in SECTION_TITLES.items() if fields.get(key)],
-            "cultural": culture_for(sign, start, latest.get("cultural")) if cycle == "day" else latest.get("cultural", {}),
-        }
     previous = max((day for (entry_sign, entry_cycle, day), editions in EDITIONS.items()
                     if entry_sign == sign and entry_cycle == cycle and day < start
                     and any(published_at <= now for published_at, _ in editions)), default=None)
+    if revision is not None and latest is None:
+        return unavailable_edition(content)
+
+    reference = solar_reference(sign, cycle, start, end, timezone)
+    fields = {**reference["fields"], **(latest["sections"] if latest else {})}
+    cultural = reference_culture(sign, start, latest.get("cultural") if latest else None)
+    details = {
+        "summary": fields["general"], "relationship": fields.get("love") or fields["partner"],
+        "overall_stars": reference["overall_stars"],
+        "sections": [{"id": key, "title": title, "content": fields[key]}
+                     for key, title in SECTION_TITLES.items() if fields.get(key)],
+        "cultural": cultural, "previous_published_start": previous,
+    }
+    if latest:
+        return {
+            **content, **details, "availability": "published", "content_kind": "period_editorial",
+            "source": catalog["source"], "content_version": f"{start.isoformat()}-r{latest['revision']}",
+            "published_at": latest["published_at"], "revision": latest["revision"],
+            "action": latest.get("action") or fields["general"],
+            "review_points": latest.get("review_points", []), "primary_topic": latest.get("primary_topic"),
+            "basis": (
+                f"编辑稿围绕「{SIGN_LENSES[sign]}」和{CYCLE_LENSES[cycle]}整理。"
+                f"星级和编辑稿未覆盖的栏目采用同一期星历。{reference['basis']}"
+            ),
+        }
     return {
-        **content, "availability": "missing", "content_kind": "base_editorial",
-        "source": "命盘说-万象有解星座基础图鉴", "content_version": base_version,
-        "summary": base["prompt"], "relationship": base["relationship"],
-        "sections": [
-            {"id": "general", "title": "基础观察", "content": base["prompt"]},
-            {"id": "social", "title": "关系观察", "content": base["relationship"]},
-        ],
-        "cultural": {}, "previous_published_start": previous,
+        **content, **details, "availability": "reference", "content_kind": "transit_theme",
+        "source": "命盘说-万象有解星座参考", "content_version": REFERENCE_VERSION,
+        "action": reference["action"], "basis": reference["basis"],
+    }
+
+
+def unavailable_edition(data: dict) -> dict:
+    coordinates = ("sign", "period", "cycle", "anchor", "date", "start_date", "end_date", "timezone", "stage")
+    return {
+        **{key: data[key] for key in coordinates},
+        "availability": "missing", "content_kind": "base_editorial", "source": "",
+        "content_version": "", "summary": "", "relationship": "", "sections": [], "cultural": {},
     }
 
 # Site editorial correspondences. These are cultural references for a confirmed
@@ -105,7 +153,10 @@ CULTURAL_OBJECTS = {
     "sagittarius": ("鸢尾", "青金石"), "capricorn": ("蜡梅", "烟晶"),
     "aquarius": ("风信子", "萤石"), "pisces": ("睡莲", "紫水晶"),
 }
-COLOR_SWATCHES = {"暖杏": "#e2b48e", "松烟青": "#698d89", "烟紫": "#a28bab", "琥珀金": "#d5a354", "苔绿": "#879362"}
+COLOR_SWATCHES = {
+    "暖杏": "#e2b48e", "松烟青": "#698d89", "烟紫": "#a28bab", "琥珀金": "#d5a354",
+    "苔绿": "#879362", "玫瑰褐": "#b77b85", "米白": "#e5d5b6", "墨蓝": "#5d789c",
+}
 
 
 def culture_for(sign: str | None, day: date, fields: dict | None = None) -> dict:
@@ -125,3 +176,10 @@ def daily_culture(sign: str | None, day: date, now: datetime) -> dict:
     editions = EDITIONS.get((sign, "day", day), ())
     latest = max((entry for at, entry in editions if at <= now), key=lambda entry: entry["revision"], default=None)
     return culture_for(sign, day, latest.get("cultural") if latest else None)
+
+
+def reference_culture(sign: str, start: date, fields: dict | None) -> dict:
+    seed = start.toordinal() + SIGN_IDS.index(sign) * 3
+    colors = tuple(COLOR_SWATCHES)
+    reference = {"color": colors[seed % len(colors)], "number": seed % 9 + 1}
+    return culture_for(sign, start, {**reference, **(fields or {})})

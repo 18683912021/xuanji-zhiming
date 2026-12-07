@@ -38,6 +38,7 @@ const period = ref<Period>(longerPeriods.find(item => item.value === props.query
 const selected = ref(props.query.id || '')
 const profile = computed(() => selected.value ? savedProfiles.value.find(item => item.id === selected.value) : savedProfiles.value[0])
 const inactiveProfile = computed(() => !!selected.value && !profile.value)
+const sample = computed(() => props.query.sample === '1' && !profile.value)
 const workflowReady = ref(!live)
 const pending = ref(false)
 const saving = ref(false)
@@ -56,7 +57,7 @@ const expanded = ref<Record<string, boolean>>({})
 const cache = new Map<string, PersonalPeriod>()
 const running = new Map<string, Promise<PersonalPeriod>>()
 const title = computed(() => '个人' + (periods.find(item => item.value === (result.value?.period || period.value))?.label || '周') + '行运')
-const target = (view: Period, day = date.value) => personalPeriodTarget(view, day, timezone.value, profile.value?.id, !profile.value, props.query.from)
+const target = (view: Period, day = date.value) => personalPeriodTarget(view, day, timezone.value, profile.value?.id, sample.value, props.query.from)
 const currentTarget = computed(() => personalPeriodTarget(
   result.value?.period || period.value, date.value, timezone.value, result.value?.subject.profile_id,
 ))
@@ -145,7 +146,7 @@ async function load(force = false) {
   natalOpen.value = false
   expanded.value = {}
   savedId.value = ''
-  if (profilesIssue.value || inactiveProfile.value) return
+  if (profilesIssue.value || inactiveProfile.value || (!profile.value && !sample.value)) return
   if (cached && !force) return
   if (!live) {
     issue.value = '连接星历服务后即可查看所选周期。'
@@ -270,7 +271,10 @@ function dayWithEvent(value: PeriodEvent) {
       <view v-if="inactiveProfile && !archive" class="notice stack">
         <text>所选档案已不可用，请选择可用的出生档案。</text>
         <button v-if="defaultProfile" class="link" @tap="choose(defaultProfile.id)">使用默认档案</button>
-        <button v-if="!savedProfiles.length" class="link" @tap="choose('')">查看公开示例</button>
+      </view>
+      <view v-if="!archive && !profile && !sample && !inactiveProfile && workflowReady && !profilesIssue" class="actions">
+        <text>添加出生档案后即可查看个人行运。</text>
+        <button class="btn primary" @tap="addProfile">添加出生档案</button>
       </view>
       <template v-if="result">
         <text v-if="archive && savedDate" class="muted small">保存于 {{ displayDate(savedDate) }}</text>
@@ -286,7 +290,7 @@ function dayWithEvent(value: PeriodEvent) {
         <text v-if="result.natal.mode === 'date'" class="notice">出生时刻待补，目前可查出生当天的星体黄经范围。</text>
         <text v-else-if="result.natal.ascendant == null" class="notice">目前可查地心相位。补齐出生地后可核对宫位与上升。</text>
       </template>
-      <template v-if="!archive">
+      <template v-if="!archive && (profile || sample)">
         <view class="period-tabs" aria-label="行运周期">
           <NavLink class="chip" :to="target('day')">日</NavLink>
           <button v-for="item in longerPeriods" :key="item.value" class="chip" :class="{ selected: period === item.value }"
@@ -299,7 +303,7 @@ function dayWithEvent(value: PeriodEvent) {
           <button class="btn" :disabled="!result?.next" @tap="chooseDate(result!.next!)">下一{{ periods.find(item => item.value === period)?.label }}</button>
         </view>
         <view class="actions">
-          <button v-if="!profile && workflowReady" class="btn" @tap="addProfile">添加出生档案</button>
+          <button v-if="sample && workflowReady" class="btn" @tap="addProfile">添加出生档案</button>
           <ResultQuestion v-if="result && result.subject.kind !== 'sample'" :key="fingerprint" :prepare="() => save(false)" role-id="astrologer" scope="本期个人行运" />
           <button v-if="result && result.subject.kind !== 'sample' && !savedId" class="btn" :disabled="saving || pending" @tap="save()">{{ saving ? '正在保存…' : '保存本期' }}</button>
           <NavLink v-if="savedId" class="btn" :to="destination('today', 'personal', { snapshot: savedId })">查看本期快照</NavLink>

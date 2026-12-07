@@ -19,14 +19,14 @@ from app.core.config import Settings
 from app.core.db import utc_now
 from app.core.errors import ApiError
 
-type Purpose = Literal["bind_email", "reset_password"]
+type Purpose = Literal["bind_email", "reset_password", "email_login"]
 
 COOLDOWN = 30
 TTL = timedelta(minutes=5)
 MAX_CODE_ATTEMPTS = 5
 MAX_PASSWORD_ATTEMPTS = 15
 mail_slots = CapacityLimiter(2)
-LABELS = {"bind_email": "绑定邮箱", "reset_password": "重设密码"}
+LABELS = {"bind_email": "绑定邮箱", "reset_password": "重设密码", "email_login": "登录"}
 
 
 def _secret(settings: Settings) -> bytes:

@@ -4,6 +4,9 @@ import { onHide, onLaunch, onShow } from '@dcloudio/uni-app'
 import { deferAccountRefresh } from './features/account/authFlow'
 import { avatarVisibilityRevision } from './features/account/portraits'
 import { restoreIdentity } from './shared/api'
+// #ifdef MP-WEIXIN
+import { rememberWechatInvite } from './shared/api'
+// #endif
 import { refreshReadings } from './features/divination/records'
 import { refreshPersonal } from './features/account/state'
 import { refreshFavorites } from './features/account/favorites'
@@ -17,12 +20,15 @@ import { pauseTodayClock, resumeTodayClock } from './features/calendar/todayCloc
 let reminders: ReturnType<typeof setInterval> | undefined
 let foreground = false
 onShow(() => {
+  // #ifdef MP-WEIXIN
+  rememberWechatInvite(uni.getEnterOptionsSync?.().query?.invite)
+  // #endif
   avatarVisibilityRevision.value++
   resumeTodayClock()
   foreground = true
   clearInterval(reminders)
   reminders = setInterval(checkEventReminders, 60000)
-  void restoreIdentity().then(() => { if (foreground) checkEventReminders() })
+  void restoreIdentity(true).then(() => { if (foreground) checkEventReminders() })
 })
 onHide(() => {
   dismissDropdown()
@@ -32,6 +38,9 @@ onHide(() => {
 })
 
 onLaunch(async (launch) => {
+  // #ifdef MP-WEIXIN
+  rememberWechatInvite(launch?.query?.invite)
+  // #endif
   let entry = launch?.path || ''
   // #ifdef H5
   entry = window.location.pathname

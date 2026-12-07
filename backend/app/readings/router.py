@@ -48,7 +48,7 @@ from app.readings.astro_transit import VERSION as TRANSIT_VERSION
 from app.readings.astro_transit import TransitInput, build_transit
 from app.readings.bazi import BAZI_VERSION, BirthInput, build_bazi, compare_pillars, validate_zone
 from app.readings.calendar import calendar_detail, calendar_month, calendar_terms
-from app.readings.fortune import FortunePeriod, fortune_for
+from app.readings.fortune import FortunePeriod, fortune_for, unavailable_edition
 from app.readings.liuyao import VERSION as LIUYAO_VERSION
 from app.readings.liuyao import Topic, build_liuyao
 from app.readings.models import Reading, ReadingInterpretation
@@ -65,9 +65,9 @@ from app.readings.personal_daily import (
     profile_natal_input,
 )
 from app.readings.snapshots import ReadingSnapshot, make_snapshot
-from app.readings.tarot_question import review_question
 from app.readings.synastry import VERSION as SYNASTRY_VERSION
 from app.readings.synastry import SynastryInput, SynastryMember, build_synastry
+from app.readings.tarot_question import review_question
 from app.readings.ziwei import VERSION as ZIWEI_VERSION
 from app.readings.ziwei import ZiweiInput, annual_state, build_ziwei, first_day, initial_chart
 
@@ -379,16 +379,64 @@ class GuideFact(BaseModel):
 
 
 class GuideInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     subject: Literal["fortune", "zodiac-pair", "mansion"]
     summary: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=320)]
     facts: Annotated[list[GuideFact], Field(min_length=1, max_length=8)]
 
 
+class FortuneGuideInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    subject: Literal["fortune"]
+    sign: Sign
+    day: date
+    period: FortunePeriod = "today"
+    timezone: Annotated[str, StringConstraints(max_length=64)] = BEIJING_TIME_ZONE
+    revision: Annotated[int | None, Field(ge=1, le=999999)] = None
+    content_revision: Annotated[int | None, Field(ge=1)] = None
+    platform: Client = "h5"
+    content_version: Annotated[str, StringConstraints(min_length=1, max_length=80)]
+    stage_key: Literal["upcoming", "opening", "building", "midway", "closing", "past"] | None = None
+
+
 @router.post("/guide")
-async def save_guide(payload: GuideInput, key: RequestKey, db: DbSession, account: Member) -> ReadingOut:
-    source = payload.model_dump()
-    result = {**source, "title": GUIDE_LABELS[payload.subject]}
-    return await save_reading(db, account, "guide", key, source, "page-guide-v1", lambda: result)
+async def save_guide(payload: GuideInput | FortuneGuideInput, key: RequestKey, db: DbSession, account: Member) -> ReadingOut:
+    source = payload.model_dump(mode="json")
+    if isinstance(payload, GuideInput):
+        result = {**source, "title": GUIDE_LABELS[payload.subject]}
+        return await save_reading(db, account, "guide", key, source, "page-guide-v1", lambda: result)
+
+    existing = await db.scalar(select(Reading).where(
+        Reading.account_id == account.id, Reading.kind == "guide", Reading.idempotency_key == key,
+    ))
+    if existing is not None:
+        return check_replay(existing, source)
+    data = await load_fortune(db, payload.sign, payload.day, payload.timezone, payload.period,
+                              payload.revision, payload.content_revision, payload.platform)
+    stage = data.get("stage") or {}
+    if (data["availability"] == "missing" or data["content_version"] != payload.content_version
+            or stage.get("key") != payload.stage_key):
+        raise ApiError(409, "fortune_changed", "本期运势已更新，请重新打开结果后再解读。")
+    sections = {part["id"]: part for part in data["sections"]}
+    stage_detail = " · ".join(value for value in (stage.get("label"), stage.get("advice")) if value)
+    facts = [
+        ("太阳星座", rules.zodiac(payload.sign)["name"]),
+        ("周期与阶段", f"{data['start_date']} 至 {data['end_date']}" + (" · " + stage_detail if stage_detail else "")),
+        ("星历依据", data["basis"]),
+        ("本期可以先做", data["action"]),
+    ]
+    for label, names in (("事业与学业", ("work", "study")), ("感情", ("love", "single", "partner")),
+                         ("财运", ("wealth",)), ("健康", ("health",))):
+        parts = [sections[name] for name in names if name in sections]
+        facts.append((label, "\n".join(part["title"] + "：" + part["content"] for part in parts)))
+    result = {
+        "subject": "fortune", "title": GUIDE_LABELS["fortune"], "summary": data["summary"][:320],
+        "facts": [{"label": label, "value": value[:360]} for label, value in facts if value],
+        "reference": {**source, "start_date": data["start_date"].isoformat()},
+    }
+    return await save_reading(db, account, "guide", key, source, data["content_version"], lambda: result)
 
 
 @catalog_router.get("/personality/catalog")
@@ -464,18 +512,24 @@ async def fortune(
     content_revision: Annotated[int | None, Query(ge=1)] = None,
     platform: Client = 'h5',
 ) -> dict:
+    response.headers["Cache-Control"] = "no-store"
+    return await load_fortune(db, sign, day, timezone, period, revision, content_revision, platform)
+
+
+async def load_fortune(db: DbSession, sign: Sign, day: date | None, timezone: str, period: FortunePeriod,
+                       revision: int | None, content_revision: int | None, platform: Client) -> dict:
     try:
         zone = validate_zone(timezone)
     except ValueError as error:
         raise ApiError(422, "invalid_timezone", "请输入有效的 IANA 时区。") from error
-    response.headers["Cache-Control"] = "no-store"
-    data = fortune_for(sign, rules.zodiac(sign), rules.CATALOG_VERSION, period, day=day, timezone=zone, now=utc_now(), revision=revision)
+    data = fortune_for(sign, period, day=day, timezone=zone, now=utc_now(),
+                       revision=revision if content_revision is None else None)
     if revision is not None and content_revision is None:
         return data
     key = f"{sign}.{data['cycle']}.{data['start_date']}"
     edition = await current_placement(db, 'fortune', key, platform, revision=content_revision)
     if edition is None:
-        return data
+        return unavailable_edition(data) if content_revision is not None else data
     fields = edition.payload
     existing_sections = [section for section in data['sections'] if section['id'] != 'general']
     return {**data, 'availability': 'published', 'content_kind': 'period_editorial', 'source': fields['source'],

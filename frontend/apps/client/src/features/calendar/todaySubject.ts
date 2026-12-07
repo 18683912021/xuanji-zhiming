@@ -3,7 +3,8 @@ import { go } from '../../shared/navigation'
 import { personalDayTarget } from '../charts/personalDaily'
 import { todayClock } from './todayClock'
 import { defaultProfile, preferences } from '../account/state'
-import { signById, signs } from '../catalog/zodiac'
+import { signs } from '../catalog/zodiac'
+import { useProfileSun } from '../catalog/profileSun'
 import { accountStore, identity } from '../../shared/api'
 
 export const todaySignOptions = signs.map(({ id, name }) => ({ value: id, label: name }))
@@ -23,7 +24,7 @@ export function usePublicHomeSign(day: Readonly<Ref<string>>, enabled: Readonly<
   watch([enabled, day, () => identity.value?.id], ([active]) => {
     if (!active) return
     choice.value = homeChoice.state.value
-    if (choice.value?.day === day.value && sign.value) return
+    if (sign.value && (choice.value?.day === day.value || choice.value?.manual)) return
     chooseSign(signs[Math.floor(Math.random() * signs.length)]!.id, false)
   }, { immediate: true })
 
@@ -31,11 +32,19 @@ export function usePublicHomeSign(day: Readonly<Ref<string>>, enabled: Readonly<
 }
 
 export function useTodaySubject() {
-  const sign = computed(() => signById(preferences.state.value.sign))
+  const profileSun = useProfileSun(true)
+  const day = computed(() => todayClock.value.day)
+  const allowRandom = computed(() => !profileSun.hasProfile.value && !profileSun.issue.value && !profileSun.checking.value)
+  const publicSign = usePublicHomeSign(day, allowRandom)
+  const chosen = shallowRef('')
+  watch([() => identity.value?.id, () => defaultProfile.value?.id], () => { chosen.value = '' })
+  const sign = computed(() => signs.find(item => item.id === (chosen.value || profileSun.sign.value)) || publicSign.sign.value)
   const personal = computed(() => preferences.state.value.fortuneMode !== 'sign' && Boolean(defaultProfile.value))
-  const subject = computed(() => personal.value ? '我的行运 · ' + defaultProfile.value?.name : sign.value.name)
+  const subject = computed(() => personal.value ? '我的行运 · ' + defaultProfile.value?.name : sign.value?.name || '星座运势')
 
   function chooseSign(value: string) {
+    chosen.value = value
+    publicSign.chooseSign(value)
     preferences.write({ ...preferences.state.value, sign: value, fortuneMode: 'sign' })
   }
 
@@ -44,5 +53,5 @@ export function useTodaySubject() {
     preferences.write({ ...preferences.state.value, fortuneMode: personal.value ? 'sign' : 'personal' })
   }
 
-  return { sign, personal, subject, chooseSign, togglePersonal }
+  return { sign, personal, subject, chooseSign, togglePersonal, signChecking: profileSun.checking, signIssue: profileSun.issue }
 }

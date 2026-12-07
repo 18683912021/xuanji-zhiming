@@ -3,20 +3,22 @@ from datetime import UTC, date, datetime, time, timedelta
 from functools import lru_cache
 from typing import Annotated, Literal
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field, model_validator
 
-from app.readings.fortune_index import reference_index
 from app.core.beijing_time import BEIJING_TIME_ZONE
-
 from app.core.errors import ApiError
 from app.readings.astro import body_definitions
 from app.readings.astro_transit import VERSION as TRANSIT_VERSION
 from app.readings.astro_transit import upcoming_aspects
 from app.readings.bazi import birth_day_bounds, validate_zone
+from app.readings.fortune_index import reference_index
 from app.readings.personal_daily import ORB, daily_events, day_bounds
+from app.readings.rules import signs
+from app.readings.solar_fortune import solar_reference
 
-VERSION = "personal-transit-period-2"
+VERSION = "personal-transit-period-3"
 type Period = Literal["week", "month", "year"]
 FULL_YEAR_PLANETS = frozenset(("JUPITER", "SATURN", "URANUS", "NEPTUNE", "PLUTO"))
 THEMES = {
@@ -133,6 +135,26 @@ def selected_event_facts(event, timezone, zone, natal):
     return {**event, "day_marks": matching[0]["marks"], "window_orb": ORB}
 
 
+def _chart_reference(natal: dict, period: Period, start: date, end: date, zone: ZoneInfo) -> dict:
+    sun = next(body for body in natal["planets"] if body["id"] == "sun")
+    if sun["sign"] is None:
+        candidates = "与".join(signs[item]["name"] for item in sun["range"]["signs"])
+        return {
+            "theme": "出生日期落在星座交界",
+            "focus": f"出生当天的太阳星座可能是{candidates}。补出生时刻后可确认星座，并查看个人相位。",
+            "note": "按档案的出生日期查看当天太阳走过的范围。",
+        }
+
+    name = signs[sun["sign"]]["name"]
+    reference = solar_reference(sun["sign"], period, start, end, zone)
+    scope = "所选期间暂无入选个人相位" if natal["mode"] == "timed" else "按已确认的太阳星座参考"
+    return {
+        "theme": reference["action"],
+        "focus": reference["fields"]["general"],
+        "note": f"{scope}。档案确认太阳在{name}。{reference['basis']}",
+    }
+
+
 def build_period(payload: PeriodInput, natal: dict, subject: dict) -> dict:
     zone = validate_zone(payload.timezone)
     start, end = period_bounds(payload.date, payload.period)
@@ -150,12 +172,9 @@ def build_period(payload: PeriodInput, natal: dict, subject: dict) -> dict:
     if focus:
         theme, action = THEMES.get(focus["second"], ("习惯与变化", "记下一处想继续观察的变化。"))
         summary = f"行运{focus['transit_name']}与本命{focus['natal_name']}{focus['name']}，可从{theme}切入。"
-    elif date_only:
-        theme, action = "出生时刻待补", "确认出生记录中的当地时间后，即可计算精确行运。"
-        summary = "已读取出生日期与星体的日内范围。"
     else:
-        theme, action = "本期暂无入选相位", "从日历查看附近日期，或切换周期。"
-        summary = "所选周期内没有找到符合当前口径的精确相位。"
+        reference = _chart_reference(natal, payload.period, start, end - timedelta(days=1), zone)
+        theme, action, summary = reference["theme"], reference["focus"], reference["note"]
 
     facts = {}
 

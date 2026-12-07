@@ -181,8 +181,12 @@ def make_snapshot(
                     position += f" · 第 {planet['house']} 宫"
                 fact(planet["name"], f"/planets/{i}", position)
     elif kind == "guide":
-        input_source = "用户正在查看的页面内容"
-        source("user", result["title"], "按打开深度解读时页面提供的所选结果记录。")
+        if result.get("reference"):
+            input_source = "所选星座与期间重新核对"
+            source("calculation", "星历与本期星座运势规则", "使用本期星历核对星座、日期、阶段及分项内容。")
+        else:
+            input_source = "用户正在查看的页面内容"
+            source("user", result["title"], "按打开深度解读时页面提供的所选结果记录。")
         summary = result["summary"]
         for index, field in enumerate(result["facts"]):
             fact(field["label"], f"/facts/{index}/value", field["value"])

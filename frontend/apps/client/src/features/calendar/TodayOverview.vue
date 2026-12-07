@@ -22,7 +22,7 @@ import { identity, live } from '../../shared/api'
 import { destination } from '../../shared/navigation'
 import { displayDate } from '../../shared/storage'
 
-const { sign, personal, subject, chooseSign, togglePersonal } = useTodaySubject()
+const { sign, personal, subject, chooseSign, togglePersonal, signChecking, signIssue } = useTodaySubject()
 const { day: tarotDay, daily, record: dailyRecord, action: dailyAction,
   loading: tarotLoading, error: tarotError, reload: reloadTarot } = useDailyTarot()
 const day = computed(() => todayClock.value.day)
@@ -50,7 +50,7 @@ const { result: personalResult, issue: personalIssue, retry: retryPersonal } = d
 const dailyFortuneTarget = computed(() => personalDayTarget(day.value, personalZone.value, defaultProfile.value?.id))
 const personalExample = computed(() => personalDayTarget(day.value, personalZone.value, undefined, true))
 const zodiacFortuneTarget = computed(() => destination('today', 'fortune', {
-  sign: sign.value.id, date: day.value, timezone: todayClock.value.timezone,
+  sign: sign.value?.id,
 }))
 
 watch([() => identity.value?.id, todayActivation, eventRetry], ([owner], _old, onCleanup) => {
@@ -74,22 +74,21 @@ watch([() => identity.value?.id, todayActivation, eventRetry], ([owner], _old, o
       </view>
       <view class="today-person">
         <AppIcon v-if="personal" name="personal" class="today-person-icon" />
-        <ZodiacBadge v-else :sign="sign" contrast />
+        <ZodiacBadge v-else-if="sign" :sign="sign" contrast />
         <text class="panel-head">{{ subject }}</text>
       </view>
       <text v-if="personal" class="theme-copy">{{ personalResult?.editorial.focus || personalIssue || '正在读取当天行动…' }}</text>
-      <text v-else class="theme-copy">{{ fortune?.action || fortune?.summary || sign.prompt }}</text>
+      <text v-else-if="fortune && fortune.availability !== 'missing' && fortune.summary" class="theme-copy">{{ fortune.action || fortune.summary }}</text>
+      <text v-else class="theme-copy">{{ signChecking ? '正在确认档案星座…' : signIssue || (fortuneLoading ? '正在读取今日运势…' : sign ? '暂时无法读取今日运势。' : '选择想看的星座。') }}</text>
       <view class="actions today-primary">
         <NavLink class="btn primary" :to="personal ? dailyFortuneTarget : zodiacFortuneTarget">查看今日解读</NavLink>
         <text v-if="personal" class="gold small">西洋个人行运</text>
-        <text v-else-if="fortuneLoading" class="muted small" role="status">正在读取今日稿</text>
-        <text v-else-if="fortune?.availability === 'published'" class="gold small">今日编辑稿</text>
-        <text v-else class="muted small">{{ fortuneFailed ? '暂用星座图鉴' : live ? '今日暂无稿 · 星座图鉴' : '星座图鉴' }}</text>
+        <text v-else-if="fortune && fortune.availability !== 'missing' && fortune.summary" class="muted small">太阳星座 · 娱乐参考</text>
       </view>
       <FortuneIndex v-if="personal && personalResult?.index" :index="personalResult.index" />
-      <FortuneCulture :items="personal ? personalResult?.cultural || {} : fortune?.cultural || {}" />
+      <FortuneCulture :items="personal ? personalResult?.cultural || {} : fortune?.cultural || {}" :zodiac="!personal" />
       <view class="actions today-subjects">
-        <SelectField hide-label label="选择星座" :model-value="sign.id" :options="signOptions" @update:model-value="chooseSign" />
+        <SelectField hide-label label="选择星座" :model-value="sign?.id || ''" :options="signOptions" @update:model-value="chooseSign" />
         <button v-if="defaultProfile" class="btn today-switch" role="button" tabindex="0"
           @tap="togglePersonal" @keydown.enter.prevent="togglePersonal">{{ personal ? '切回星座' : '切到我的行运' }}</button>
         <NavLink v-else class="link" :to="personalExample">个人行运示例</NavLink>

@@ -16,7 +16,7 @@ export interface Fortune {
   start_date: string
   end_date: string
   timezone: string
-  availability: 'published' | 'missing'
+  availability: 'published' | 'reference' | 'missing'
   content_kind: 'base_editorial' | 'period_editorial' | 'transit_theme'
   content_version: string
   revision?: number
@@ -28,10 +28,23 @@ export interface Fortune {
   published_at?: string
   summary: string
   action?: string
+  overall_stars?: number
+  stage?: { key: string; label: string; advice: string; elapsed: number; duration: number } | null
   review_points?: { label: string; content: string }[]
   relationship: string
   sections: { id: string; title: string; content: string }[]
   cultural: FortuneCulture
+}
+export interface FortuneSelection {
+  sign: string
+  day: string
+  period: FortunePeriod
+  timezone: string
+  platform: 'h5' | 'mp-weixin'
+  content_version: string
+  revision?: number
+  content_revision?: number
+  stage_key?: string
 }
 interface CalendarInfo {
   date: string

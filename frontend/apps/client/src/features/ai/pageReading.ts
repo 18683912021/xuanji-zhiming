@@ -1,12 +1,14 @@
 import { computed } from 'vue'
 import { identity, requestId } from '../../shared/api'
+import type { FortuneSelection } from '../catalog/remote'
 import { performReading } from '../divination/records'
 
-type Result = { summary: string; facts: { label: string; value: string }[] }
+type Result = { summary: string; facts: { label: string; value: string }[] } | { fortune: FortuneSelection }
 export function usePageReading(subject: 'fortune' | 'zodiac-pair' | 'mansion', current: () => Result | undefined) {
   const payload = computed(() => {
     const result = current()
     if (!result) return
+    if ('fortune' in result) return { subject, ...result.fortune }
     const facts = result.facts.filter(item => item.value.trim()).slice(0, 8)
       .map(item => ({ label: item.label.slice(0, 40), value: item.value.slice(0, 360) }))
     if (!facts.length) return

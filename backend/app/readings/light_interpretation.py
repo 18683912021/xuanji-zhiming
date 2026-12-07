@@ -12,7 +12,7 @@ def describe_oracle(doc):
         return
     doc.scope = " · ".join(filter(None, [r.get("id"), r.get("title"), r.get("topic_label")]))
     doc.summary = r["reading"]
-    doc.action = ("写下自己的回答：" + r["reflection"]) if r.get("reflection") else "从签中挑一句和眼前处境相符的话，记一件可以核实的事。"
+    doc.action = ("写下自己的回答：" + r["reflection"]) if r.get("reflection") else ""
     refs = [doc.fact("/id", "签号"), doc.fact("/verse", "本签原文"), doc.fact("/reading", "项目白话", kind="编辑释义"),
             doc.fact("/topic_label", "本次主题"), doc.fact("/reflection", "本签自问", kind="编辑建议")]
     doc.section("verse", "把签文放回这件事", doc.summary, r["verse"], doc.action, refs)
@@ -45,11 +45,11 @@ def describe_book(doc):
     if not answer:
         return
     entry = next((p for p in book_catalog["entries"] if p["id"] == r.get("entry_id") and p["text"] == answer), None)
-    question, action = COPY["book"][entry["id"]] if entry else ("这句话让你想起哪件具体的事？", "记下第一个想到的小动作。")
+    question, action = COPY["book"][entry["id"]] if entry else (answer, "")
     doc.scope, doc.summary, doc.action = "答案之书 · 本页", answer, action
     if not entry:
         doc.notice = "这页保存了原句，条目或版本无法完整核对。"
-    doc.section("question", "读完再问自己一句", question, "", action, [
+    doc.section("question", "读完再问自己一句" if entry else "保存的原句", question, "", action, [
         doc.fact("/answer", "保存的原句"), doc.fact("/entry_id", "页内编号"), doc.fact("/content_version", "短句版本")])
 
 

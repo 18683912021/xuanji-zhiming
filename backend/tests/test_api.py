@@ -1,5 +1,6 @@
 import json
 import os
+import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from itertools import combinations
@@ -23,7 +24,14 @@ from app.agent.evidence import reading_snapshot
 from app.agent.models import EMBEDDING_DIMENSIONS, Conversation, KnowledgeChunk, PrivateRole, Turn
 from app.agent.workflow import build_agent
 from app.benefits.models import QuotaEntry
-from app.benefits.quota import FREE_LIMITS, has_unlimited_quota, lock_account, reserve, settle, window
+from app.benefits.quota import (
+    FREE_LIMITS,
+    has_unlimited_quota,
+    lock_account,
+    reserve,
+    settle,
+    window,
+)
 from app.core.config import Settings
 from app.core.db import utc_now
 from app.main import create_app
@@ -68,7 +76,11 @@ def client(monkeypatch):
 
 
 def request_code(client, email, purpose, headers=None):
-    endpoint = "email/code" if purpose == "bind_email" else "send-code"
+    endpoint = {
+        "bind_email": "email/code",
+        "reset_password": "send-code",
+        "email_login": "email/login/code",
+    }[purpose]
     response = client.post(f"{API}/auth/{endpoint}", headers=headers, json={"email": email})
     assert response.status_code == 200, response.text
     assert response.json() == {"cooldown": 30, "expires_in": 300}
@@ -843,12 +855,16 @@ def test_wechat_sign_in_session_rotation_and_explicit_binding(client, monkeypatc
         and not wechat_user["is_guest"]
         and wechat_user["email"] is None
     )
+    username = wechat_user["username"]
+    assert re.fullmatch(r"wx_[0-9a-f]{20}", username)
+    assert not wechat_user["password_set"]
     assert client.get(f"{route}/session", headers=previous).status_code == 401
     assert (
         client.get(f"{API}/readings/{reading}", headers=session_headers(wechat)).status_code == 200
     )
     repeat = client.post(f"{route}/wechat", json={"code": "repeat-code"})
     assert repeat.json()["account"]["id"] == wechat_user["id"]
+    assert repeat.json()["account"]["username"] == username
     assert client.post(f"{route}/wechat", json={"code": "repeat-code"}).status_code == 401
 
     owner = headers_for(client, email=f"{uuid4().hex}@example.com")
@@ -865,23 +881,21 @@ def test_wechat_sign_in_session_rotation_and_explicit_binding(client, monkeypatc
         == bound.json()["id"]
     )
 
-    username = f"wxuser_{uuid4().hex[:12]}"
-    payload = {"username": username, "password": PASSWORD}
     assert (
-        client.post(f"{route}/register", json=payload, headers=session_headers(wechat)).status_code
+        client.post(f"{route}/register", json={"username": username, "password": PASSWORD}, headers=session_headers(wechat)).status_code
         == 409
     )
     assert (
         client.put(
             f"{route}/credentials",
-            json={**payload, "wechat_code": "other-wechat"},
+            json={"password": PASSWORD, "wechat_code": "other-wechat"},
             headers=session_headers(wechat),
         ).status_code
         == 403
     )
     upgraded = client.put(
         f"{route}/credentials",
-        json={**payload, "wechat_code": "set-password"},
+        json={"password": PASSWORD, "wechat_code": "set-password"},
         headers=session_headers(wechat),
     )
     assert upgraded.status_code == 200, upgraded.text
@@ -918,7 +932,34 @@ def test_wechat_sign_in_session_rotation_and_explicit_binding(client, monkeypatc
     )
 
 
-def test_wechat_only_account_binds_email_with_matching_fresh_proof(client, monkeypatch):
+def test_concurrent_wechat_sign_ins_and_legacy_users_get_a_unique_stable_username(client, monkeypatch):
+    reserved = uuid4().hex[:20]
+    register_user(client, "wx_" + reserved)
+    allocated, legacy = (uuid4().hex[:20] for _ in range(2))
+    candidates = iter([reserved, allocated, legacy])
+    monkeypatch.setattr("app.accounts.router.token_hex", lambda size: next(candidates))
+    open_id = "wx-concurrent-" + uuid4().hex
+
+    async def exchange(_, code):
+        return open_id
+
+    monkeypatch.setattr("app.accounts.wechat.exchange_code", exchange)
+    route = f"{API}/auth/wechat"
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = pool.map(lambda code: client.post(route, json={"code": code}), ["first", "second"])
+    assert first.status_code == second.status_code == 200
+    account = first.json()["account"]
+    assert account == second.json()["account"]
+    assert account["username"] == "wx_" + allocated
+
+    execute_in_test_db(client, update(Account).where(Account.id == UUID(account["id"])).values(username=None))
+    reopened = client.post(route, json={"code": "legacy"})
+    assert reopened.status_code == 200
+    assert reopened.json()["account"] == {**account, "username": "wx_" + legacy}
+    assert client.post(route, json={"code": "reopen"}).json()["account"] == reopened.json()["account"]
+
+
+def test_wechat_only_account_binds_email_and_signs_into_web_without_password(client, monkeypatch):
     open_id = f"wx-email-{uuid4().hex}"
     codes = {"sign-in": open_id, "other-account": open_id + "-other", "bind-email": open_id}
 
@@ -929,7 +970,9 @@ def test_wechat_only_account_binds_email_with_matching_fresh_proof(client, monke
     auth = f"{API}/auth"
     signed_in = client.post(f"{auth}/wechat", json={"code": "sign-in"})
     assert signed_in.status_code == 200 and not signed_in.json()["account"]["password_set"]
+    account = signed_in.json()["account"]
     headers = session_headers(signed_in)
+    reading = create_reading(client, "tarot", {}, headers).json()["id"]
     email = f"{uuid4().hex}@example.com"
     code = request_code(client, email, "bind_email", headers=headers)
     payload = {"email": email, "code": code}
@@ -940,8 +983,43 @@ def test_wechat_only_account_binds_email_with_matching_fresh_proof(client, monke
     assert mismatch.status_code == 403
     bound = client.post(f"{auth}/email/bind", headers=headers, json={**payload, "wechat_code": "bind-email"})
     assert bound.status_code == 200, bound.text
-    assert bound.json()["email"] == email and bound.json()["id"] == signed_in.json()["account"]["id"]
+    assert bound.json()["email"] == email and bound.json()["id"] == account["id"]
     assert not codes
+
+    reset_code = request_code(client, email, "reset_password")
+    route = f"{auth}/email/login"
+    assert client.post(route, json={"email": email, "code": reset_code}).status_code == 401
+    login_code = request_code(client, email.upper(), "email_login")
+    response = client.post(route, json={"email": email, "code": login_code})
+    assert response.status_code == 200, response.text
+    assert response.json()["account"] == {**account, "email": email}
+    assert response.json()["access_token"] is None and "HttpOnly" in response.headers["set-cookie"]
+    assert client.get(f"{API}/readings/{reading}").status_code == 200
+    assert client.get(f"{auth}/session", headers=headers).json()["id"] == account["id"]
+    assert client.post(route, json={"email": email, "code": login_code}).status_code == 401
+
+
+def test_email_login_does_not_register_accounts_or_accept_codes_after_address_is_moved(client):
+    email = f"{uuid4().hex}@example.com"
+    auth = f"{API}/auth"
+    route = f"{auth}/email/login"
+    account_ids = existing_account_ids(client)
+    response = client.post(f"{route}/code", json={"email": email})
+    assert response.status_code == 200
+    assert response.json() == {"cooldown": 30, "expires_in": 300}
+    assert (email, "email_login") not in client.app.state.test_mail
+    assert client.post(route, json={"email": email, "code": "123456"}).status_code == 401
+    assert set(existing_account_ids(client)) == set(account_ids)
+
+    email = f"{uuid4().hex}@example.com"
+    owner = UUID(register_user(client).json()["account"]["id"])
+    second = UUID(register_user(client).json()["account"]["id"])
+    execute_in_test_db(client, update(Account).where(Account.id == owner).values(email=email))
+    code = request_code(client, email, "email_login")
+    execute_in_test_db(client, update(Account).where(Account.id == owner).values(email=None))
+    execute_in_test_db(client, update(Account).where(Account.id == second).values(email=email))
+    assert client.post(route, json={"email": email, "code": code}).status_code == 401
+    assert client.get(f"{auth}/session").status_code == 401
 
 
 def test_core_endpoints_and_concurrent_idempotency(client, monkeypatch, question_model):
@@ -972,7 +1050,7 @@ def test_core_endpoints_and_concurrent_idempotency(client, monkeypatch, question
     assert create_reading(client, "tarot", {}, owner, key).status_code == 409
     assert len(client.get(f"{API}/tarot/cards").json()) == 78
     assert len(client.get(f"{API}/zodiac").json()) == 12
-    assert client.get(f"{API}/fortune/aries", params={"day": "2024-01-09"}).json()["content_kind"] == "base_editorial"
+    assert client.get(f"{API}/fortune/aries", params={"day": "2024-01-09"}).json()["content_kind"] == "transit_theme"
     assert create_reading(client, "oracle", {}, owner).json()["result"]["verse"]
     assert (
         create_reading(client, "liuyao", {"lines": [7] * 6}, owner).json()["result"]["hexagram"]
@@ -1051,12 +1129,12 @@ def test_fortune_period_boundaries_and_published_editions(client, monkeypatch):
     western = client.get(path, params={"period": "week", "timezone": "America/Los_Angeles"}).json()
     assert (shanghai["start_date"], shanghai["end_date"]) == ("2026-11-30", "2026-12-06")
     assert (western["start_date"], western["end_date"]) == ("2026-11-23", "2026-11-29")
-    assert shanghai["availability"] == "published" and western["availability"] == "missing"
-    assert western["cultural"] == {} and western["content_kind"] == "base_editorial"
+    assert shanghai["availability"] == "published" and western["availability"] == "reference"
+    assert western["cultural"]["color_hex"] and western["content_kind"] == "transit_theme"
     daily = client.get(path, params={"period": "today"}).json()
     tomorrow = client.get(path, params={"period": "tomorrow"}).json()
     assert daily["start_date"] == "2026-11-30" and tomorrow["start_date"] == "2026-12-01"
-    assert daily["summary"] != tomorrow["summary"] and len(daily["sections"]) == 5
+    assert daily["summary"] != tomorrow["summary"] and len(daily["sections"]) == 9
     assert client.get(path, params={"day": "2026-12-31", "period": "tomorrow"}).json()["date"] == "2027-01-01"
     assert client.get(path, params={"day": "2028-02-02", "period": "month"}).json()["end_date"] == "2028-02-29"
     assert client.get(path, params={"timezone": "Not/AnIanaZone"}).status_code == 422
@@ -1098,7 +1176,9 @@ def test_fortune_rollout_covers_each_sign_and_period(client, monkeypatch):
         for period in ("today", "tomorrow", "week", "month", "year"):
             result = client.get(f"{API}/fortune/{sign}", params={"period": period}).json()
             assert result["availability"] == "published" and result["basis"] and result["action"]
-            assert {part["id"] for part in result["sections"]} == {"general", "love", "social", "work", "wealth"}
+            assert {part["id"] for part in result["sections"]} == {
+                "general", "work", "study", "love", "single", "partner", "wealth", "health", "social",
+            }
             if period in ("week", "month", "year"):
                 assert len(result["review_points"]) == (2 if period == "year" else 1)
                 assert all(point["label"] and point["content"] for point in result["review_points"])
@@ -1116,7 +1196,7 @@ def test_fortune_new_edition_and_zone_rollover(client, monkeypatch):
     shanghai = client.get(path, params=params).json()
     assert shanghai["date"] == "2026-12-02" and shanghai["availability"] == "published"
     pending = client.get(path, params={**params, "day": "2026-12-02"}).json()
-    assert pending["date"] == "2026-12-03" and pending["availability"] == "missing"
+    assert pending["date"] == "2026-12-03" and pending["availability"] == "reference"
     assert pending["previous_published_start"] == "2026-12-02"
     monkeypatch.setattr(router, "utc_now", lambda: before + timedelta(seconds=1))
     assert client.get(path, params=params).json()["availability"] == "published"
@@ -1128,6 +1208,61 @@ def test_fortune_new_edition_and_zone_rollover(client, monkeypatch):
     historical = client.get(path, params={**edition, "revision": 1}).json()
     assert latest["revision"] == 2 and historical["revision"] == 1
     assert latest["action"] != historical["action"]
+
+
+def test_fortune_reference_fills_daily_sections_and_tracks_actual_month_and_year_phase(client, monkeypatch):
+    from app.readings import router
+
+    route = f"{API}/fortune/taurus"
+    now = datetime.fromisoformat("2026-12-05T09:00:00+08:00")
+    monkeypatch.setattr(router, "utc_now", lambda: now)
+    today = client.get(route).json()
+    tomorrow = client.get(route, params={"period": "tomorrow"}).json()
+    aries = client.get(f"{API}/fortune/aries").json()
+    for reading in (today, tomorrow, aries):
+        assert reading["availability"] == "reference"
+        assert {item["id"] for item in reading["sections"]} == {
+            "general", "work", "study", "single", "partner", "wealth", "health",
+        }
+        assert all(len(item["content"]) >= 18 for item in reading["sections"])
+        assert all(reading["cultural"].get(key) for key in ("color_hex", "number", "flower", "stone"))
+        assert 1 <= reading["overall_stars"] <= 5 and reading["date"] in reading["basis"]
+    assert len({item["action"] for item in (today, tomorrow, aries)}) == 3
+    assert today["sections"] != tomorrow["sections"]
+    assert client.get(route, params={"platform": "mp-weixin"}).json() == today
+    assert client.get(route, params={"period": "month"}).json()["stage"]["key"] == "opening"
+    assert client.get(route, params={"period": "year"}).json()["stage"]["key"] == "closing"
+    now = datetime.fromisoformat("2026-12-17T09:00:00+08:00")
+    midpoint = client.get(route, params={"period": "month"}).json()["stage"]
+    assert midpoint["key"] == "midway" and midpoint["elapsed"] == 17
+    now = datetime.fromisoformat("2026-12-28T09:00:00+08:00")
+    closing = client.get(route, params={"period": "month"}).json()["stage"]
+    assert closing["key"] == "closing" and closing["advice"] != midpoint["advice"]
+
+
+def test_fortune_deep_read_rechecks_the_server_result_and_rejects_changed_stage(client, monkeypatch):
+    from app.readings import router
+
+    now = datetime.fromisoformat("2026-12-05T09:00:00+08:00")
+    monkeypatch.setattr(router, "utc_now", lambda: now)
+    forecast = client.get(f"{API}/fortune/taurus", params={"period": "month"}).json()
+    owner = session_headers(register_user(client))
+    route = f"{API}/readings/guide"
+    payload = {"subject": "fortune", "sign": "taurus", "day": forecast["anchor"], "period": "month",
+               "content_version": forecast["content_version"], "stage_key": forecast["stage"]["key"]}
+    key = uuid4().hex
+    headers = {**owner, "Idempotency-Key": key}
+    assert client.post(route, headers=headers, json={**payload, "summary": "伪造运势"}).status_code == 422
+    saved = client.post(route, headers=headers, json=payload)
+    assert saved.status_code == 200, saved.text
+    snapshot = saved.json()["snapshot"]
+    evidence = {item["label"]: item["value"] for item in snapshot["evidence"]}
+    assert evidence["太阳星座"] == "金牛座" and "刚开始" in evidence["周期与阶段"]
+    assert evidence["星历依据"] == forecast["basis"]
+    assert all(label in evidence for label in ("事业与学业", "感情", "财运", "健康"))
+    now = datetime.fromisoformat("2026-12-17T09:00:00+08:00")
+    assert client.post(route, headers=headers, json=payload).json()["id"] == saved.json()["id"]
+    assert client.post(route, headers={**owner, "Idempotency-Key": uuid4().hex}, json=payload).status_code == 409
 
 def test_daily_tarot_reads_the_requested_day_and_account_across_midnight(client, monkeypatch):
     from app.readings import router

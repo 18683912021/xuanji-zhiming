@@ -7,11 +7,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, ValidationError, model_validator
 
-from app.core.db import utc_now
-from app.readings.fortune import daily_culture
-from app.readings.fortune_index import INDEX_VERSION, reference_index
 from app.core.beijing_time import BEIJING_TIME_ZONE
-
+from app.core.db import utc_now
 from app.core.errors import ApiError
 from app.readings.astro import (
     ASPECTS,
@@ -33,6 +30,8 @@ from app.readings.astro_transit import (
     transit_tracks,
 )
 from app.readings.bazi import BirthInput, local_candidates, validate_zone
+from app.readings.fortune import daily_culture
+from app.readings.fortune_index import INDEX_VERSION, reference_index
 from app.readings.personal_daily_editorial import EDITORIAL_VERSION, interpret
 from app.readings.rules import signs
 

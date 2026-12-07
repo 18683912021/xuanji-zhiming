@@ -4,9 +4,9 @@ import json
 import logging
 from pathlib import Path
 
-VERSION = "deep-1"
+VERSION = "deep-2"
 def content_version(kind: str) -> str:
-    return "deep-2" if kind == "liuyao" else VERSION
+    return "deep-3" if kind == "liuyao" else VERSION
 
 
 SITUATIONS = json.loads(Path(__file__).with_name("situation.json").read_text())
@@ -44,8 +44,8 @@ class Document:
         self.facts = {}
         self.sections = []
         self.scope = "本次保存的结果"
-        self.summary = self.snapshot.get("summary") or "这条记录可以回看当时保存的内容。"
-        self.action = "选一条和这件事有关的记录，写下今天能够核实的细节。"
+        self.summary = self.snapshot.get("summary") or ""
+        self.action = ""
         self.notice = "" if snapshot else "当时没有保存完整快照；以下只引用仍可核对的原值。"
 
     def fact(self, path, label, value=None, *, source="result", kind="记录事实", rule=""):
@@ -73,7 +73,8 @@ class Document:
             if resolve(self.result, row["path"]) is None:
                 logger.warning("Missing interpretation evidence kind=%s path=%s", self.kind, row["path"])
                 continue
-            refs.append(self.fact(row["path"], row["label"], row["value"]))
+            if ref := self.fact(row["path"], row["label"], row["value"]):
+                refs.append(ref)
         return refs
 
     def fallback(self):
@@ -82,9 +83,11 @@ class Document:
             for key, label in (("answer", "原句"), ("verse", "签文"), ("hexagram", "本卦"), ("pattern", "当时的偏好")):
                 if ref := self.fact("/" + key, label):
                     refs.append(ref)
-            if not refs:
-                self.notice = "这条记录缺少可定位的字段，请回到原结果阅读当时的文字。"
-        self.section("saved", "当时留下了什么", self.summary, "", self.action, refs[:6])
+        if not refs:
+            self.notice = "这条记录缺少可核对的原始字段。"
+            return
+        self.summary = self.summary or self.facts[refs[0]]["value"]
+        self.section("saved", "当时保留的结果", self.summary, "", "", refs[:6])
 
 
 def build_document(kind, result, request, snapshot, version, *, reading_id, context=None,

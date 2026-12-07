@@ -22,15 +22,20 @@ watch(() => props.focusRequest, async request => {
   await nextTick()
   focused.value = true
   // #ifdef H5
-  const field = document.getElementById(props.id)
-  const input = field instanceof HTMLInputElement ? field : field?.querySelector('input')
-  input?.focus()
+  document.getElementById(props.id)?.focus()
   // #endif
 })
 function input(event: Event) {
   const value = (event as CustomEvent<{ value: string }>).detail?.value ?? (event.target as HTMLInputElement)?.value
   emit('update:modelValue', value || '')
 }
+// #ifdef H5
+function confirmWeb(event: KeyboardEvent) {
+  if (event.isComposing) return
+  event.preventDefault()
+  emit('confirm')
+}
+// #endif
 </script>
 
 <template>
@@ -38,10 +43,11 @@ function input(event: Event) {
     <label class="credential-label" :for="id">{{ label }}</label>
     <view class="credential-input">
       <!-- #ifdef H5 -->
-      <input :id="id" :value="modelValue" :placeholder="placeholder" :autocomplete="autocomplete"
+      <!-- Use a native input so a quick edit and submit reads the latest value. -->
+      <component :is="'input'" :id="id" class="credential-web-input" :value="modelValue" :placeholder="placeholder" :autocomplete="autocomplete"
         :aria-label="label" :aria-invalid="Boolean(error)" :aria-describedby="error ? id + '-error' : hint ? id + '-hint' : undefined"
         :type="kind === 'password' && !revealed ? 'password' : kind === 'email' ? 'email' : 'text'"
-        :inputmode="kind === 'number' ? 'numeric' : kind === 'email' ? 'email' : undefined" :maxlength="limit" @input="input" />
+        :inputmode="kind === 'number' ? 'numeric' : kind === 'email' ? 'email' : undefined" :maxlength="limit" @input="input" @keydown.enter="confirmWeb" />
       <!-- #endif -->
       <!-- #ifdef MP-WEIXIN -->
       <input
@@ -88,6 +94,8 @@ function input(event: Event) {
   color: #f3edf7;
   font-size: 15px;
 }
+.credential-web-input { border: 0; outline: 0; background: transparent; }
+.credential-web-input::placeholder { color: #aca0b9; }
 .credential-placeholder { color: #aca0b9; }
 .credential-reveal {
   padding: 10px 12px;
