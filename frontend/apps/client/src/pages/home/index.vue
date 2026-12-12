@@ -219,6 +219,7 @@ onShow(async () => {
                   <text class="block today-result">{{ fortune.action || fortune.summary }}</text>
                   <text class="block muted small">{{ manual ? '' : '随机星座 · ' }}太阳星座 · 娱乐参考</text>
                 </template>
+                <text v-else-if="fortune?.availability === 'missing'" class="muted" role="status">今日运势暂未发布。</text>
                 <text v-else class="muted" role="status">{{ live ? '暂时无法读取今日运势。' : '连接星历服务后可查看今日运势。' }}</text>
               </template>
               <button v-if="!resolvingProfile && (personal ? personalIssue : fortuneFailed)" class="link today-retry" @tap="personal ? retryPersonal() : retryFortune()">重试读取</button>

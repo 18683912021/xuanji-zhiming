@@ -79,6 +79,7 @@ watch([() => identity.value?.id, todayActivation, eventRetry], ([owner], _old, o
       </view>
       <text v-if="personal" class="theme-copy">{{ personalResult?.editorial.focus || personalIssue || '正在读取当天行动…' }}</text>
       <text v-else-if="fortune && fortune.availability !== 'missing' && fortune.summary" class="theme-copy">{{ fortune.action || fortune.summary }}</text>
+      <text v-else-if="fortune?.availability === 'missing'" class="theme-copy" role="status">今日运势暂未发布。</text>
       <text v-else class="theme-copy">{{ signChecking ? '正在确认档案星座…' : signIssue || (fortuneLoading ? '正在读取今日运势…' : sign ? '暂时无法读取今日运势。' : '选择想看的星座。') }}</text>
       <view class="actions today-primary">
         <NavLink class="btn primary" :to="personal ? dailyFortuneTarget : zodiacFortuneTarget">查看今日解读</NavLink>

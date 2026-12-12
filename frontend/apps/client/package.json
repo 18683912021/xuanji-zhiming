@@ -12,7 +12,7 @@
   },
   "scripts": {
     "dev": "uni -p h5 --host 127.0.0.1",
-    "dev:mp-weixin": "uni -p mp-weixin",
+    "dev:mp-weixin": "uni build -p mp-weixin --mode mp-watch",
     "build:web": "uni build -p h5",
     "build:mp-weixin": "uni build -p mp-weixin",
     "typecheck": "vue-tsc --noEmit",

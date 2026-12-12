@@ -13,7 +13,7 @@ PC、H5 和微信小程序共用 uni-app Vue 3、TypeScript 和 Vite 工程。PC
 
 ## 启动和构建
 
-先在 [后端目录](../backend/README.md) 启动 API 和 MySQL，再在前端目录运行。
+PC 和 H5 本地联调时，先在后端目录启动 API 和 MySQL，再在前端目录运行。 [后端启动说明](../backend/README.md)
 
 ```sh
 pnpm install --frozen-lockfile
@@ -23,7 +23,7 @@ pnpm build
 ```
 
 - Web 预览使用 Vite 打印的地址。桌面与手机宽度分别显示 PC 和 H5 布局。生产产物在 `apps/client/dist/build/h5/`。
-- 小程序上传使用 `pnpm build:mp-weixin` 生成的 `apps/client/dist/build/mp-weixin/`，在微信开发者工具中导入该目录。持续开发使用 `pnpm dev:mp-weixin` 和 `apps/client/dist/dev/mp-weixin/`。
+- 在微信开发者工具导入 `apps/client/dist/build/mp-weixin/`，调试、预览和上传共用该项目。`pnpm dev:mp-weixin` 持续重编这一份产物，`pnpm build:mp-weixin` 单次生成到同一目录。
 - 本地小程序在 `apps/client/.env.local` 中设置 `WECHAT_APP_ID`，发布构建也可以通过进程环境变量提供。构建将它写入小程序产物的 `project.config.json`。省略该配置时可以用微信开发者工具的游客模式。
 - 一级导航为首页、命盘、探索、我的。页面入口由 `pages.json` 注册，各业务组通过 `view` 选择录入、详情或历史等页面。Web 的登录、注册和塔罗问事分别使用 `/login`、`/register` 和 `/divination?view=tarot`，旧版带 `#` 的链接会自动转到新地址。小程序保留由 `pages.json` 注册的原生路径。
 - 首页和探索共用爱情、事业、人际、选择、自我探索、今日指引入口。需要出生资料的功能优先载入默认档案。合盘需要第二份档案，缺少档案时可以直接进入添加流程。
@@ -41,13 +41,9 @@ pnpm build
 
 本地 PC 和 H5 通过 Vite 将同源 `/api` 代理至 `127.0.0.1:8000`。部署时由 Nginx 转发同源 `/api`。需独立演示本机数据时可以运行 `VITE_XUANJI_MODE=mock pnpm dev`。
 
-小程序联调时为构建提供 `VITE_XUANJI_API_ORIGIN`，值为已在微信后台登记的 HTTPS API 域名。小程序使用服务端 Bearer 凭证及请求分块接口，Web 使用 Cookie。将 `VITE_XUANJI_PUBLIC_WEB_URL` 设置为对外 Web 的 HTTPS 站点根地址，分享海报的二维码使用该站点；省略时沿用 API 域名。微信登录和绑定需要在后端配置相同的 `WECHAT_APP_ID` 和对应的 `WECHAT_APP_SECRET`。AppSecret 只配置在后端。在「设置与隐私」可管理跨端登录账号和邮箱绑定。已绑定微信的用户还可以在小程序通过微信验证绑定邮箱或重设密码。 [uni.request 文档](https://uniapp.dcloud.net.cn/api/request/request.html) · [uni.login 文档](https://uniapp.dcloud.net.cn/api/plugins/login.html)
+小程序在模拟器和真机上默认连接 `https://wxyj.iyouzi.cc`。两条小程序构建命令读取同一套生产配置。需要覆盖地址时，为小程序构建设置 `VITE_XUANJI_API_ORIGIN`，填写已在微信后台登记的 HTTPS API 域名。小程序使用服务端 Bearer 凭证及请求分块接口，Web 使用 Cookie。分享海报默认用 API 域名，也可通过 `VITE_XUANJI_PUBLIC_WEB_URL` 指定对外 Web 站点。微信登录和绑定需要在后端配置相同的 `WECHAT_APP_ID` 和对应的 `WECHAT_APP_SECRET`。AppSecret 只配置在后端。在「设置与隐私」可管理跨端登录账号和邮箱绑定。已绑定微信的用户还可以在小程序通过微信验证绑定邮箱或重设密码。 [uni.request 文档](https://uniapp.dcloud.net.cn/api/request/request.html) · [uni.login 文档](https://uniapp.dcloud.net.cn/api/plugins/login.html)
 
-开发者工具可连接本机接口。真机的开发或体验预览未配置远程 HTTPS API 时，支持本机排盘、洗牌、抽牌、翻牌和图鉴体验，记录保存在当前设备。小程序包内的背景、报告封面、系统头像与牌面使用 JPG 或 PNG。用户上传的头像由后端提供，需要可访问的 HTTPS API。在 `frontend` 下运行以下命令可单独构建本机预览包，再在开发者工具导入 `apps/client/dist/preview/mp-weixin/`。
-
-```sh
-VITE_XUANJI_MODE=mock UNI_OUTPUT_DIR="$PWD/apps/client/dist/preview/mp-weixin" pnpm build:mp-weixin
-```
+小程序包内的背景、报告封面、系统头像与牌面使用 JPG 或 PNG。用户上传的头像由后端提供。
 
 [产品规划](../产品规划.md) · [技术架构与开发规划](../技术架构与开发规划.md) · [紫曜视觉体系 V2](../美术设计方向.md)
 

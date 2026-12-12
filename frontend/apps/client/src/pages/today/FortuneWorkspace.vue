@@ -69,6 +69,15 @@ const dateLabel = computed(() => range.value[0] === range.value[1]
   ? displayDate(range.value[0]) : displayDate(range.value[0]) + ' 至 ' + displayDate(range.value[1]))
 const periodLabel = computed(() => periodNames[period.value])
 const reading = computed(() => result.value?.availability !== 'missing' && result.value?.summary ? result.value : undefined)
+const unavailableMessage = computed(() => {
+  if (failed.value) return readAt.value ? '暂时无法更新，当前显示此前读取的同一版。' : '这一期暂时未能读取。'
+  if (!live) return '连接星历服务后可查看所选星座的运势。'
+  if (revision.value || contentRevision.value) return '所选的历史运势版本暂时无法读取。'
+  if (result.value?.availability === 'missing') {
+    return archived.value ? '所选日期的运势暂未发布。' : periodLabel.value + '运势暂未发布。'
+  }
+  return '这一期暂时未能读取。'
+})
 const summary = computed(() => reading.value?.summary || '')
 const action = computed(() => reading.value?.action || '')
 const stars = computed(() => reading.value?.overall_stars)
@@ -179,7 +188,7 @@ async function favorite() {
         <button v-if="archived" class="link fortune-archive" @tap="resetDate">回到本期</button>
         <text v-if="loading && !reading" class="muted" role="status">正在读取这一期…</text>
         <view v-else-if="failed || !live || !reading" class="notice stack" role="status">
-          <text>{{ failed ? (readAt ? '暂时无法更新，当前显示此前读取的同一版。' : '这一期暂时未能读取。') : !live ? '连接星历服务后可查看所选星座的运势。' : '这个版本暂时无法读取。' }}</text>
+          <text>{{ unavailableMessage }}</text>
           <button v-if="failed" class="link" @tap="retry">重试读取</button>
         </view>
         <view v-if="reading" class="fortune-lead" data-fortune-overall>

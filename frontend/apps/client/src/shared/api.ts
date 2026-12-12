@@ -4,16 +4,8 @@ import { sseFrames, utf8Lines } from './sse'
 import { shallowRef, watch, type ShallowRef } from 'vue'
 import { localStore, readStorage } from './storage'
 
-let origin = (import.meta.env.VITE_XUANJI_API_ORIGIN || '').replace(/\/$/, '')
-let useBackend = import.meta.env.VITE_XUANJI_MODE !== 'mock'
-// #ifdef MP-WEIXIN
-const device = uni.getDeviceInfo()
-const release = uni.getAccountInfoSync().miniProgram.envVersion === 'release'
-if (!origin && !release && device.platform === 'devtools') origin = 'http://127.0.0.1:8000'
-const remoteHttps = /^https:\/\//i.test(origin) && !/^https:\/\/(localhost|127\.|\[::1\])/i.test(origin)
-if (!release) useBackend = useBackend && (device.platform === 'devtools' ? Boolean(origin) : remoteHttps)
-// #endif
-export const live = useBackend
+const origin = (import.meta.env.VITE_XUANJI_API_ORIGIN || '').replace(/\/$/, '')
+export const live = import.meta.env.VITE_XUANJI_MODE !== 'mock'
 export const publicAssetUrl = (path: string) => origin ? origin + path : ''
 const tokenKey = 'xuanji:client:api-token'
 

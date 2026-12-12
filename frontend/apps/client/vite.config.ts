@@ -7,6 +7,7 @@ import uni from '@dcloudio/vite-plugin-uni'
 import { webPagePaths } from './src/shared/webRoutes'
 
 const proxy = { '/api': 'http://127.0.0.1:8000' }
+const clientDir = fileURLToPath(new URL('.', import.meta.url))
 const sharedAssets = fileURLToPath(new URL('../../assets', import.meta.url))
 const sharedTarot = resolve(sharedAssets, 'tarot')
 
@@ -70,14 +71,30 @@ function wechatProjectAppId(appId: string | undefined): Plugin {
   }
 }
 
+function wechatApiOrigin(configured: string | undefined) {
+  const url = new URL(configured?.trim() || 'https://wxyj.iyouzi.cc')
+  if (url.protocol !== 'https:' || url.href !== url.origin + '/'
+      || !url.hostname.includes('.') || /^[\d.]+$/.test(url.hostname)) {
+    throw new Error('小程序 VITE_XUANJI_API_ORIGIN 须填写已登记的 HTTPS 域名。')
+  }
+  return url.origin
+}
+
 export default defineConfig(({ mode }): UserConfig => {
   const miniProgram = process.env.UNI_PLATFORM === 'mp-weixin'
-  const platformPlugins = miniProgram
-    ? [wechatProjectAppId(loadEnv(mode, fileURLToPath(new URL('.', import.meta.url)), 'WECHAT_APP_ID').WECHAT_APP_ID?.trim())]
+  const wechatEnv = miniProgram ? loadEnv('production', clientDir, ['WECHAT_APP_ID', 'VITE_XUANJI_']) : undefined
+  const platformPlugins = wechatEnv
+    ? [wechatProjectAppId(wechatEnv.WECHAT_APP_ID?.trim())]
     : [webRoutes, webTarotAssets]
   return {
     plugins: [uni(), ...platformPlugins],
-    define: miniProgram ? {} : { __TAROT_DECK_REVISION__: JSON.stringify(tarotDeckRevision()) },
+    // Watch the production build so the simulator and uploads use the same package.
+    build: miniProgram && mode === 'mp-watch' ? { watch: {} } : undefined,
+    define: wechatEnv ? {
+      'import.meta.env.VITE_XUANJI_API_ORIGIN': JSON.stringify(wechatApiOrigin(wechatEnv.VITE_XUANJI_API_ORIGIN)),
+      'import.meta.env.VITE_XUANJI_PUBLIC_WEB_URL': JSON.stringify(wechatEnv.VITE_XUANJI_PUBLIC_WEB_URL || ''),
+      'import.meta.env.VITE_XUANJI_MODE': JSON.stringify('live'),
+    } : { __TAROT_DECK_REVISION__: JSON.stringify(tarotDeckRevision()) },
     publicDir: miniProgram ? false : sharedAssets,
     server: { proxy, fs: { allow: [searchForWorkspaceRoot(process.cwd()),
       ...['tarot_catalog.json', 'tarot_deep.json', 'liuyao_deep.json', 'light_deep.json', 'chart_guides.json', 'situation.json', 'daily_tarot_editorial.json', 'light_catalog.json', 'oracle_catalog.json', 'personality_v1.json', 'culture_atlas_v1.json'].map(name => fileURLToPath(new URL('../../../backend/app/readings/' + name, import.meta.url))),
